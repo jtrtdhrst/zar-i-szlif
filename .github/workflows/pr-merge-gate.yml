@@ -9,6 +9,9 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/pr-merge-gate.yml'
+      - 'ops/mascot-worker/**'
+      - 'scripts/mascot-factory.mjs'
+      - 'scripts/mascot-factory-service.mjs'
 
 permissions:
   contents: read
