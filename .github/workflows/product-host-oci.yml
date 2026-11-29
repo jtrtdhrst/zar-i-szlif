@@ -42,6 +42,37 @@ jobs:
           set -euo pipefail
           docker build --pull -f mcp/product-host/Dockerfile -t product-host-verify:${{ github.sha }} mcp/product-host
 
+      - name: Positive health and negative unauthorized MCP E2E inside isolated container
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges \
+            -e SUPABASE_URL=http://127.0.0.1:54321 \
+            -e SUPABASE_PUBLIC_URL=https://auth.example.invalid \
+            -e SUPABASE_ANON_KEY=ci-publishable-key \
+            -e SUPABASE_JWT_SECRET=ci-only-fake-jwt-signing-key-32chars \
+            -e MCP_PUBLIC_ORIGIN=http://127.0.0.1:8080 \
+            --entrypoint sh "product-host-verify:${{ github.sha }}" -ec '
+              node dist/index.js &
+              pid=$!
+              trap "kill $pid 2>/dev/null || true" EXIT
+              node --input-type=module -e "
+                let ok=false;
+                for(let i=0;i<30;i++){
+                  try {
+                    const h=await fetch(\"http://127.0.0.1:8080/health\");
+                    if(h.status===200 && (await h.json()).ok===true){ok=true;break}
+                  } catch{}
+                  await new Promise(r=>setTimeout(r,200));
+                }
+                if(!ok) process.exit(2);
+                const unauth=await fetch(\"http://127.0.0.1:8080/mcp\",{method:\"POST\",headers:{\"content-type\":\"application/json\"},body:JSON.stringify({jsonrpc:\"2.0\",id:1,method:\"initialize\"})});
+                if(unauth.status!==401) process.exit(3);
+                const get=await fetch(\"http://127.0.0.1:8080/mcp\");
+                if(get.status!==405) process.exit(4);
+              "
+            '
+
   publish:
     name: Publish exact-main Product MCP image and digest
     needs: verify
