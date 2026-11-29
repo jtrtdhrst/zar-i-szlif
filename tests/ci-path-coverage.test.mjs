@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  CANONICAL_REPO,
   LANES,
   PROJECT_MAP,
   classifyPath,
@@ -20,6 +21,27 @@ const workflow = readFileSync(
 const packageJson = JSON.parse(
   readFileSync(new URL("../package.json", import.meta.url), "utf8"),
 );
+
+test("canonical repository matcher accepts current and historical exact GitHub URLs", () => {
+  for (const url of [
+    "https://github.com/jtrtdhrst/zar-i-szlif",
+    "https://github.com/jtrtdhrst/zar-i-szlif.git",
+    "https://github.com/miloszspyrka-code/zar-i-szlif",
+    "https://github.com/miloszspyrka-code/zar-i-szlif.git",
+  ]) {
+    assert.equal(CANONICAL_REPO.test(url), true, url);
+  }
+
+  for (const url of [
+    "https://github.com/foreign-owner/zar-i-szlif",
+    "https://github.com/jtrtdhrst/foreign-repo",
+    "http://github.com/jtrtdhrst/zar-i-szlif",
+    "https://github.com/jtrtdhrst/zar-i-szlif/",
+    "https://github.com/jtrtdhrst/zar-i-szlif.git/",
+  ]) {
+    assert.equal(CANONICAL_REPO.test(url), false, url);
+  }
+});
 
 test("every tracked path has an explicit CI lane (no silent gap)", () => {
   const { unclassified } = coverage(trackedPaths());
