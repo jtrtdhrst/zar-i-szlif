@@ -331,5 +331,11 @@ test("Mascot Worker root changes require a Docker build before protected merge",
   assert.match(prGate, /docker build --pull --label "org\.opencontainers\.image\.revision=\$GITHUB_SHA"/);
   assert.match(prGate, /-f ops\/mascot-worker\/Dockerfile -t "premerge-mascot-worker:\$GITHUB_SHA" \./);
   assert.match(prGate, /test "\$observed" = "\$GITHUB_SHA"/);
-  assert.match(workflow, /^      - "ops\/mascot-worker\/\*\*"$/m);
+  // Reuse the required PR gate on trusted main without unnecessarily rerunning
+  // or redeploying Product Web for worker-only source changes.
+  const trigger = prGate.split("\npermissions:")[0];
+  assert.match(trigger, /^      - 'ops\/mascot-worker\/\*\*'$/m);
+  assert.match(trigger, /^      - 'scripts\/mascot-factory\.mjs'$/m);
+  assert.match(trigger, /^      - 'scripts\/mascot-factory-service\.mjs'$/m);
+  assert.doesNotMatch(workflow, /^      - "ops\/mascot-worker\/\*\*"$/m);
 });
