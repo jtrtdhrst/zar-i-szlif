@@ -14,27 +14,29 @@ permissions:
 jobs:
   build:
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
-    runs-on: [self-hosted, Linux, X64, zis-local-build]
+    runs-on: ubuntu-latest
     timeout-minutes: 35
     permissions:
       contents: read
       packages: write
     env:
-      DOCKER_HOST: unix:///run/zis-rootless-docker/docker.sock
       IMAGE: ghcr.io/jtrtdhrst/product-mascot-worker:sha-${{ github.sha }}
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Verify identity and isolated builder
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Verify trusted main on ephemeral hosted builder
         run: |
           set -euo pipefail
           test "$GITHUB_REPOSITORY" = "jtrtdhrst/zar-i-szlif"
           test "$GITHUB_REF" = refs/heads/main
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(id -un)" = actions-zis-product
-          docker info --format '{{json .SecurityOptions}}' | grep -q rootless
-          ! test -w /var/run/docker.sock
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$RUNNER_OS" = Linux
+          test -S /var/run/docker.sock
       - name: Run actual local Mascot tests with mock backend only
         run: |
           node --test tests/mascot-factory.test.mjs tests/mascot-factory-service.test.mjs

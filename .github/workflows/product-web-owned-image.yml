@@ -17,30 +17,31 @@ permissions:
 jobs:
   build:
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
-    runs-on: [self-hosted, Linux, X64, zis-local-build]
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
       contents: read
       packages: write
     env:
-      DOCKER_HOST: unix:///run/zis-rootless-docker/docker.sock
       DOCKER_BUILDKIT: '1'
       IMAGE: ghcr.io/jtrtdhrst/product-web:sha-${{ github.sha }}
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Verify source identity and rootless builder
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Verify trusted main on ephemeral hosted builder
         shell: bash
         run: |
           set -euo pipefail
           test "$GITHUB_REPOSITORY" = jtrtdhrst/zar-i-szlif
           test "$GITHUB_REF" = refs/heads/main
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(id -un)" = actions-zis-product
-          test -S /run/zis-rootless-docker/docker.sock
-          docker info --format '{{json .SecurityOptions}}' | grep -q rootless
-          ! test -w /var/run/docker.sock
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$RUNNER_OS" = Linux
+          test -S /var/run/docker.sock
           node --test tests/service-source-roots.test.mjs
       - name: Build from own app/web directory only
         run: |
