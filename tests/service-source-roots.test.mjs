@@ -93,9 +93,9 @@ test('Product CI builds with source-owned contexts, not the repository root', ()
 });
 
 test('all three source-owned OCI lanes verify the published SHA and digest', () => {
+  // Web and mascot retain the existing docker CLI-based immutable digest flow.
   const jobs = [
     ['product-web-owned-image.yml', 'app/web'],
-    ['product-host-owned-image.yml', 'mcp/product-host'],
     ['product-mascot-owned-image.yml', 'ops/mascot-worker']
   ];
   for (const [file, root] of jobs) {
@@ -106,6 +106,27 @@ test('all three source-owned OCI lanes verify the published SHA and digest', () 
     assert.ok(workflow.includes(root), file);
     assert.doesNotMatch(workflow, /docker build[^\n]*\s\.(?:\s|$)/m);
   }
+
+  // Product MCP uses only the canonical Buildx publisher. PRs verify source,
+  // image and auth negatives; only trusted exact-main pushes may publish.
+  assert.equal(existsSync(resolve(repo, '.github/workflows/product-host-owned-image.yml')), false);
+  const host = readFileSync(resolve(repo, '.github/workflows/product-host-oci.yml'), 'utf8');
+  for (const required of [
+    'mcp/product-host/Dockerfile',
+    'docker/build-push-action@v6',
+    'github.event_name == \'push\' && github.ref == \'refs/heads/main\'',
+    'push: true',
+    'org.opencontainers.image.revision=${{ github.sha }}',
+    'DIGEST: ${{ steps.image.outputs.digest }}',
+    '[[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]',
+    'Positive health and negative unauthorized MCP E2E inside isolated container',
+    'unauth.status!==401',
+    'get.status!==405'
+  ]) {
+    assert.ok(host.includes(required), 'canonical Product MCP contract missing: ' + required);
+  }
+  assert.doesNotMatch(host, /docker build[^\n]*\s\.(?:\s|$)/m);
+  assert.doesNotMatch(host, /ghcr\.io\/jtrtdhrst\/product-mcp-host:/);
 });
 
 test('Mascot isolated smoke is resource bounded, verifies readiness and never renders', () => {
