@@ -20,7 +20,7 @@ jobs:
   pr-baseline:
     name: PR baseline
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 25
     steps:
       - name: Checkout untrusted source without persisted credentials
         uses: actions/checkout@v4
@@ -58,12 +58,35 @@ jobs:
           # first parent is trusted main, HEAD is the proposed merge tree.
           changed="$(git diff --name-only HEAD^1 HEAD)"
           if printf '%s\n' "$changed" | grep -Eq '^(app/|registry/|content/|ops/coolify/|scripts/|tests/|product/|www/|package.json$|package-lock.json$|.dockerignore$|.github/workflows/product-ci.yml$|.github/workflows/pr-merge-gate.yml$)'; then
-            echo "Product source changed: run the exact production build and offline verification"
-            docker build --pull -f ops/coolify/Dockerfile --target build -t "premerge-product-build:$GITHUB_SHA" .
-            docker build -f ops/coolify/Dockerfile.ci --build-arg "SOURCE_BUILD_IMAGE=premerge-product-build:$GITHUB_SHA" -t "premerge-product-test:$GITHUB_SHA" .
-            docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges \
-              --pids-limit 512 --memory 5g -e npm_config_offline=true \
-              "premerge-product-test:$GITHUB_SHA" sh -c 'npm run validate:code'
+            echo "Product source changed: verify the complete codebase in an isolated container"
+            toolchain="premerge-product-validation:$GITHUB_SHA"
+            volume="premerge-product-validation-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+            # The repository root must not be a Docker build context.
+            docker build --file ops/coolify/Dockerfile.ci --tag "$toolchain" ops/coolify
+            docker volume create "$volume" >/dev/null
+            trap 'docker volume rm "$volume" >/dev/null 2>&1 || true' EXIT
+            docker run --rm --network bridge \
+              --cap-drop ALL --security-opt no-new-privileges \
+              --pids-limit 256 --cpus 2 --memory 4g --memory-swap 4g \
+              --mount "type=bind,src=$GITHUB_WORKSPACE,dst=/source,readonly" \
+              --mount "type=volume,src=$volume,dst=/workspace" "$toolchain" sh -ec '
+                cp -R /source/. /workspace/
+                cd /workspace
+                npm ci --no-audit --no-fund
+                npm --prefix mcp/product-host ci --no-audit --no-fund
+              '
+            docker run --rm --network none \
+              --cap-drop ALL --security-opt no-new-privileges \
+              --pids-limit 256 --cpus 2 --memory 4g --memory-swap 4g \
+              --env npm_config_offline=true \
+              --mount "type=volume,src=$volume,dst=/workspace" \
+              --workdir /workspace "$toolchain" sh -ec 'npm run validate:code'
+            echo "Build Web from its owned source root and named inputs"
+            docker build --pull \
+              --build-context registry=./registry \
+              --build-context config=./ops/coolify \
+              -f app/web/Dockerfile \
+              -t "premerge-product-build:$GITHUB_SHA" app/web
           else
             echo "No Product Web runtime/build paths changed"
           fi
@@ -89,7 +112,7 @@ jobs:
           if printf '%s\n' "$changed" | grep -Eq "$worker_selector"; then
             echo "Mascot Worker source changed: build actual private runtime image (no render)"
             docker build --pull --label "org.opencontainers.image.revision=$GITHUB_SHA" \
-              -f ops/mascot-worker/Dockerfile -t "premerge-mascot-worker:$GITHUB_SHA" .
+              -f ops/mascot-worker/Dockerfile -t "premerge-mascot-worker:$GITHUB_SHA" ops/mascot-worker
             observed="$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "premerge-mascot-worker:$GITHUB_SHA")"
             test "$observed" = "$GITHUB_SHA"
           else
