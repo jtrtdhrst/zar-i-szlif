@@ -13,7 +13,6 @@ on:
       - "registry/**"
       - "content/**"
       - "ops/coolify/**"
-      - "ops/mascot-worker/**"
       - "scripts/**"
       - "tests/**"
       - "product/**"
