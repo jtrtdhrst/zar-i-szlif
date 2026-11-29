@@ -1,5 +1,5 @@
 name: PR Merge Gate
-# CI-only integration canary (ZARI-269, 2026-11-29): this unchanged contract must build and validate both Product Web and Product MCP Host on PRs touching this workflow; no production runtime source changes.
+# ZARI-269: require pre-merge real Docker builds for Product Web, Product MCP Host, and the separate Mascot Worker when their source roots change.
 
 on:
   pull_request:
@@ -72,4 +72,15 @@ jobs:
               -t "premerge-product-host:$GITHUB_SHA" mcp/product-host
           else
             echo "No Product MCP runtime/build paths changed"
+          fi
+          # The Mascot Worker is a separate private production image; Web and MCP
+          # builds alone cannot validate its root-context Docker packaging.
+          if printf '%s\n' "$changed" | grep -Eq '^(ops/mascot-worker/|scripts/mascot-factory(-service)?\.mjs$|\.github/workflows/pr-merge-gate\.yml$)'; then
+            echo "Mascot Worker source changed: build actual private runtime image (no render)"
+            docker build --pull --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+              -f ops/mascot-worker/Dockerfile -t "premerge-mascot-worker:$GITHUB_SHA" .
+            observed="$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "premerge-mascot-worker:$GITHUB_SHA")"
+            test "$observed" = "$GITHUB_SHA"
+          else
+            echo "No Mascot Worker runtime/build paths changed"
           fi
