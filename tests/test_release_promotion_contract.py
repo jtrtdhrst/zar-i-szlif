@@ -70,14 +70,25 @@ class ReleaseContractTests(unittest.TestCase):
                 self.assertNotIn(forbidden, self.source)
         for required in ("  push:\n", "    branches: [main]", "  workflow_dispatch:\n",
                          "if: github.ref == 'refs/heads/main'",
-                         "runs-on: [self-hosted, Linux, X64, zis-local-build]",
-                         "Defense in depth - root-owned main-only admission",
+                         "runs-on: ubuntu-latest",
+                         "Defense in depth - trusted main on ephemeral hosted runner",
                          "  validate-product:", "npm run validate:code",
                          "docker build --file ops/coolify/Dockerfile",
                          "Verify source SHA is emitted by the real nginx entrypoint",
                          "Reject versionless container starts"):
             with self.subTest(required=required):
                 self.assertIn(required, self.source)
+
+    def test_ephemeral_ci_runner_has_no_vps_socket_or_production_credentials(self):
+        self.assertIn("runs-on: ubuntu-latest", self.source)
+        self.assertIn("test \"${RUNNER_ENVIRONMENT}\" = 'github-hosted'", self.source)
+        self.assertIn("test \"${RUNNER_OS}\" = 'Linux'", self.source)
+        self.assertNotIn("runs-on: [self-hosted", self.source)
+        self.assertNotIn("DOCKER_HOST:", self.source)
+        self.assertNotIn("/run/zis-rootless-docker/docker.sock", self.source)
+        self.assertNotIn("actions-zis-product", self.source)
+        self.assertIn("persist-credentials: false", self.source)
+        self.assertIn("permissions:\n  contents: read\n", self.source)
 
     def test_runner_never_executes_dependency_install_on_host(self):
         # A lockfile may contain lifecycle hooks. Run them only in the
@@ -105,9 +116,9 @@ class ReleaseContractTests(unittest.TestCase):
         self.assertNotIn("--tag product-ci:verified", self.source)
 
     def test_rootless_ci_disk_recovery_is_bounded_to_unused_build_cache(self):
-        admission = self.source.index("Defense in depth - root-owned main-only admission")
+        admission = self.source.index("Defense in depth - trusted main on ephemeral hosted runner")
         release_gate = self.source.index("Enforce external reviewed-promotion contract")
-        recovery = self.source.index("Reclaim disposable rootless BuildKit cache")
+        recovery = self.source.index("Reclaim disposable hosted BuildKit cache")
         build = self.source.index("Build disposable validation toolchain")
         self.assertLess(admission, release_gate)
         self.assertLess(release_gate, recovery)

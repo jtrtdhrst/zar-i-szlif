@@ -31,30 +31,27 @@ permissions:
 
 jobs:
   validate-product:
-    # Only reviewed main code may run on a persistent self-hosted runner.
-    # GitHub PR source runs must use separately authorized root-owned LOCAL CI,
-    # never PR-controlled workflow YAML. Independent CTO reviews exact head SHA.
+    # Trusted, merged main only. Validation runs on disposable GitHub-hosted infrastructure,
+    # without access to the production VPS Docker socket, credentials, or file volumes.
+    # Untrusted PR code is evaluated separately in the hosted PR baseline workflow.
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
-    runs-on: [self-hosted, Linux, X64, zis-local-build]
+    runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
-      DOCKER_HOST: unix:///run/zis-rootless-docker/docker.sock
 
       CI_VALIDATION_TAG: product-ci:${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}-validation
       CI_VERIFIED_TAG: product-ci:${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}-verified
       CI_CANARY_NAME: product-ci-release-check-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
-      - name: Defense in depth - root-owned main-only admission and rootless isolation
+      - name: Defense in depth - trusted main on ephemeral hosted runner
         run: |
           set -euo pipefail
           test "${GITHUB_REF}" = 'refs/heads/main'
           [[ "${GITHUB_EVENT_NAME}" == 'push' || "${GITHUB_EVENT_NAME}" == 'workflow_dispatch' ]]
           test "${GITHUB_REPOSITORY}" = 'jtrtdhrst/zar-i-szlif'
-          test "$(id -un)" = actions-zis-product
-          test -S /run/zis-rootless-docker/docker.sock
-          docker info --format '{{json .SecurityOptions}}' | grep -q rootless
-          ! test -w /var/run/docker.sock
-          ! test -r /opt/zis-actions-runner-harness/.credentials
+          test "${RUNNER_ENVIRONMENT}" = 'github-hosted'
+          test "${RUNNER_OS}" = 'Linux'
+          test -S /var/run/docker.sock
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
@@ -70,12 +67,12 @@ jobs:
         run: python3 -m unittest discover -s tests -p test_release_promotion_contract.py -v
       # The repository root is never a Docker build context. Full-repository
       # validation instead uses a read-only checkout bind mount and an ephemeral
-      # rootless volume, then reruns tests with all container networking disabled.
-      - name: Reclaim disposable rootless BuildKit cache only when disk reserve is low
+      # disposable volume, then reruns tests with all container networking disabled.
+      - name: Reclaim disposable hosted BuildKit cache only when disk reserve is low
         shell: bash
         run: |
           set -euo pipefail
-          # This job already admitted the dedicated rootless Docker socket.
+          # This job already verified the disposable GitHub-hosted runner.
           # Delete only unused build cache; never remove images, containers, volumes or backups.
           reserve_bytes=$((8 * 1024 * 1024 * 1024))
           available_bytes="$(df -PB1 "$RUNNER_TEMP" | awk 'NR==2 {print $4}')"
@@ -90,7 +87,7 @@ jobs:
         run: |
           set -euo pipefail
           docker build --file ops/coolify/Dockerfile.ci --tag "$CI_VALIDATION_TAG" ops/coolify
-      - name: Full Product lint, typecheck and tests in isolated rootless container
+      - name: Full Product lint, typecheck and tests in isolated disposable container
         shell: bash
         run: |
           set -euo pipefail
