@@ -14,29 +14,30 @@ permissions:
 jobs:
   owned-context-build:
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
-    runs-on: [self-hosted, Linux, X64, zis-local-build]
+    runs-on: ubuntu-latest
     timeout-minutes: 35
     permissions:
       contents: read
       packages: write
     env:
-      DOCKER_HOST: unix:///run/zis-rootless-docker/docker.sock
       IMAGE: ghcr.io/jtrtdhrst/product-mcp-host:sha-${{ github.sha }}
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Check trusted ref and isolated builder
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Check trusted ref and ephemeral hosted builder
         shell: bash
         run: |
           set -euo pipefail
           test "$GITHUB_REPOSITORY" = "jtrtdhrst/zar-i-szlif"
           test "$GITHUB_REF" = "refs/heads/main"
-          test "$(id -un)" = "actions-zis-product"
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$RUNNER_OS" = Linux
+          test -S /var/run/docker.sock
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test -S /run/zis-rootless-docker/docker.sock
-          docker info --format '{{json .SecurityOptions}}' | grep -q rootless
-          ! test -w /var/run/docker.sock
           test -f mcp/product-host/Dockerfile
           node --test tests/service-source-roots.test.mjs
       - name: Build only mcp/product-host context

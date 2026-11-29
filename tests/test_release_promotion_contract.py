@@ -90,6 +90,31 @@ class ReleaseContractTests(unittest.TestCase):
         self.assertIn("persist-credentials: false", self.source)
         self.assertIn("permissions:\n  contents: read\n", self.source)
 
+    def test_owned_image_workflows_use_ephemeral_hosted_main_only(self):
+        paths = (
+            ".github/workflows/product-web-owned-image.yml",
+            ".github/workflows/product-host-owned-image.yml",
+            ".github/workflows/product-mascot-owned-image.yml",
+        )
+        for path in paths:
+            with self.subTest(workflow=path):
+                content = (ROOT / path).read_text(encoding="utf-8")
+                self.assertIn("runs-on: ubuntu-latest", content)
+                self.assertIn("test \"$RUNNER_ENVIRONMENT\" = github-hosted", content)
+                self.assertIn("test \"$RUNNER_OS\" = Linux", content)
+                self.assertIn("test -S /var/run/docker.sock", content)
+                self.assertNotIn("runs-on: [self-hosted", content)
+                self.assertNotIn("DOCKER_HOST:", content)
+                self.assertNotIn("/run/zis-rootless-docker/docker.sock", content)
+                self.assertIn("github.ref == 'refs/heads/main'", content)
+                self.assertIn("persist-credentials: false", content)
+                self.assertIn("node-version: '24'", content)
+                self.assertIn("packages: write", content)
+                self.assertIn("docker manifest inspect", content)
+                self.assertIn("org.opencontainers.image.revision", content)
+                self.assertNotIn("pull_request:", content)
+                self.assertNotIn("pull_request_target:", content)
+
     def test_runner_never_executes_dependency_install_on_host(self):
         # A lockfile may contain lifecycle hooks. Run them only in the
         # unprivileged rootless build, not under the persistent runner UID.
