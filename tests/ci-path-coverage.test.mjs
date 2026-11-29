@@ -4,9 +4,9 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  CANONICAL_REPO,
   LANES,
   PROJECT_MAP,
+  CANONICAL_REPO,
   classifyPath,
   coverage,
   projectCoverage,
@@ -22,25 +22,39 @@ const packageJson = JSON.parse(
   readFileSync(new URL("../package.json", import.meta.url), "utf8"),
 );
 
-test("canonical repository matcher accepts current and historical exact GitHub URLs", () => {
+test("current canonical GitHub owner and historical fixture alias are accepted, foreign denied", () => {
   for (const url of [
     "https://github.com/jtrtdhrst/zar-i-szlif",
     "https://github.com/jtrtdhrst/zar-i-szlif.git",
     "https://github.com/miloszspyrka-code/zar-i-szlif",
     "https://github.com/miloszspyrka-code/zar-i-szlif.git",
-  ]) {
-    assert.equal(CANONICAL_REPO.test(url), true, url);
-  }
-
+  ]) assert.equal(CANONICAL_REPO.test(url), true, url);
   for (const url of [
-    "https://github.com/foreign-owner/zar-i-szlif",
-    "https://github.com/jtrtdhrst/foreign-repo",
+    "https://github.com/foreign-owner/zar-i-szlif.git",
+    "https://github.com/jtrtdhrst/another-repo",
+  ]) assert.equal(CANONICAL_REPO.test(url), false, url);
+});
+
+test("canonical repository matcher rejects malformed URL forms", () => {
+  for (const url of [
     "http://github.com/jtrtdhrst/zar-i-szlif",
     "https://github.com/jtrtdhrst/zar-i-szlif/",
     "https://github.com/jtrtdhrst/zar-i-szlif.git/",
-  ]) {
-    assert.equal(CANONICAL_REPO.test(url), false, url);
-  }
+  ]) assert.equal(CANONICAL_REPO.test(url), false, url);
+});
+
+test("live Web exact-SHA E2E is scoped to runtime paths, not CI-only source", () => {
+  const e2e = readFileSync(
+    new URL("../.github/workflows/product-web-production-e2e.yml", import.meta.url),
+    "utf8",
+  );
+  const push = e2e.split("  workflow_dispatch:")[0];
+  assert.match(push, /^      - 'app\/\*\*'$/m);
+  assert.match(push, /^      - 'scripts\/\*\*'$/m);
+  assert.match(push, /^      - '!scripts\/ci-path-coverage\.mjs'$/m);
+  assert.doesNotMatch(push, /^      - 'tests\/\*\*'$/m);
+  assert.doesNotMatch(push, /^      - '\.github\/workflows\/product-ci\.yml'$/m);
+  assert.match(e2e, /release\.get\("commit"\)==os\.environ\["EXPECTED_SHA"\]/);
 });
 
 test("every tracked path has an explicit CI lane (no silent gap)", () => {
