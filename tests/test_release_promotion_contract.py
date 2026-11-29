@@ -91,9 +91,9 @@ class ReleaseContractTests(unittest.TestCase):
         self.assertIn("permissions:\n  contents: read\n", self.source)
 
     def test_owned_image_workflows_use_ephemeral_hosted_main_only(self):
+        # Web and mascot retain their dedicated trusted-main hosted publishers.
         paths = (
             ".github/workflows/product-web-owned-image.yml",
-            ".github/workflows/product-host-owned-image.yml",
             ".github/workflows/product-mascot-owned-image.yml",
         )
         for path in paths:
@@ -114,6 +114,43 @@ class ReleaseContractTests(unittest.TestCase):
                 self.assertIn("org.opencontainers.image.revision", content)
                 self.assertNotIn("pull_request:", content)
                 self.assertNotIn("pull_request_target:", content)
+
+    def test_product_host_has_one_trusted_main_publisher_and_pr_only_verification(self):
+        # The legacy Product MCP publisher failed GHCR authorization; never
+        # let it coexist with the canonical owned OCI workflow again.
+        legacy = ROOT / ".github/workflows/product-host-owned-image.yml"
+        self.assertFalse(legacy.exists(), "Duplicate Product MCP publisher must stay removed")
+        canonical = (ROOT / ".github/workflows/product-host-oci.yml").read_text(encoding="utf-8")
+        for required in (
+            "runs-on: ubuntu-latest",
+            "  pull_request:\n",
+            "  push:\n",
+            "    branches: [main]",
+            "    if: github.event_name == 'push' && github.ref == 'refs/heads/main'",
+            "  contents: read",
+            "      packages: write",
+            "persist-credentials: false",
+            "test \"$GITHUB_REPOSITORY\" = 'jtrtdhrst/zar-i-szlif'",
+            "test \"$(git rev-parse HEAD)\" = \"$EXPECTED_SHA\"",
+            "docker/build-push-action@v6",
+            "          push: true",
+            "ghcr.io/${{ github.repository_owner }}/zar-i-szlif-product-host:sha-${{ github.sha }}",
+            "org.opencontainers.image.revision=${{ github.sha }}",
+            "DIGEST: ${{ steps.image.outputs.digest }}",
+            "Positive health and negative unauthorized MCP E2E inside isolated container",
+            "unauth.status!==401",
+            "get.status!==405",
+        ):
+            with self.subTest(required=required):
+                self.assertIn(required, canonical)
+        for forbidden in (
+            "runs-on: [self-hosted",
+            "DOCKER_HOST:",
+            "  pull_request_target:\n",
+            "ghcr.io/jtrtdhrst/product-mcp-host:",
+        ):
+            with self.subTest(forbidden=forbidden):
+                self.assertNotIn(forbidden, canonical)
 
     def test_runner_never_executes_dependency_install_on_host(self):
         # A lockfile may contain lifecycle hooks. Run them only in the
