@@ -1,4 +1,5 @@
 name: PR Merge Gate
+# CI-only integration canary (ZARI-269, 2026-11-29): this unchanged contract must build and validate both Product Web and Product MCP Host on PRs touching this workflow; no production runtime source changes.
 
 on:
   pull_request:
