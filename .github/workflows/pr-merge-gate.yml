@@ -78,7 +78,15 @@ jobs:
           fi
           # The Mascot Worker is a separate private production image; Web and MCP
           # builds alone cannot validate its root-context Docker packaging.
-          if printf '%s\n' "$changed" | grep -Eq '^(ops/mascot-worker/|scripts/mascot-factory(-service)?\.mjs$|\.github/workflows/pr-merge-gate\.yml$)'; then
+          # Selection fixture checks share the same expression used by the real build.
+          worker_selector='^(ops/mascot-worker/|scripts/mascot-factory(-service)?\.mjs$|\.github/workflows/pr-merge-gate\.yml$)'
+          for path in ops/mascot-worker/Dockerfile ops/mascot-worker/reference-pins.json scripts/mascot-factory.mjs scripts/mascot-factory-service.mjs .github/workflows/pr-merge-gate.yml; do
+            printf '%s\n' "$path" | grep -Eq "$worker_selector" || { echo "FAIL: worker source omitted: $path" >&2; exit 1; }
+          done
+          for path in ops/coolify/Dockerfile scripts/unrelated-tool.mjs ops/mascot-worker-old/Dockerfile mcp/product-host/Dockerfile .github/workflows/product-ci.yml; do
+            if printf '%s\n' "$path" | grep -Eq "$worker_selector"; then echo "FAIL: unrelated path triggers worker: $path" >&2; exit 1; fi
+          done
+          if printf '%s\n' "$changed" | grep -Eq "$worker_selector"; then
             echo "Mascot Worker source changed: build actual private runtime image (no render)"
             docker build --pull --label "org.opencontainers.image.revision=$GITHUB_SHA" \
               -f ops/mascot-worker/Dockerfile -t "premerge-mascot-worker:$GITHUB_SHA" .
