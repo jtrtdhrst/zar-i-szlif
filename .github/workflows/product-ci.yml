@@ -71,6 +71,21 @@ jobs:
       # The repository root is never a Docker build context. Full-repository
       # validation instead uses a read-only checkout bind mount and an ephemeral
       # rootless volume, then reruns tests with all container networking disabled.
+      - name: Reclaim disposable rootless BuildKit cache only when disk reserve is low
+        shell: bash
+        run: |
+          set -euo pipefail
+          # This job already admitted the dedicated rootless Docker socket.
+          # Delete only unused build cache; never remove images, containers, volumes or backups.
+          reserve_bytes=$((8 * 1024 * 1024 * 1024))
+          available_bytes="$(df -PB1 "$RUNNER_TEMP" | awk 'NR==2 {print $4}')"
+          [[ "$available_bytes" =~ ^[0-9]+$ ]] || { echo "::error::Cannot read runner disk free space"; exit 1; }
+          if (( available_bytes < reserve_bytes )); then
+            docker builder prune --all --force
+            available_bytes="$(df -PB1 "$RUNNER_TEMP" | awk 'NR==2 {print $4}')"
+            [[ "$available_bytes" =~ ^[0-9]+$ ]] || { echo "::error::Cannot recheck runner disk free space"; exit 1; }
+          fi
+          (( available_bytes >= reserve_bytes )) || { echo "::error::Insufficient disk headroom after safe BuildKit cache prune"; exit 1; }
       - name: Build disposable validation toolchain (not a product image)
         run: |
           set -euo pipefail

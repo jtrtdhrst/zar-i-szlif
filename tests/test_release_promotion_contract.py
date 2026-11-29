@@ -104,6 +104,24 @@ class ReleaseContractTests(unittest.TestCase):
         self.assertNotIn("--tag product-ci:validation", self.source)
         self.assertNotIn("--tag product-ci:verified", self.source)
 
+    def test_rootless_ci_disk_recovery_is_bounded_to_unused_build_cache(self):
+        admission = self.source.index("Defense in depth - root-owned main-only admission")
+        release_gate = self.source.index("Enforce external reviewed-promotion contract")
+        recovery = self.source.index("Reclaim disposable rootless BuildKit cache")
+        build = self.source.index("Build disposable validation toolchain")
+        self.assertLess(admission, release_gate)
+        self.assertLess(release_gate, recovery)
+        self.assertLess(recovery, build)
+        scope = self.source[recovery:build]
+        self.assertIn('df -PB1 "$RUNNER_TEMP"', scope)
+        self.assertIn("docker builder prune --all --force", scope)
+        self.assertIn("reserve_bytes=$((8 * 1024 * 1024 * 1024))", scope)
+        self.assertIn("available_bytes >= reserve_bytes", scope)
+        for forbidden in ("docker system prune", "docker image prune", "docker volume prune",
+                          "docker volume rm", "rm -rf", "docker rmi"):
+            with self.subTest(forbidden=forbidden):
+                self.assertNotIn(forbidden, scope)
+
     def test_global_token_is_read_only(self):
         self.assertIn("permissions:\n  contents: read\n", self.source)
 
