@@ -112,7 +112,7 @@ jobs:
           if printf '%s\n' "$changed" | grep -Eq "$worker_selector"; then
             echo "Mascot Worker source changed: build actual private runtime image (no render)"
             docker build --pull --label "org.opencontainers.image.revision=$GITHUB_SHA" \
-              -f ops/mascot-worker/Dockerfile -t "premerge-mascot-worker:$GITHUB_SHA" .
+              -f ops/mascot-worker/Dockerfile -t "premerge-mascot-worker:$GITHUB_SHA" ops/mascot-worker
             observed="$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "premerge-mascot-worker:$GITHUB_SHA")"
             test "$observed" = "$GITHUB_SHA"
           else
