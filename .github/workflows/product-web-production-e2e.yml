@@ -57,7 +57,7 @@ jobs:
           with open(sys.argv[2]) as file:
               marker=json.load(file)
           assert release.get("commit")==os.environ["EXPECTED_SHA"], "released SHA differs from main"
-          assert release.get("source")=="zar-i-szlif/main", "unexpected release source"
+          assert release.get("source")==os.environ["EXPECTED_REPO"], "unexpected release source"
           assert marker.get("schema")==1
           assert marker.get("check")=="native-github-coolify-delivery"
           assert marker.get("repository")==os.environ["EXPECTED_REPO"]
