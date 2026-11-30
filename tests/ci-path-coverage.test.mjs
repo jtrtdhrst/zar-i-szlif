@@ -43,6 +43,24 @@ test("canonical repository matcher rejects malformed URL forms", () => {
   ]) assert.equal(CANONICAL_REPO.test(url), false, url);
 });
 
+test("Product Web E2E validates canonical release source and rejects stale/foreign origins", () => {
+  const e2e = readFileSync(
+    new URL("../.github/workflows/product-web-production-e2e.yml", import.meta.url),
+    "utf8",
+  );
+  assert.ok(e2e.includes('EXPECTED_REPO: jtrtdhrst/zar-i-szlif'));
+  assert.ok(e2e.includes('assert release.get("commit")==os.environ["EXPECTED_SHA"]'));
+  assert.ok(e2e.includes('assert release.get("source")==os.environ["EXPECTED_REPO"]'));
+  assert.ok(!e2e.includes('assert release.get("source")=="zar-i-szlif/main"'));
+
+  const canonical = "jtrtdhrst/zar-i-szlif";
+  const releaseSourceMatches = (release) => release.source === canonical;
+  assert.equal(releaseSourceMatches({ source: canonical }), true);
+  for (const source of ["zar-i-szlif/main", "foreign-owner/zar-i-szlif", "", null]) {
+    assert.equal(releaseSourceMatches({ source }), false, source);
+  }
+});
+
 test("live Web exact-SHA E2E is scoped to runtime paths, not CI-only source", () => {
   const e2e = readFileSync(
     new URL("../.github/workflows/product-web-production-e2e.yml", import.meta.url),
