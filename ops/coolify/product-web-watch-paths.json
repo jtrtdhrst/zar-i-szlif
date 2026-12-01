@@ -3,8 +3,16 @@
   "application_uuid": "k0vwdsjazxguvgmh4qixjgxn",
   "repository": "jtrtdhrst/zar-i-szlif",
   "branch": "main",
+  "observed_build": {
+    "source_sha": "f8d24d1938cc50f250fed6851f4dbf6b32fd6ccf",
+    "base_directory": "/",
+    "dockerfile_location": "/ops/coolify/Dockerfile",
+    "note": "Observed live build uses the repository-root context and this Dockerfile; it is not yet migrated to app/web with named contexts. Preserve scripts/** until a separately reviewed build-root migration is verified."
+  },
   "watch_paths": [
     "app/**",
+    "scripts/**",
+    "!scripts/ci-path-coverage.mjs",
     "registry/**",
     "content/**",
     "ops/coolify/**",

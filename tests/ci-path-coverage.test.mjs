@@ -337,6 +337,12 @@ test("Product Web Coolify watch-path manifest selects only the canonical app and
     candidate.branch === target.branch;
 
   assert.equal(manifest.schema_version, 1);
+  assert.deepEqual(manifest.observed_build, {
+    source_sha: "f8d24d1938cc50f250fed6851f4dbf6b32fd6ccf",
+    base_directory: "/",
+    dockerfile_location: "/ops/coolify/Dockerfile",
+    note: "Observed live build uses the repository-root context and this Dockerfile; it is not yet migrated to app/web with named contexts. Preserve scripts/** until a separately reviewed build-root migration is verified.",
+  });
   assert.deepEqual(
     {
       application_uuid: manifest.application_uuid,
@@ -352,6 +358,8 @@ test("Product Web Coolify watch-path manifest selects only the canonical app and
 
   const expected = [
     "app/**",
+    "scripts/**",
+    "!scripts/ci-path-coverage.mjs",
     "registry/**",
     "content/**",
     "ops/coolify/**",
@@ -364,13 +372,19 @@ test("Product Web Coolify watch-path manifest selects only the canonical app and
   assert.deepEqual(manifest.watch_paths, expected);
 
   const matches = (path) =>
-    manifest.watch_paths.some((pattern) =>
-      pattern.endsWith("/**")
+    manifest.watch_paths.reduce((included, entry) => {
+      const excluded = entry.startsWith("!");
+      const pattern = excluded ? entry.slice(1) : entry;
+      const matchesPattern = pattern.endsWith("/**")
         ? path.startsWith(pattern.slice(0, -2))
-        : path === pattern,
-    );
+        : path === pattern;
+      return matchesPattern ? !excluded : included;
+    }, false);
   for (const runtimePath of [
     "app/web/src/main.js",
+    "scripts/lint.mjs",
+    "scripts/install-git-hooks.mjs",
+    "scripts/coolify-healthz-smoke.mjs",
     "registry/kompas/ui/button.js",
     "content/catalog.json",
     "ops/coolify/nginx.conf",
@@ -386,9 +400,17 @@ test("Product Web Coolify watch-path manifest selects only the canonical app and
     ".github/workflows/product-ci.yml",
   ]) assert.equal(matches(nonRuntimePath), false, nonRuntimePath);
 
-  const dockerfile = readFileSync(new URL("../app/web/Dockerfile", import.meta.url), "utf8");
-  assert.match(dockerfile, /COPY --from=registry/);
-  assert.match(dockerfile, /COPY --from=config/);
+  assert.equal(manifest.watch_paths.indexOf("!scripts/ci-path-coverage.mjs"),
+    manifest.watch_paths.indexOf("scripts/**") + 1);
+
+  const dockerfile = readFileSync(new URL("../ops/coolify/Dockerfile", import.meta.url), "utf8");
+  assert.match(dockerfile, /^COPY \. \.$/m);
+  assert.match(dockerfile, /RUN npm ci --include=dev/);
+  assert.match(dockerfile, /RUN npm run lint && npm run typecheck && npm test/);
+  assert.match(dockerfile, /node scripts\/coolify-healthz-smoke\.mjs/);
+  assert.match(dockerfile, /npm --prefix app run build/);
+  assert.equal(packageJson.scripts.prepare, "node scripts/install-git-hooks.mjs");
+  assert.equal(packageJson.scripts.lint, "node scripts/lint.mjs");
 });
 
 test("the website lane fails closed on real source (fixture)", () => {
