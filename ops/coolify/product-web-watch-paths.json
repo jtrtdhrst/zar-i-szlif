@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "application_uuid": "k0vwdsjazxguvgmh4qixjgxn",
+  "repository": "jtrtdhrst/zar-i-szlif",
+  "branch": "main",
+  "watch_paths": [
+    "app/**",
+    "registry/**",
+    "content/**",
+    "ops/coolify/**",
+    "product/**",
+    "www/**",
+    "package.json",
+    "package-lock.json",
+    ".dockerignore"
+  ]
+}

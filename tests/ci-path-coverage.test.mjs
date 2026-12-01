@@ -322,6 +322,75 @@ test("Docker context with an unsupported glob applies no exclusions", () => {
   }
 });
 
+test("Product Web Coolify watch-path manifest selects only the canonical app and repo", () => {
+  const manifest = JSON.parse(
+    readFileSync(new URL("../ops/coolify/product-web-watch-paths.json", import.meta.url), "utf8"),
+  );
+  const target = {
+    application_uuid: "k0vwdsjazxguvgmh4qixjgxn",
+    repository: "jtrtdhrst/zar-i-szlif",
+    branch: "main",
+  };
+  const selects = (candidate) =>
+    candidate.application_uuid === target.application_uuid &&
+    candidate.repository === target.repository &&
+    candidate.branch === target.branch;
+
+  assert.equal(manifest.schema_version, 1);
+  assert.deepEqual(
+    {
+      application_uuid: manifest.application_uuid,
+      repository: manifest.repository,
+      branch: manifest.branch,
+    },
+    target,
+  );
+  assert.equal(selects(manifest), true);
+  assert.equal(selects({ ...manifest, application_uuid: "wrong-application" }), false);
+  assert.equal(selects({ ...manifest, repository: "foreign-owner/zar-i-szlif" }), false);
+  assert.equal(selects({ ...manifest, branch: "ci-approved" }), false);
+
+  const expected = [
+    "app/**",
+    "registry/**",
+    "content/**",
+    "ops/coolify/**",
+    "product/**",
+    "www/**",
+    "package.json",
+    "package-lock.json",
+    ".dockerignore",
+  ];
+  assert.deepEqual(manifest.watch_paths, expected);
+
+  const matches = (path) =>
+    manifest.watch_paths.some((pattern) =>
+      pattern.endsWith("/**")
+        ? path.startsWith(pattern.slice(0, -2))
+        : path === pattern,
+    );
+  for (const runtimePath of [
+    "app/web/src/main.js",
+    "registry/kompas/ui/button.js",
+    "content/catalog.json",
+    "ops/coolify/nginx.conf",
+    "product/manifest.json",
+    "www/index.html",
+    "package.json",
+    "package-lock.json",
+    ".dockerignore",
+  ]) assert.equal(matches(runtimePath), true, runtimePath);
+  for (const nonRuntimePath of [
+    "tests/ci-path-coverage.test.mjs",
+    "scripts/ci-path-coverage.mjs",
+    ".github/workflows/product-ci.yml",
+  ]) assert.equal(matches(nonRuntimePath), false, nonRuntimePath);
+
+  const dockerfile = readFileSync(new URL("../app/web/Dockerfile", import.meta.url), "utf8");
+  assert.match(dockerfile, /COPY --from=registry/);
+  assert.match(dockerfile, /COPY --from=config/);
+});
+
 test("the website lane fails closed on real source (fixture)", () => {
   const script = readFileSync(
     new URL("../scripts/validate-website.mjs", import.meta.url),
