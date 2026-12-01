@@ -363,6 +363,7 @@ test("Product Web Coolify watch-path manifest selects only the canonical app and
     "registry/**",
     "content/**",
     "ops/coolify/**",
+    "!ops/coolify/product-web-watch-paths.json",
     "product/**",
     "www/**",
     "package.json",
@@ -397,6 +398,7 @@ test("Product Web Coolify watch-path manifest selects only the canonical app and
   for (const nonRuntimePath of [
     "tests/ci-path-coverage.test.mjs",
     "scripts/ci-path-coverage.mjs",
+    "ops/coolify/product-web-watch-paths.json",
     ".github/workflows/product-ci.yml",
   ]) assert.equal(matches(nonRuntimePath), false, nonRuntimePath);
 

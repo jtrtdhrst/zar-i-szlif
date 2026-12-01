@@ -16,6 +16,7 @@
     "registry/**",
     "content/**",
     "ops/coolify/**",
+    "!ops/coolify/product-web-watch-paths.json",
     "product/**",
     "www/**",
     "package.json",
