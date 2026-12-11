@@ -1,7 +1,10 @@
 """Positive and adversarial tests for the dormant Product COO grant contract."""
 import unittest
 
-import coo_release_grant as gate
+try:
+    from . import coo_release_grant as gate
+except ImportError:
+    import coo_release_grant as gate
 
 KEY = b"fixture-only-not-a-production-signing-key"
 HEAD = "a" * 40
