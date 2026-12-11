@@ -4,14 +4,12 @@ on:
   pull_request:
     branches: [main]
     paths:
-      - "scripts/coo_release_*.py"
-      - "scripts/test_coo_release_*.py"
+      - ".github/coo-release/*.py"
       - ".github/workflows/coo-release-contract.yml"
   push:
     branches: [main]
     paths:
-      - "scripts/coo_release_*.py"
-      - "scripts/test_coo_release_*.py"
+      - ".github/coo-release/*.py"
       - ".github/workflows/coo-release-contract.yml"
 
 permissions:
@@ -29,4 +27,4 @@ jobs:
         with:
           python-version: "3.12"
       - name: Run fail-closed grant contract fixtures
-        run: python -m unittest scripts.test_coo_release_grant -v
+        run: python3 .github/coo-release/test_coo_release_grant.py -v
