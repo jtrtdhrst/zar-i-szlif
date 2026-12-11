@@ -67,11 +67,16 @@ def verify(payload, *, repository, pr, head_sha, watched_uuids,
         _deny("signature_invalid")
     if security_hold is not False:
         _deny("security_hold_active_or_unknown")
-    if payload.get("schema_version") != expected_revision:
+    schema_version = payload.get("schema_version")
+    if (isinstance(schema_version, bool) or not isinstance(schema_version, int) or
+            isinstance(expected_revision, bool) or not isinstance(expected_revision, int) or
+            schema_version != expected_revision):
         _deny("revision_mismatch")
     if (repository != REPOSITORY or payload.get("repository") != repository):
         _deny("repository_mismatch")
-    if isinstance(pr, bool) or not isinstance(pr, int) or pr < 1 or payload.get("pr") != pr:
+    grant_pr = payload.get("pr")
+    if (isinstance(pr, bool) or not isinstance(pr, int) or pr < 1 or
+            isinstance(grant_pr, bool) or not isinstance(grant_pr, int) or grant_pr != pr):
         _deny("pr_mismatch")
     if not isinstance(head_sha, str) or not SHA.fullmatch(head_sha) or payload.get("head_sha") != head_sha:
         _deny("head_sha_mismatch")

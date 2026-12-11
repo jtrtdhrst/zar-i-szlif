@@ -117,6 +117,12 @@ class ProductCooGrantTests(unittest.TestCase):
         self.denied("timestamp_must_be_utc", grant(not_before="2026-12-11T17:00:00"))
         self.denied("revision_mismatch", grant(schema_version=2))
 
+    def test_boolean_schema_revision_is_rejected(self):
+        self.denied("revision_mismatch", grant(schema_version=True))
+
+    def test_boolean_payload_pr_is_rejected(self):
+        self.denied("pr_mismatch", grant(pr=True), pr=1)
+
 
 if __name__ == "__main__":
     unittest.main()
