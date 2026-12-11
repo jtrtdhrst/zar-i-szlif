@@ -1,0 +1,36 @@
+name: COO admission contract tests (UNARMED)
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/trusted-coo-admission/**"
+      - ".github/workflows/trusted-coo-admission.yml"
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/trusted-coo-admission/**"
+      - ".github/workflows/trusted-coo-admission.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  contract-tests:
+    name: COO admission contract tests (not an admission decision)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Run isolated pure-contract positive and negative tests
+        run: python3 -m unittest discover -s .github/workflows/trusted-coo-admission -p 'test_*.py' -v
+      - name: Confirm live trust is explicitly unarmed
+        run: |
+          python3 - <<'PY'
+          import sys
+          sys.path.insert(0, ".github/workflows/trusted-coo-admission")
+          from contract import evaluate
+          result = evaluate({})
+          assert result == {"decision": "DENY", "reason": "UNARMED_TRUST_NOT_PROVISIONED"}, result
+          PY
