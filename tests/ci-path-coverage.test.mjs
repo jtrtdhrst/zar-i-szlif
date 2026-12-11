@@ -322,6 +322,99 @@ test("Docker context with an unsupported glob applies no exclusions", () => {
   }
 });
 
+test("Product Web Coolify watch-path manifest selects only the canonical app and repo", () => {
+  const manifest = JSON.parse(
+    readFileSync(new URL("../ops/coolify/product-web-watch-paths.json", import.meta.url), "utf8"),
+  );
+  const target = {
+    application_uuid: "k0vwdsjazxguvgmh4qixjgxn",
+    repository: "jtrtdhrst/zar-i-szlif",
+    branch: "main",
+  };
+  const selects = (candidate) =>
+    candidate.application_uuid === target.application_uuid &&
+    candidate.repository === target.repository &&
+    candidate.branch === target.branch;
+
+  assert.equal(manifest.schema_version, 1);
+  assert.deepEqual(manifest.observed_build, {
+    source_sha: "f8d24d1938cc50f250fed6851f4dbf6b32fd6ccf",
+    base_directory: "/",
+    dockerfile_location: "/ops/coolify/Dockerfile",
+    note: "Observed live build uses the repository-root context and this Dockerfile; it is not yet migrated to app/web with named contexts. Preserve scripts/** until a separately reviewed build-root migration is verified.",
+  });
+  assert.deepEqual(
+    {
+      application_uuid: manifest.application_uuid,
+      repository: manifest.repository,
+      branch: manifest.branch,
+    },
+    target,
+  );
+  assert.equal(selects(manifest), true);
+  assert.equal(selects({ ...manifest, application_uuid: "wrong-application" }), false);
+  assert.equal(selects({ ...manifest, repository: "foreign-owner/zar-i-szlif" }), false);
+  assert.equal(selects({ ...manifest, branch: "ci-approved" }), false);
+
+  const expected = [
+    "app/**",
+    "scripts/**",
+    "!scripts/ci-path-coverage.mjs",
+    "registry/**",
+    "content/**",
+    "ops/coolify/**",
+    "!ops/coolify/product-web-watch-paths.json",
+    "product/**",
+    "www/**",
+    "package.json",
+    "package-lock.json",
+    ".dockerignore",
+  ];
+  assert.deepEqual(manifest.watch_paths, expected);
+
+  const matches = (path) =>
+    manifest.watch_paths.reduce((included, entry) => {
+      const excluded = entry.startsWith("!");
+      const pattern = excluded ? entry.slice(1) : entry;
+      const matchesPattern = pattern.endsWith("/**")
+        ? path.startsWith(pattern.slice(0, -2))
+        : path === pattern;
+      return matchesPattern ? !excluded : included;
+    }, false);
+  for (const runtimePath of [
+    "app/web/src/main.js",
+    "scripts/lint.mjs",
+    "scripts/install-git-hooks.mjs",
+    "scripts/coolify-healthz-smoke.mjs",
+    "registry/kompas/ui/button.js",
+    "content/catalog.json",
+    "ops/coolify/nginx.conf",
+    "product/manifest.json",
+    "www/index.html",
+    "package.json",
+    "package-lock.json",
+    ".dockerignore",
+  ]) assert.equal(matches(runtimePath), true, runtimePath);
+  for (const nonRuntimePath of [
+    "tests/ci-path-coverage.test.mjs",
+    "scripts/ci-path-coverage.mjs",
+    "ops/coolify/product-web-watch-paths.json",
+    ".github/workflows/product-ci.yml",
+  ]) assert.equal(matches(nonRuntimePath), false, nonRuntimePath);
+
+  assert.equal(manifest.watch_paths.indexOf("!scripts/ci-path-coverage.mjs"),
+    manifest.watch_paths.indexOf("scripts/**") + 1);
+
+  const dockerfile = readFileSync(new URL("../ops/coolify/Dockerfile", import.meta.url), "utf8");
+  assert.match(dockerfile, /^COPY \. \.$/m);
+  assert.match(dockerfile, /RUN npm ci --include=dev/);
+  assert.match(dockerfile, /RUN npm run lint && npm run typecheck && npm test/);
+  assert.match(dockerfile, /node scripts\/coolify-healthz-smoke\.mjs/);
+  assert.match(dockerfile, /npm --prefix app run build/);
+  assert.equal(packageJson.scripts.prepare, "node scripts/install-git-hooks.mjs");
+  assert.equal(packageJson.scripts.lint, "node scripts/lint.mjs");
+});
+
 test("the website lane fails closed on real source (fixture)", () => {
   const script = readFileSync(
     new URL("../scripts/validate-website.mjs", import.meta.url),
