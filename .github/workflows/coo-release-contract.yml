@@ -1,0 +1,39 @@
+name: COO Release Contract Tests
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - ".github/coo-release/*.py"
+      - ".github/coo-release/*.mjs"
+      - ".github/workflows/coo-release-contract.yml"
+      - "scripts/ci-path-coverage.mjs"
+  push:
+    branches: [main]
+    paths:
+      - ".github/coo-release/*.py"
+      - ".github/coo-release/*.mjs"
+      - ".github/workflows/coo-release-contract.yml"
+      - "scripts/ci-path-coverage.mjs"
+
+permissions:
+  contents: read
+
+jobs:
+  contract-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run fail-closed grant contract fixtures
+        run: python3 .github/coo-release/test_coo_release_grant.py -v
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Verify release-contract path coverage
+        run: node --test .github/coo-release/ci-path-coverage.test.mjs

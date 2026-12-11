@@ -84,7 +84,7 @@ export const PROJECT_MAP = [
     id: "b78c0f66-8b70-4eda-bead-950df106d49e",
     name: "04 · Operations / Release & Reliability",
     roots: ["ops/coolify", ".github", "scripts"],
-    lanes: ["frontend", "code"],
+    lanes: ["frontend", "code", "non-release"],
   },
   {
     id: "3d251932-c5e1-4ebe-bb4a-3d46628a1951",
