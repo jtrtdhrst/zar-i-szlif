@@ -1,0 +1,66 @@
+name: Product source build-root verification
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'app/web/**'
+      - 'registry/**'
+      - 'ops/coolify/**'
+      - 'ops/mascot-worker/**'
+      - 'ops/service-build-roots.json'
+      - 'mcp/product-host/**'
+      - 'scripts/mascot-factory.mjs'
+      - 'scripts/mascot-factory-service.mjs'
+      - 'tests/service-source-roots.test.mjs'
+      - 'tests/product-build-root-verification*.test.mjs'
+      - '.github/workflows/product-build-root-verification.yml'
+      - '.github/workflows/product-ci.yml'
+      - '.github/workflows/product-web-owned-image.yml'
+      - '.github/workflows/product-mascot-owned-image.yml'
+      - '.github/workflows/product-host-oci.yml'
+      - '.github/workflows/pr-merge-gate.yml'
+      - '.github/product-build-root-verification/**'
+
+permissions:
+  contents: read
+
+jobs:
+  verify-all-source-roots:
+    name: Verify Web, Mascot and Product MCP source roots
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout exact pull-request merge source without credentials
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Set up Node 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Verify source roots and positive/negative PR path selection
+        run: node --test tests/service-source-roots.test.mjs tests/product-build-root-verification.test.mjs
+      - name: Run Mascot mock-only regression tests
+        run: node --test tests/mascot-factory.test.mjs tests/mascot-factory-service.test.mjs
+      - name: Build Web from its owned context and named inputs
+        run: >-
+          docker build --pull
+          --build-context registry=./registry
+          --build-context config=./ops/coolify
+          --file app/web/Dockerfile
+          --tag product-web-root-verify:${{ github.sha }}
+          app/web
+      - name: Build Mascot Worker from its isolated owned context
+        run: >-
+          docker build --pull
+          --label org.opencontainers.image.revision=${{ github.sha }}
+          --file ops/mascot-worker/Dockerfile
+          --tag product-mascot-root-verify:${{ github.sha }}
+          ops/mascot-worker
+      - name: Build Product MCP Host from its isolated owned context
+        run: >-
+          docker build --pull
+          --file mcp/product-host/Dockerfile
+          --tag product-mcp-root-verify:${{ github.sha }}
+          mcp/product-host
