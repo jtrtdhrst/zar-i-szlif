@@ -1,0 +1,180 @@
+name: Product source build-root verification
+
+# The owner-provided live Web selector is main + Base Directory / +
+# ops/coolify/Dockerfile; the Product source lane expects ci-approved.
+# The validated app/web Dockerfile needs BuildKit named inputs registry/config.
+# Current native named-context support is unverified; COO readback is required.
+# This PR-only lane proves source builds and never performs a live cutover.
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'app/web/**'
+      - 'registry/kompas/ui/kompas-button.js'
+      - 'registry/kompas/components/brand-header.js'
+      - 'registry/kompas/blocks/stage-checklist.js'
+      - 'registry/kompas/shells/app-shell.js'
+      - 'ops/coolify/**'
+      - 'ops/mascot-worker/**'
+      - 'ops/service-build-roots.json'
+      - 'mcp/product-host/**'
+      - 'scripts/mascot-factory.mjs'
+      - 'scripts/mascot-factory-service.mjs'
+      - 'tests/service-source-roots.test.mjs'
+      - 'tests/mascot-factory.test.mjs'
+      - 'tests/mascot-factory-service.test.mjs'
+      - '.github/workflows/product-build-root-verification.yml'
+      - '.github/workflows/product-ci.yml'
+      - '.github/workflows/product-web-owned-image.yml'
+      - '.github/workflows/product-mascot-owned-image.yml'
+      - '.github/workflows/product-host-oci.yml'
+      - '.github/workflows/pr-merge-gate.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  verify-all-source-roots:
+    name: Verify Web, Mascot and Product MCP source roots
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout exact pull-request merge source without credentials
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Set up Node 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Verify source roots and positive/negative PR path selection
+        run: |
+          node --input-type=module <<'NODE'
+          import test from 'node:test';
+          import assert from 'node:assert/strict';
+          import { readFileSync } from 'node:fs';
+          import { matchesGlob } from 'node:path';
+
+          const workflowPath = '.github/workflows/product-build-root-verification.yml';
+          const workflow = readFileSync(workflowPath, 'utf8');
+          const buildRoots = JSON.parse(readFileSync('ops/service-build-roots.json', 'utf8'));
+          const watchedPaths = workflow
+            .split('\n')
+            .filter(line => /^\s+- ['"]/.test(line))
+            .map(line => line.trim().replace(/^[- ]+/, '').replace(/^['"]|['"]$/g, ''));
+          const isBuildSelected = path => watchedPaths.some(pattern => matchesGlob(path, pattern));
+
+          test('PR build matrix covers all five Product resources through the three owned roots', () => {
+            assert.equal(buildRoots.resources.length, 5);
+            const roots = new Set(buildRoots.resources.map(resource => resource.source_root));
+            assert.deepEqual(roots, new Set(['app/web', 'ops/mascot-worker', 'mcp/product-host']));
+            for (const pattern of ['app/web/**', 'ops/mascot-worker/**', 'mcp/product-host/**']) {
+              assert.ok(watchedPaths.includes(pattern), `missing source-root trigger: ${pattern}`);
+            }
+            for (const resource of buildRoots.resources) {
+              assert.equal(resource.source_build_ready, true, resource.uuid);
+            }
+          });
+
+          test('build verification selector covers shared inputs and relevant contracts', () => {
+            for (const pattern of [
+              'registry/kompas/ui/kompas-button.js',
+              'registry/kompas/components/brand-header.js',
+              'registry/kompas/blocks/stage-checklist.js',
+              'registry/kompas/shells/app-shell.js',
+              'ops/coolify/**',
+              'ops/service-build-roots.json',
+              'scripts/mascot-factory.mjs',
+              'scripts/mascot-factory-service.mjs',
+              'tests/service-source-roots.test.mjs',
+              'tests/mascot-factory.test.mjs',
+              'tests/mascot-factory-service.test.mjs',
+              '.github/workflows/product-build-root-verification.yml'
+            ]) {
+              assert.ok(watchedPaths.includes(pattern), `missing positive build input: ${pattern}`);
+            }
+          });
+
+          test('actual workflow globs select nested build inputs and reject unrelated paths', () => {
+            for (const changedPath of [
+              'app/web/src/static-app-v2.js',
+              'registry/kompas/ui/kompas-button.js',
+              'registry/kompas/components/brand-header.js',
+              'registry/kompas/blocks/stage-checklist.js',
+              'registry/kompas/shells/app-shell.js',
+              'ops/mascot-worker/src/server.mjs',
+              'mcp/product-host/Dockerfile',
+              'tests/service-source-roots.test.mjs',
+              'tests/mascot-factory.test.mjs',
+              '.github/workflows/product-build-root-verification.yml'
+            ]) {
+              assert.equal(isBuildSelected(changedPath), true, `expected build selection for ${changedPath}`);
+            }
+            for (const unrelatedPath of [
+              'registry/kompas/blocks/site-header.js',
+              'registry/kompas/blocks/stage-checklist.stories.js',
+              '.github/coo-release/grant-verifier.mjs',
+              '.github/product-build-root-verification/selection.test.mjs',
+              'app/cloudflare-worker/src/index.js',
+              'docs/README.md',
+              'tests/other-unrelated.test.mjs',
+              'tests/product-build-root-verification.test.mjs'
+            ]) {
+              assert.equal(isBuildSelected(unrelatedPath), false, `unexpected build selection for ${unrelatedPath}`);
+            }
+          });
+
+          test('every selected PR builds exact owned Docker contexts without publication or privilege', () => {
+            for (const argument of [
+              '--build-context registry=./registry',
+              '--build-context config=./ops/coolify',
+              '--file app/web/Dockerfile',
+              'app/web',
+              '--file ops/mascot-worker/Dockerfile',
+              'ops/mascot-worker',
+              '--file mcp/product-host/Dockerfile',
+              'mcp/product-host'
+            ]) {
+              assert.ok(workflow.includes(argument), `missing clean source build argument: ${argument}`);
+            }
+            assert.match(workflow, /permissions:\n  contents: read/);
+            for (const forbidden of [
+              ['pull_request', 'target'].join('_'),
+              ['workflow', 'run'].join('_'),
+              ['packages', 'write'].join(': '),
+              ['docker', 'push'].join(' '),
+              ['ghcr', 'io'].join('.'),
+              ['secrets', ''].join('.')
+            ]) {
+              assert.equal(workflow.includes(forbidden), false, `forbidden CI capability: ${forbidden}`);
+            }
+            assert.match(workflow, /ops\/coolify\/Dockerfile/);
+            assert.match(workflow, /ci-approved/);
+            assert.match(workflow, /native named-context support is unverified/i);
+            assert.match(workflow, /COO readback is required/i);
+          });
+          NODE
+          node --test tests/service-source-roots.test.mjs tests/mascot-factory.test.mjs tests/mascot-factory-service.test.mjs
+      - name: Run Mascot mock-only regression tests
+        run: node --test tests/mascot-factory.test.mjs tests/mascot-factory-service.test.mjs
+      - name: Build Web from its owned context and named inputs
+        run: >-
+          docker build --pull
+          --build-context registry=./registry
+          --build-context config=./ops/coolify
+          --file app/web/Dockerfile
+          --tag product-web-root-verify:${{ github.sha }}
+          app/web
+      - name: Build Mascot Worker from its isolated owned context
+        run: >-
+          docker build --pull
+          --label org.opencontainers.image.revision=${{ github.sha }}
+          --file ops/mascot-worker/Dockerfile
+          --tag product-mascot-root-verify:${{ github.sha }}
+          ops/mascot-worker
+      - name: Build Product MCP Host from its isolated owned context
+        run: >-
+          docker build --pull
+          --file mcp/product-host/Dockerfile
+          --tag product-mcp-root-verify:${{ github.sha }}
+          mcp/product-host
