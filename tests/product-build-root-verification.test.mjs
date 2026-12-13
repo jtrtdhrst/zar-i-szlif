@@ -5,7 +5,6 @@ import { resolve } from 'node:path';
 
 const repo = resolve(import.meta.dirname, '..');
 const workflow = readFileSync(resolve(repo, '.github/workflows/product-build-root-verification.yml'), 'utf8');
-const documentation = readFileSync(resolve(repo, '.github/product-build-root-verification/README.md'), 'utf8');
 const buildRoots = JSON.parse(readFileSync(resolve(repo, 'ops/service-build-roots.json'), 'utf8'));
 
 const watchedPaths = workflow
@@ -25,7 +24,7 @@ test('PR build matrix covers all five Product resources through the three owned 
   }
 });
 
-test('build verification PR selector covers shared inputs and relevant contracts', () => {
+test('build verification selector covers shared inputs and relevant contracts', () => {
   for (const pattern of [
     'registry/**',
     'ops/coolify/**',
@@ -34,8 +33,7 @@ test('build verification PR selector covers shared inputs and relevant contracts
     'scripts/mascot-factory-service.mjs',
     'tests/service-source-roots.test.mjs',
     'tests/product-build-root-verification*.test.mjs',
-    '.github/workflows/product-build-root-verification.yml',
-    '.github/product-build-root-verification/**'
+    '.github/workflows/product-build-root-verification.yml'
   ]) {
     assert.ok(watchedPaths.includes(pattern), `missing positive build input: ${pattern}`);
   }
@@ -68,7 +66,8 @@ test('every selected PR executes all three exact owned Docker contexts without p
   }
   assert.match(workflow, /permissions:\n  contents: read/);
   assert.doesNotMatch(workflow, /pull_request_target|packages:\s*write|docker\s+push|ghcr\.io|secrets\./i);
-  assert.match(documentation, /not production authorization/i);
-  assert.match(documentation, /do not document named BuildKit contexts/i);
-  assert.match(documentation, /need COO readback/i);
+  assert.match(workflow, /ops\/coolify\/Dockerfile/);
+  assert.match(workflow, /ci-approved/);
+  assert.match(workflow, /native named-context support is unverified/i);
+  assert.match(workflow, /COO readback is required/i);
 });

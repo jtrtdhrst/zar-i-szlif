@@ -1,5 +1,10 @@
 name: Product source build-root verification
 
+# The owner-provided live Web selector is main + Base Directory / +
+# ops/coolify/Dockerfile; the Product source lane expects ci-approved.
+# The validated app/web Dockerfile needs BuildKit named inputs registry/config.
+# Current native named-context support is unverified; COO readback is required.
+# This PR-only lane proves source builds and never performs a live cutover.
 on:
   pull_request:
     branches: [main]
@@ -20,7 +25,6 @@ on:
       - '.github/workflows/product-mascot-owned-image.yml'
       - '.github/workflows/product-host-oci.yml'
       - '.github/workflows/pr-merge-gate.yml'
-      - '.github/product-build-root-verification/**'
 
 permissions:
   contents: read
