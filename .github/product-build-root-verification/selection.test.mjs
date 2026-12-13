@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { matchesGlob, resolve } from 'node:path';
 
-const repo = resolve(import.meta.dirname, '..');
+const repo = resolve(import.meta.dirname, '../..');
 const workflow = readFileSync(resolve(repo, '.github/workflows/product-build-root-verification.yml'), 'utf8');
 const buildRoots = JSON.parse(readFileSync(resolve(repo, 'ops/service-build-roots.json'), 'utf8'));
 
@@ -32,7 +32,9 @@ test('build verification selector covers shared inputs and relevant contracts', 
     'scripts/mascot-factory.mjs',
     'scripts/mascot-factory-service.mjs',
     'tests/service-source-roots.test.mjs',
-    'tests/product-build-root-verification*.test.mjs',
+    'tests/mascot-factory.test.mjs',
+    'tests/mascot-factory-service.test.mjs',
+    '.github/product-build-root-verification/**',
     '.github/workflows/product-build-root-verification.yml'
   ]) {
     assert.ok(watchedPaths.includes(pattern), `missing positive build input: ${pattern}`);
@@ -48,7 +50,7 @@ test('actual GitHub-style path globs select nested build inputs and reject unrel
     'registry/kompas/shells/app-shell.js',
     'ops/mascot-worker/src/server.mjs',
     'mcp/product-host/Dockerfile',
-    'tests/product-build-root-verification.test.mjs'
+    '.github/product-build-root-verification/selection.test.mjs'
   ]) {
     assert.equal(isBuildSelected(changedPath), true, `expected build selection for ${changedPath}`);
   }
@@ -57,7 +59,8 @@ test('actual GitHub-style path globs select nested build inputs and reject unrel
     'registry/kompas/blocks/stage-checklist.stories.js',
     '.github/coo-release/grant-verifier.mjs',
     'app/cloudflare-worker/src/index.js',
-    'docs/README.md'
+    'docs/README.md',
+    'tests/other-unrelated.test.mjs'
   ]) {
     assert.equal(isBuildSelected(unrelatedPath), false, `unexpected build selection for ${unrelatedPath}`);
   }

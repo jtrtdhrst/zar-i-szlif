@@ -21,7 +21,9 @@ on:
       - 'scripts/mascot-factory.mjs'
       - 'scripts/mascot-factory-service.mjs'
       - 'tests/service-source-roots.test.mjs'
-      - 'tests/product-build-root-verification*.test.mjs'
+      - 'tests/mascot-factory.test.mjs'
+      - 'tests/mascot-factory-service.test.mjs'
+      - '.github/product-build-root-verification/**'
       - '.github/workflows/product-build-root-verification.yml'
       - '.github/workflows/product-ci.yml'
       - '.github/workflows/product-web-owned-image.yml'
@@ -47,7 +49,7 @@ jobs:
         with:
           node-version: '24'
       - name: Verify source roots and positive/negative PR path selection
-        run: node --test tests/service-source-roots.test.mjs tests/product-build-root-verification.test.mjs
+        run: node --test tests/service-source-roots.test.mjs .github/product-build-root-verification/selection.test.mjs
       - name: Run Mascot mock-only regression tests
         run: node --test tests/mascot-factory.test.mjs tests/mascot-factory-service.test.mjs
       - name: Build Web from its owned context and named inputs
