@@ -186,6 +186,17 @@ jobs:
             'github.event.pull_request.head.sha'
           ]) assert.ok(workflow.includes(argument), `missing owned source build argument: ${argument}`);
 
+          const productCi = readFileSync('.github/workflows/product-ci.yml', 'utf8');
+          const selectorStart = productCi.indexOf('// ZARI496_WEB_SELECTOR_BEGIN');
+          const selectorEnd = productCi.indexOf('// ZARI496_WEB_SELECTOR_END', selectorStart);
+          assert.ok(selectorStart >= 0 && selectorEnd > selectorStart, 'Product CI Web selector must expose its tested contract');
+          const selectorSource = productCi.slice(productCi.indexOf('\n', selectorStart) + 1, selectorEnd);
+          const selectorTests = execFileSync(process.execPath, ['--input-type=module', '--eval', selectorSource], {
+            encoding: 'utf8',
+            env: { ...process.env, PRODUCT_CI_SELECTOR_TEST_ONLY: '1' }
+          });
+          assert.match(selectorTests, /Product CI Web selector contract PASS/);
+
           assert.equal(execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(), process.env.HEAD_SHA, 'checkout must be exact PR head');
           execFileSync('git', ['cat-file', '-e', `${process.env.BASE_SHA}^{commit}`]);
           const diff = execFileSync('git', ['diff', '--name-status', '-z', '--find-renames', `${process.env.BASE_SHA}...${process.env.HEAD_SHA}`], { encoding: 'utf8' });
