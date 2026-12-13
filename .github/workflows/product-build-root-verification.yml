@@ -10,7 +10,10 @@ on:
     branches: [main]
     paths:
       - 'app/web/**'
-      - 'registry/**'
+      - 'registry/kompas/ui/kompas-button.js'
+      - 'registry/kompas/components/brand-header.js'
+      - 'registry/kompas/blocks/stage-checklist.js'
+      - 'registry/kompas/shells/app-shell.js'
       - 'ops/coolify/**'
       - 'ops/mascot-worker/**'
       - 'ops/service-build-roots.json'

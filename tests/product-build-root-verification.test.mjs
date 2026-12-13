@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { matchesGlob, resolve } from 'node:path';
 
 const repo = resolve(import.meta.dirname, '..');
 const workflow = readFileSync(resolve(repo, '.github/workflows/product-build-root-verification.yml'), 'utf8');
@@ -11,6 +11,7 @@ const watchedPaths = workflow
   .split('\n')
   .filter(line => /^\s+- ['"]/.test(line))
   .map(line => line.trim().replace(/^[- ]+/, '').replace(/^['"]|['"]$/g, ''));
+const isBuildSelected = path => watchedPaths.some(pattern => matchesGlob(path, pattern));
 
 test('PR build matrix covers all five Product resources through the three owned roots', () => {
   assert.equal(buildRoots.resources.length, 5);
@@ -26,7 +27,6 @@ test('PR build matrix covers all five Product resources through the three owned 
 
 test('build verification selector covers shared inputs and relevant contracts', () => {
   for (const pattern of [
-    'registry/**',
     'ops/coolify/**',
     'ops/service-build-roots.json',
     'scripts/mascot-factory.mjs',
@@ -39,15 +39,27 @@ test('build verification selector covers shared inputs and relevant contracts', 
   }
 });
 
-test('unrelated paths do not trigger this build matrix', () => {
-  for (const unrelated of [
-    'docs/**',
-    'app/cloudflare-worker/**',
-    '.github/coo-release/**',
-    'ops/mascot-worker-old/**',
-    'registry/kompas/**'
+test('actual GitHub-style path globs select nested build inputs and reject unrelated paths', () => {
+  for (const changedPath of [
+    'app/web/src/static-app-v2.js',
+    'registry/kompas/ui/kompas-button.js',
+    'registry/kompas/components/brand-header.js',
+    'registry/kompas/blocks/stage-checklist.js',
+    'registry/kompas/shells/app-shell.js',
+    'ops/mascot-worker/src/server.mjs',
+    'mcp/product-host/Dockerfile',
+    'tests/product-build-root-verification.test.mjs'
   ]) {
-    assert.ok(!watchedPaths.includes(unrelated), `unexpected negative path selector: ${unrelated}`);
+    assert.equal(isBuildSelected(changedPath), true, `expected build selection for ${changedPath}`);
+  }
+  for (const unrelatedPath of [
+    'registry/kompas/blocks/site-header.js',
+    'registry/kompas/blocks/stage-checklist.stories.js',
+    '.github/coo-release/grant-verifier.mjs',
+    'app/cloudflare-worker/src/index.js',
+    'docs/README.md'
+  ]) {
+    assert.equal(isBuildSelected(unrelatedPath), false, `unexpected build selection for ${unrelatedPath}`);
   }
 });
 
