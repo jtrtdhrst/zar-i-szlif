@@ -23,6 +23,7 @@ on:
       - "mcp/**"
       - "package.json"
       - "package-lock.json"
+      - ".github/workflows/**"
       - ".github/workflows/product-ci.yml"
   workflow_dispatch:
 

@@ -105,6 +105,13 @@ test("runner admission changes trigger Product CI and use the code lane", () => 
   assert.ok(workflow.includes('      - "ops/ci/**"'));
 });
 
+test("every workflow change mapped to the code lane triggers Product CI", () => {
+  assert.ok(
+    workflow.includes('      - ".github/workflows/**"'),
+    "workflow source is classified as code and must run the code lane",
+  );
+});
+
 test("the host product MCP lane wins over the broad mcp/** rule", () => {
   assert.equal(classifyPath("mcp/product-host/src/http.ts"), "mcp-host");
   assert.equal(classifyPath("mcp/posthog.server.mjs"), "www");
