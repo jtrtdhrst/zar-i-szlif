@@ -9,15 +9,18 @@ on:
   pull_request:
     branches: [main]
     paths:
-      - 'app/web/**'
-      - 'registry/kompas/ui/kompas-button.js'
-      - 'registry/kompas/components/brand-header.js'
-      - 'registry/kompas/blocks/stage-checklist.js'
-      - 'registry/kompas/shells/app-shell.js'
+      - 'app/**'
+      - 'registry/kompas/**'
       - 'ops/coolify/**'
       - 'ops/mascot-worker/**'
       - 'ops/service-build-roots.json'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'app/package.json'
+      - 'app/package-lock.json'
       - 'mcp/product-host/**'
+      - 'mcp/product-host/package.json'
+      - 'mcp/product-host/package-lock.json'
       - 'scripts/mascot-factory.mjs'
       - 'scripts/mascot-factory-service.mjs'
       - 'tests/service-source-roots.test.mjs'
@@ -42,139 +45,192 @@ jobs:
       - name: Checkout exact pull-request merge source without credentials
         uses: actions/checkout@v4
         with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
           persist-credentials: false
       - name: Set up Node 24
         uses: actions/setup-node@v4
         with:
           node-version: '24'
-      - name: Verify source roots and positive/negative PR path selection
+      - name: Test incremental build selector and choose affected roots
+        id: select
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           node --input-type=module <<'NODE'
-          import test from 'node:test';
           import assert from 'node:assert/strict';
-          import { readFileSync } from 'node:fs';
-          import { matchesGlob } from 'node:path';
+          import { appendFileSync, readFileSync } from 'node:fs';
+          import { execFileSync } from 'node:child_process';
+          import path from 'node:path';
 
           const workflowPath = '.github/workflows/product-build-root-verification.yml';
           const workflow = readFileSync(workflowPath, 'utf8');
           const buildRoots = JSON.parse(readFileSync('ops/service-build-roots.json', 'utf8'));
-          const watchedPaths = workflow
-            .split('\n')
-            .filter(line => /^\s+- ['"]/.test(line))
-            .map(line => line.trim().replace(/^[- ]+/, '').replace(/^['"]|['"]$/g, ''));
-          const isBuildSelected = path => watchedPaths.some(pattern => matchesGlob(path, pattern));
+          const importedRegistryPaths = [...readFileSync('app/web/scripts/build-static.mjs', 'utf8').matchAll(/['"](\.\.\/registry\/[^'"]+)['"]/g)]
+            .map(([, imported]) => path.posix.normalize(path.posix.join('app', imported)));
+          const webConfigPaths = [...readFileSync('app/web/Dockerfile', 'utf8').matchAll(/COPY --from=config \/([^\s]+)/g)]
+            .map(([, input]) => `ops/coolify/${input}`);
 
-          test('PR build matrix covers all five Product resources through the three owned roots', () => {
-            assert.equal(buildRoots.resources.length, 5);
-            const roots = new Set(buildRoots.resources.map(resource => resource.source_root));
-            assert.deepEqual(roots, new Set(['app/web', 'ops/mascot-worker', 'mcp/product-host']));
-            for (const pattern of ['app/web/**', 'ops/mascot-worker/**', 'mcp/product-host/**']) {
-              assert.ok(watchedPaths.includes(pattern), `missing source-root trigger: ${pattern}`);
-            }
-            for (const resource of buildRoots.resources) {
-              assert.equal(resource.source_build_ready, true, resource.uuid);
-            }
-          });
+          const allRoots = () => new Set(['web', 'mascot', 'mcp']);
+          function rootsForPath(changedPath) {
+            const selected = new Set();
+            if (changedPath.startsWith('app/web/')) selected.add('web');
+            else if (importedRegistryPaths.includes(changedPath) || webConfigPaths.includes(changedPath)) selected.add('web');
+            else if (changedPath.startsWith('ops/mascot-worker/') || /^scripts\/mascot-factory(?:-service)?\.mjs$/.test(changedPath)) selected.add('mascot');
+            else if (changedPath.startsWith('mcp/product-host/')) selected.add('mcp');
+            else if (['package.json', 'package-lock.json', 'app/package.json', 'app/package-lock.json'].includes(changedPath)) return allRoots();
+            else if (['mcp/product-host/package.json', 'mcp/product-host/package-lock.json'].includes(changedPath)) selected.add('mcp');
+            else if (changedPath === 'ops/service-build-roots.json') return allRoots();
+            else if (changedPath === '.github/workflows/product-build-root-verification.yml' ||
+              changedPath === '.github/workflows/product-ci.yml' ||
+              changedPath === '.github/workflows/pr-merge-gate.yml') return allRoots();
+            else if (changedPath === '.github/workflows/product-web-owned-image.yml') selected.add('web');
+            else if (changedPath === '.github/workflows/product-mascot-owned-image.yml') selected.add('mascot');
+            else if (changedPath === '.github/workflows/product-host-oci.yml') selected.add('mcp');
+            else if (['tests/service-source-roots.test.mjs', 'tests/mascot-factory.test.mjs', 'tests/mascot-factory-service.test.mjs'].includes(changedPath)) return selected;
+            else if (changedPath.startsWith('docs/') || changedPath.startsWith('.github/coo-release/') ||
+              changedPath === 'registry/kompas/blocks/site-header.js' || changedPath.endsWith('.stories.js') ||
+              (changedPath.startsWith('tests/') && !changedPath.includes('product-build-root-verification'))) return selected;
+            else return allRoots();
+            return selected;
+          }
 
-          test('build verification selector covers shared inputs and relevant contracts', () => {
-            for (const pattern of [
-              'registry/kompas/ui/kompas-button.js',
-              'registry/kompas/components/brand-header.js',
-              'registry/kompas/blocks/stage-checklist.js',
-              'registry/kompas/shells/app-shell.js',
-              'ops/coolify/**',
-              'ops/service-build-roots.json',
-              'scripts/mascot-factory.mjs',
-              'scripts/mascot-factory-service.mjs',
-              'tests/service-source-roots.test.mjs',
-              'tests/mascot-factory.test.mjs',
-              'tests/mascot-factory-service.test.mjs',
-              '.github/workflows/product-build-root-verification.yml'
-            ]) {
-              assert.ok(watchedPaths.includes(pattern), `missing positive build input: ${pattern}`);
+          function rootsForChanges(changedPaths) {
+            const selected = new Set();
+            for (const changedPath of changedPaths) {
+              for (const root of rootsForPath(changedPath)) selected.add(root);
             }
-          });
+            return selected;
+          }
 
-          test('actual workflow globs select nested build inputs and reject unrelated paths', () => {
-            for (const changedPath of [
-              'app/web/src/static-app-v2.js',
-              'registry/kompas/ui/kompas-button.js',
-              'registry/kompas/components/brand-header.js',
-              'registry/kompas/blocks/stage-checklist.js',
-              'registry/kompas/shells/app-shell.js',
-              'ops/mascot-worker/src/server.mjs',
-              'mcp/product-host/Dockerfile',
-              'tests/service-source-roots.test.mjs',
-              'tests/mascot-factory.test.mjs',
-              '.github/workflows/product-build-root-verification.yml'
-            ]) {
-              assert.equal(isBuildSelected(changedPath), true, `expected build selection for ${changedPath}`);
+          function parseNameStatus(output) {
+            const fields = output.split('\0');
+            const changed = [];
+            for (let index = 0; index < fields.length;) {
+              const status = fields[index++];
+              if (!status) continue;
+              changed.push(fields[index++]);
+              if (status.startsWith('R') || status.startsWith('C')) changed.push(fields[index++]);
             }
-            for (const unrelatedPath of [
-              'registry/kompas/blocks/site-header.js',
-              'registry/kompas/blocks/stage-checklist.stories.js',
-              '.github/coo-release/grant-verifier.mjs',
-              '.github/product-build-root-verification/selection.test.mjs',
-              'app/cloudflare-worker/src/index.js',
-              'docs/README.md',
-              'tests/other-unrelated.test.mjs',
-              'tests/product-build-root-verification.test.mjs'
-            ]) {
-              assert.equal(isBuildSelected(unrelatedPath), false, `unexpected build selection for ${unrelatedPath}`);
-            }
-          });
+            return changed.filter(Boolean);
+          }
 
-          test('every selected PR builds exact owned Docker contexts without publication or privilege', () => {
-            for (const argument of [
-              '--build-context registry=./registry',
-              '--build-context config=./ops/coolify',
-              '--file app/web/Dockerfile',
-              'app/web',
-              '--file ops/mascot-worker/Dockerfile',
-              'ops/mascot-worker',
-              '--file mcp/product-host/Dockerfile',
-              'mcp/product-host'
-            ]) {
-              assert.ok(workflow.includes(argument), `missing clean source build argument: ${argument}`);
-            }
-            assert.match(workflow, /permissions:\n  contents: read/);
-            for (const forbidden of [
-              ['pull_request', 'target'].join('_'),
-              ['workflow', 'run'].join('_'),
-              ['packages', 'write'].join(': '),
-              ['docker', 'push'].join(' '),
-              ['ghcr', 'io'].join('.'),
-              ['secrets', ''].join('.')
-            ]) {
-              assert.equal(workflow.includes(forbidden), false, `forbidden CI capability: ${forbidden}`);
-            }
-            assert.match(workflow, /ops\/coolify\/Dockerfile/);
-            assert.match(workflow, /ci-approved/);
-            assert.match(workflow, /native named-context support is unverified/i);
-            assert.match(workflow, /COO readback is required/i);
+          const expectedResources = new Map([
+            ['k0vwdsjazxguvgmh4qixjgxn', 'app/web'],
+            ['cs847jiwtuq5rlm8ntjeohgf', 'app/web'],
+            ['e8rnh91jkim7cladg7lqdmfu', 'ops/mascot-worker'],
+            ['xevk2uwgf7lgbnflyvwkaoqp', 'mcp/product-host'],
+            ['z4ikllc2j5zvhjr2tyloovmg', 'mcp/product-host']
+          ]);
+          assert.equal(buildRoots.resources.length, expectedResources.size, 'all five Product resources must remain mapped');
+          for (const resource of buildRoots.resources) {
+            assert.equal(resource.source_build_ready, true, `source build not ready: ${resource.uuid}`);
+            assert.equal(resource.source_root, expectedResources.get(resource.uuid), `unexpected root for ${resource.uuid}`);
+          }
+          assert.deepEqual(new Set(importedRegistryPaths), new Set([
+            'registry/kompas/ui/kompas-button.js',
+            'registry/kompas/components/brand-header.js',
+            'registry/kompas/blocks/stage-checklist.js',
+            'registry/kompas/shells/app-shell.js'
+          ]), 'Web registry dependency closure changed; update selectors and tests');
+          const triggerPaths = workflow.split('    paths:\n')[1]?.split('\n\npermissions:')[0] ?? '';
+          for (const requiredTrigger of [
+            "'app/**'", "'registry/kompas/**'", "'ops/coolify/**'", "'ops/mascot-worker/**'", "'mcp/product-host/**'",
+            "'package-lock.json'", "'app/package-lock.json'", "'mcp/product-host/package-lock.json'",
+            "'scripts/mascot-factory.mjs'", "'scripts/mascot-factory-service.mjs'",
+            "'.github/workflows/product-build-root-verification.yml'"
+          ]) assert.ok(triggerPaths.includes(requiredTrigger), `missing workflow trigger: ${requiredTrigger}`);
+
+          const fixtures = [
+            [['app/web/src/page.js'], ['web']],
+            [[...importedRegistryPaths], ['web']],
+            [['ops/coolify/nginx.conf'], ['web']],
+            [['ops/mascot-worker/src/server.mjs'], ['mascot']],
+            [['scripts/mascot-factory.mjs'], ['mascot']],
+            [['mcp/product-host/src/index.ts'], ['mcp']],
+            [['mcp/product-host/package-lock.json'], ['mcp']],
+            [['package-lock.json'], ['web', 'mascot', 'mcp']],
+            [['app/package-lock.json'], ['web', 'mascot', 'mcp']],
+            [['ops/service-build-roots.json'], ['web', 'mascot', 'mcp']],
+            [['tests/mascot-factory.test.mjs'], []],
+            [['docs/README.md'], []],
+            [['registry/kompas/blocks/site-header.js'], []],
+            [['ops/mascot-worker/old.mjs', 'app/web/src/new-name.js'], ['web', 'mascot']],
+            [['unclassified/new-input.bin'], ['web', 'mascot', 'mcp']],
+            [['.github/workflows/product-build-root-verification.yml'], ['web', 'mascot', 'mcp']]
+          ];
+          for (const [paths, expected] of fixtures) {
+            assert.deepEqual(rootsForChanges(paths), new Set(expected), `wrong selection for ${paths.join(', ')}`);
+          }
+          assert.deepEqual(parseNameStatus('R100\0app/web/old.js\0mcp/product-host/new.ts\0'),
+            ['app/web/old.js', 'mcp/product-host/new.ts'], 'renames must retain both source paths');
+          assert.deepEqual(rootsForChanges(parseNameStatus('R100\0app/web/old.js\0mcp/product-host/new.ts\0')),
+            new Set(['web', 'mcp']), 'renames across roots must select both Docker builds');
+          assert.deepEqual(parseNameStatus('A\0ops/mascot-worker/new.mjs\0D\0mcp/product-host/old.ts\0'),
+            ['ops/mascot-worker/new.mjs', 'mcp/product-host/old.ts'], 'additions and deletions must remain visible');
+
+          assert.match(workflow, /permissions:\n  contents: read/);
+          for (const forbidden of [
+            ['pull_request', 'target'].join('_'),
+            ['workflow', 'run'].join('_'),
+            ['packages', 'write'].join(': '),
+            ['docker', 'push'].join(' '),
+            ['ghcr', 'io'].join('.'),
+            ['$', '{{ ', 'secrets.', ' }}'].join('')
+          ]) assert.equal(workflow.includes(forbidden), false, `forbidden CI capability: ${forbidden}`);
+          for (const argument of [
+            '--build-context registry=./registry', '--build-context config=./ops/coolify',
+            '--file app/web/Dockerfile', 'app/web', '--file ops/mascot-worker/Dockerfile',
+            'ops/mascot-worker', '--file mcp/product-host/Dockerfile', 'mcp/product-host',
+            'github.event.pull_request.head.sha'
+          ]) assert.ok(workflow.includes(argument), `missing owned source build argument: ${argument}`);
+
+          const productCi = readFileSync('.github/workflows/product-ci.yml', 'utf8');
+          const selectorStart = productCi.indexOf('// ZARI496_WEB_SELECTOR_BEGIN');
+          const selectorEnd = productCi.indexOf('// ZARI496_WEB_SELECTOR_END', selectorStart);
+          assert.ok(selectorStart >= 0 && selectorEnd > selectorStart, 'Product CI Web selector must expose its tested contract');
+          const selectorSource = productCi.slice(productCi.indexOf('\n', selectorStart) + 1, selectorEnd);
+          const selectorTests = execFileSync(process.execPath, ['--input-type=module', '--eval', selectorSource], {
+            encoding: 'utf8',
+            env: { ...process.env, PRODUCT_CI_SELECTOR_TEST_ONLY: '1' }
           });
+          assert.match(selectorTests, /Product CI Web selector contract PASS/);
+
+          assert.equal(execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(), process.env.HEAD_SHA, 'checkout must be exact PR head');
+          execFileSync('git', ['cat-file', '-e', `${process.env.BASE_SHA}^{commit}`]);
+          const diff = execFileSync('git', ['diff', '--name-status', '-z', '--find-renames', `${process.env.BASE_SHA}...${process.env.HEAD_SHA}`], { encoding: 'utf8' });
+          const changedPaths = parseNameStatus(diff);
+          const selected = rootsForChanges(changedPaths);
+          if (process.env.GITHUB_OUTPUT) {
+            for (const root of ['web', 'mascot', 'mcp']) appendFileSync(process.env.GITHUB_OUTPUT, `${root}=${selected.has(root)}\n`);
+          }
+          console.log(`Selector fixtures PASS (${fixtures.length}); changed paths=${changedPaths.length}; selected=${[...selected].join(',') || 'none'}`);
           NODE
           node --test tests/service-source-roots.test.mjs tests/mascot-factory.test.mjs tests/mascot-factory-service.test.mjs
       - name: Run Mascot mock-only regression tests
         run: node --test tests/mascot-factory.test.mjs tests/mascot-factory-service.test.mjs
       - name: Build Web from its owned context and named inputs
+        if: steps.select.outputs.web == 'true'
         run: >-
           docker build --pull
           --build-context registry=./registry
           --build-context config=./ops/coolify
           --file app/web/Dockerfile
-          --tag product-web-root-verify:${{ github.sha }}
+          --tag product-web-root-verify:${{ github.event.pull_request.head.sha }}
           app/web
       - name: Build Mascot Worker from its isolated owned context
+        if: steps.select.outputs.mascot == 'true'
         run: >-
           docker build --pull
-          --label org.opencontainers.image.revision=${{ github.sha }}
+          --label org.opencontainers.image.revision=${{ github.event.pull_request.head.sha }}
           --file ops/mascot-worker/Dockerfile
-          --tag product-mascot-root-verify:${{ github.sha }}
+          --tag product-mascot-root-verify:${{ github.event.pull_request.head.sha }}
           ops/mascot-worker
       - name: Build Product MCP Host from its isolated owned context
+        if: steps.select.outputs.mcp == 'true'
         run: >-
           docker build --pull
           --file mcp/product-host/Dockerfile
-          --tag product-mcp-root-verify:${{ github.sha }}
+          --tag product-mcp-root-verify:${{ github.event.pull_request.head.sha }}
           mcp/product-host

@@ -23,6 +23,7 @@ on:
       - "mcp/**"
       - "package.json"
       - "package-lock.json"
+      - ".github/workflows/**"
       - ".github/workflows/product-ci.yml"
   workflow_dispatch:
 
@@ -54,6 +55,7 @@ jobs:
           test -S /var/run/docker.sock
       - uses: actions/checkout@v4
         with:
+          fetch-depth: 0
           persist-credentials: false
       - name: Verify checked-out main SHA before executing repository code
         shell: bash
@@ -63,6 +65,167 @@ jobs:
           test "$GITHUB_REF" = 'refs/heads/main'
           test "$(git rev-parse --verify HEAD)" = "$GITHUB_SHA"
           test "$(git rev-parse --verify HEAD)" = "$(git rev-parse --verify refs/remotes/origin/main)"
+      - name: Test Web source selector and select affected main build
+        id: web_source
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.before }}
+          HEAD_SHA: ${{ github.sha }}
+        run: |
+          node --input-type=module <<'NODE'
+          // ZARI496_WEB_SELECTOR_BEGIN
+          import assert from 'node:assert/strict';
+          import { appendFileSync, readFileSync } from 'node:fs';
+          import { execFileSync } from 'node:child_process';
+          import path from 'node:path';
+
+          assert.ok(Number(process.versions.node.split('.')[0]) >= 18, 'Product CI runner Node must be >= 18');
+          const workflow = readFileSync('.github/workflows/product-ci.yml', 'utf8');
+          const buildRoots = JSON.parse(readFileSync('ops/service-build-roots.json', 'utf8'));
+          const registryInputs = [...readFileSync('app/web/scripts/build-static.mjs', 'utf8').matchAll(/['"](\.\.\/registry\/[^'"]+)['"]/g)]
+            .map(([, imported]) => path.posix.normalize(path.posix.join('app', imported)));
+          const webConfigInputs = [...readFileSync('app/web/Dockerfile', 'utf8').matchAll(/COPY --from=config \/([^\s]+)/g)]
+            .map(([, input]) => `ops/coolify/${input}`);
+          const webResourceRoots = new Map([
+            ['k0vwdsjazxguvgmh4qixjgxn', 'app/web'],
+            ['cs847jiwtuq5rlm8ntjeohgf', 'app/web'],
+            ['e8rnh91jkim7cladg7lqdmfu', 'ops/mascot-worker'],
+            ['xevk2uwgf7lgbnflyvwkaoqp', 'mcp/product-host'],
+            ['z4ikllc2j5zvhjr2tyloovmg', 'mcp/product-host']
+          ]);
+          assert.equal(buildRoots.resources.length, webResourceRoots.size, 'all Product targets must remain covered');
+          for (const resource of buildRoots.resources) {
+            assert.equal(resource.source_build_ready, true, `source build not ready: ${resource.uuid}`);
+            assert.equal(resource.source_root, webResourceRoots.get(resource.uuid), `unexpected root: ${resource.uuid}`);
+          }
+          assert.deepEqual(new Set(registryInputs), new Set([
+            'registry/kompas/ui/kompas-button.js',
+            'registry/kompas/components/brand-header.js',
+            'registry/kompas/blocks/stage-checklist.js',
+            'registry/kompas/shells/app-shell.js'
+          ]), 'Web registry dependency closure changed; update the selector');
+
+          function selectsWeb(changedPath) {
+            if (changedPath.startsWith('app/web/')) return true;
+            if (registryInputs.includes(changedPath) || webConfigInputs.includes(changedPath)) return true;
+            if (['package.json', 'package-lock.json', 'app/package.json', 'app/package-lock.json'].includes(changedPath)) return true;
+            if (changedPath === 'ops/service-build-roots.json' || changedPath === '.github/workflows/product-ci.yml') return true;
+            if (changedPath.startsWith('ops/coolify/')) return true;
+            if (changedPath.startsWith('mcp/product-host/') || changedPath.startsWith('ops/mascot-worker/') ||
+              changedPath.startsWith('ops/ci/') || changedPath.startsWith('app/cloudflare-worker/') ||
+              changedPath.startsWith('app/mcp-worker/') || changedPath.startsWith('content/') ||
+              changedPath.startsWith('product/') || changedPath.startsWith('www/') ||
+              changedPath.startsWith('scripts/') || changedPath.startsWith('tests/') ||
+              changedPath.startsWith('docs/') || changedPath.startsWith('.github/coo-release/')) return false;
+            if (changedPath.startsWith('registry/')) return false;
+            if (changedPath.startsWith('app/') || changedPath.startsWith('mcp/') ||
+              changedPath.startsWith('ops/') || changedPath.startsWith('.github/')) return true;
+            return true;
+          }
+
+          function shouldBuildWeb(changedPaths) {
+            return changedPaths.length === 0 || changedPaths.some(selectsWeb);
+          }
+
+          function shouldBuildWebForEvent(eventName, changedPaths) {
+            if (eventName === 'workflow_dispatch') return true;
+            if (eventName === 'push') return shouldBuildWeb(changedPaths);
+            throw new Error(`Unsupported Product CI event: ${eventName}`);
+          }
+
+          function parseNameStatus(output) {
+            const fields = output.split('\0');
+            const changed = [];
+            for (let index = 0; index < fields.length;) {
+              const status = fields[index++];
+              if (!status) continue;
+              changed.push(fields[index++]);
+              if (status.startsWith('R') || status.startsWith('C')) changed.push(fields[index++]);
+            }
+            return changed.filter(Boolean);
+          }
+
+          const triggerBlock = workflow.split('    paths:\n')[1]?.split('\n  workflow_dispatch:')[0] ?? '';
+          for (const requiredTrigger of ['"mcp/**"', '"package-lock.json"', '"app/**"', '"ops/coolify/**"']) {
+            assert.ok(triggerBlock.includes(requiredTrigger), `missing Product CI trigger: ${requiredTrigger}`);
+          }
+          assert.match(workflow, /permissions:\n  contents: read/);
+          const forbidden = [
+            ['pull_request', '_target'].join(''), ['workflow', '_run'].join(''),
+            ['packages', ': ', 'write'].join(''), ['docker', ' push'].join(''),
+            ['ghcr', '.io'].join(''), ['$', '{{ ', 'secrets.', ' }}'].join('')
+          ];
+          for (const capability of forbidden) assert.equal(workflow.includes(capability), false, `unexpected capability: ${capability}`);
+          const webGate = ['if: steps.web_source.outputs', '.web == ', String.fromCharCode(39), 'true', String.fromCharCode(39)].join('');
+          assert.equal(workflow.split(webGate).length - 1, 3, 'Web build, provenance and negative-start checks must share the selector');
+          assert.ok(workflow.includes('workflow_dispatch'), 'manual full validation remains available');
+
+          const fixtures = [
+            [['app/web/src/static-app-v2.js'], true],
+            [[...registryInputs], true],
+            [['ops/coolify/nginx.conf', 'ops/coolify/40-release-provenance.sh'], true],
+            [['package-lock.json'], true],
+            [['app/package-lock.json'], true],
+            [['ops/service-build-roots.json'], true],
+            [['.github/workflows/product-ci.yml'], true],
+            [['mcp/product-host/src/index.ts'], false],
+            [['mcp/product-host/package-lock.json'], false],
+            [['ops/mascot-worker/mascot-factory-service.mjs'], false],
+            [['scripts/mascot-factory.mjs'], false],
+            [['app/cloudflare-worker/src/index.ts'], false],
+            [['app/mcp-worker/src/index.ts'], false],
+            [['tests/ci-path-coverage.test.mjs'], false],
+            [['scripts/ci-path-coverage.mjs'], false],
+            [['registry/kompas/blocks/site-header.js'], false],
+            [['docs/README.md'], false],
+            [['app/web/old-file.js', 'mcp/product-host/new-file.ts'], true],
+            [['unclassified/new-input.bin'], true]
+          ];
+          for (const [paths, expected] of fixtures) {
+            assert.equal(shouldBuildWeb(paths), expected, `wrong Web selection for ${paths.join(', ')}`);
+          }
+          assert.deepEqual(parseNameStatus('R100\0app/web/old.js\0mcp/product-host/new.ts\0'),
+            ['app/web/old.js', 'mcp/product-host/new.ts'], 'renames must retain both paths');
+          assert.equal(shouldBuildWeb(parseNameStatus('R100\0app/web/old.js\0mcp/product-host/new.ts\0')), true,
+            'a rename out of Web must build Web');
+          assert.equal(shouldBuildWeb(parseNameStatus('R100\0mcp/product-host/old.ts\0app/web/new.js\0')), true,
+            'a rename into Web must build Web');
+          assert.equal(shouldBuildWeb(parseNameStatus('D\0app/web/removed.js\0')), true,
+            'a Web deletion must build Web');
+          assert.equal(shouldBuildWeb(parseNameStatus('A\0mcp/product-host/new.ts\0')), false,
+            'an MCP-only addition must not build Web');
+          assert.equal(shouldBuildWeb(parseNameStatus('D\0mcp/product-host/removed.ts\0')), false,
+            'an MCP-only deletion must not build Web');
+          assert.equal(shouldBuildWeb([]), true, 'empty or unknown diff fails closed');
+          assert.equal(shouldBuildWebForEvent('workflow_dispatch', []), true, 'manual audit always builds Web');
+          assert.equal(shouldBuildWebForEvent('push', ['mcp/product-host/src/index.ts']), false,
+            'MCP-only main push skips the Web OCI build');
+
+          if (process.env.PRODUCT_CI_SELECTOR_TEST_ONLY === '1') {
+            console.log(`Product CI Web selector contract PASS (${fixtures.length} path fixtures plus rename/delete/event cases)`);
+            process.exit(0);
+          }
+          // ZARI496_WEB_SELECTOR_END
+
+          const eventName = process.env.EVENT_NAME;
+          let changedPaths = [];
+          let buildWeb = true;
+          if (eventName === 'push') {
+            const baseSha = process.env.BASE_SHA ?? '';
+            const headSha = process.env.HEAD_SHA ?? '';
+            const zeroSha = /^0+$/.test(baseSha);
+            assert.equal(execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(), headSha,
+              'selector checkout must match the exact pushed SHA');
+            if (baseSha && !zeroSha) {
+              execFileSync('git', ['cat-file', '-e', `${baseSha}^{commit}`]);
+              const diff = execFileSync('git', ['diff', '--name-status', '-z', '--find-renames', `${baseSha}...${headSha}`], { encoding: 'utf8' });
+              changedPaths = parseNameStatus(diff);
+            }
+          }
+          buildWeb = shouldBuildWebForEvent(eventName, changedPaths);
+          appendFileSync(process.env.GITHUB_OUTPUT, `web=${buildWeb}\n`);
+          console.log(`Web selector: event=${eventName}; changed=${changedPaths.length}; build=${buildWeb}`);
+          NODE
       - name: Enforce external reviewed-promotion contract
         run: python3 -m unittest discover -s tests -p test_release_promotion_contract.py -v
       # The repository root is never a Docker build context. Full-repository
@@ -113,12 +276,14 @@ jobs:
             --workdir /workspace "$CI_VALIDATION_TAG" \
             sh -ec 'npm run validate:code'
       - name: Build web OCI image from app/web and named shared inputs only
+        if: steps.web_source.outputs.web == 'true'
         run: |
           set -euo pipefail
           docker build --build-context registry=./registry --build-context config=./ops/coolify \
             --file app/web/Dockerfile --label "org.opencontainers.image.revision=$GITHUB_SHA" \
             --tag "$CI_VERIFIED_TAG" app/web
       - name: Verify source SHA is emitted by the real nginx entrypoint
+        if: steps.web_source.outputs.web == 'true'
         run: |
           set -euo pipefail
           name="$CI_CANARY_NAME"
@@ -126,6 +291,7 @@ jobs:
           docker run -d --name "$name" --network none --memory 384m --memory-swap 384m --cpus 1 -e SOURCE_COMMIT="${GITHUB_SHA}" "$CI_VERIFIED_TAG"
           docker exec "$name" cat /usr/share/nginx/html/__release.json | python3 -c 'import json,os,sys; x=json.load(sys.stdin); assert x["commit"]==os.environ["GITHUB_SHA"], "wrong image source SHA"; assert x["source"]=="jtrtdhrst/zar-i-szlif"'
       - name: Reject versionless container starts
+        if: steps.web_source.outputs.web == 'true'
         run: |
           negative="${RUNNER_TEMP}/negative-release-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.log"
           if docker run --rm --network none --memory 384m --memory-swap 384m --cpus 1 "$CI_VERIFIED_TAG" > "$negative" 2>&1; then
