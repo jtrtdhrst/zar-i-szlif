@@ -1,5 +1,8 @@
 name: PR Merge Gate
 # ZARI-269: require pre-merge real Docker builds for Product Web, Product MCP Host, and the separate Mascot Worker when their source roots change.
+# ZARI-555: one workflow owns both required merge contexts. The exact-checkout
+# validation was folded in from the retired native-git-delivery-e2e.yml so the
+# repository still reports 'PR baseline' and 'Verify GitHub PR and main checkout'.
 
 on:
   pull_request:
@@ -7,18 +10,54 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths:
-      - '.github/workflows/pr-merge-gate.yml'
-      - 'ops/mascot-worker/**'
-      - 'scripts/mascot-factory.mjs'
-      - 'scripts/mascot-factory-service.mjs'
 
 permissions:
   contents: read
 
 jobs:
+  native-git-delivery:
+    name: Verify GitHub PR and main checkout
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout exact GitHub event commit, without persisted token
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Assert repository identity, Git history and event SHA
+        shell: bash
+        env:
+          EXPECTED_REPO: jtrtdhrst/zar-i-szlif
+          EXPECTED_SHA: ${{ github.sha }}
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+          REF_NAME: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = "$EXPECTED_REPO"
+          test "$(git rev-parse --verify HEAD)" = "$EXPECTED_SHA"
+          test -z "$(git status --porcelain)"
+          case "$EVENT_NAME" in
+            pull_request) test "$BASE_REF" = main ;;
+            push) test "$REF_NAME" = refs/heads/main ;;
+            workflow_dispatch) test "$REF_NAME" = refs/heads/main ;;
+            *) echo "Unexpected event: $EVENT_NAME" >&2; exit 1 ;;
+          esac
+          # No GitHub write credential may be persisted in the checkout.
+          ! git config --local --get http.https://github.com/.extraheader
+          test -f mcp/product-host/Dockerfile
+      - name: Validate repository-specific source without network access
+        shell: bash
+        run: |
+          set -euo pipefail
+          node -e "const fs=require('fs'); JSON.parse(fs.readFileSync('mcp/product-host/package.json','utf8'))"
+          test -f mcp/product-host/package-lock.json
+
   pr-baseline:
     name: PR baseline
+    # PR-only: the exact-main checkout job above covers main pushes, so the
+    # expensive baseline builds must not run again after every merge.
+    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -56,7 +95,9 @@ jobs:
           set -euo pipefail
           # GitHub's pull_request checkout is a synthetic merge commit;
           # first parent is trusted main, HEAD is the proposed merge tree.
-          changed="$(git diff --name-only HEAD^1 HEAD)"
+          # --no-renames keeps both sides of a move, so a file renamed out of a
+          # selected root still selects that root (deletes are always listed).
+          changed="$(git diff --name-only --no-renames HEAD^1 HEAD)"
           if printf '%s\n' "$changed" | grep -Eq '^(app/|registry/|content/|ops/coolify/|scripts/|tests/|product/|www/|package.json$|package-lock.json$|.dockerignore$|.github/workflows/product-ci.yml$|.github/workflows/pr-merge-gate.yml$)'; then
             echo "Product source changed: verify the complete codebase in an isolated container"
             toolchain="premerge-product-validation:$GITHUB_SHA"

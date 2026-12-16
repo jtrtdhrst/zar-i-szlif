@@ -91,9 +91,10 @@ class ReleaseContractTests(unittest.TestCase):
         self.assertIn("permissions:\n  contents: read\n", self.source)
 
     def test_owned_image_workflows_use_ephemeral_hosted_main_only(self):
-        # Web and mascot retain their dedicated trusted-main hosted publishers.
+        # Mascot retains its dedicated trusted-main hosted publisher. The Web
+        # OCI publisher was retired as redundant with the Git-backed Coolify
+        # build; its unique health smoke now lives in product-ci.yml.
         paths = (
-            ".github/workflows/product-web-owned-image.yml",
             ".github/workflows/product-mascot-owned-image.yml",
         )
         for path in paths:
@@ -114,6 +115,14 @@ class ReleaseContractTests(unittest.TestCase):
                 self.assertIn("org.opencontainers.image.revision", content)
                 self.assertNotIn("pull_request:", content)
                 self.assertNotIn("pull_request_target:", content)
+
+    def test_redundant_web_oci_publisher_stays_retired(self):
+        # Coolify builds Product Web from Git on main; the rollback target is
+        # the previous Coolify deployment digest, not a GHCR tag. No consumer
+        # may resurrect the duplicate publisher.
+        self.assertFalse((ROOT / ".github/workflows/product-web-owned-image.yml").exists())
+        for workflow in sorted((ROOT / ".github" / "workflows").glob("*.yml")):
+            self.assertNotIn("ghcr.io/jtrtdhrst/product-web:", workflow.read_text(encoding="utf-8"), workflow.name)
 
     def test_product_host_has_one_trusted_main_publisher_and_pr_only_verification(self):
         # The legacy Product MCP publisher failed GHCR authorization; never

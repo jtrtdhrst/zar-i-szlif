@@ -290,6 +290,15 @@ jobs:
           trap 'docker rm -f "$name" >/dev/null 2>&1 || true' EXIT
           docker run -d --name "$name" --network none --memory 384m --memory-swap 384m --cpus 1 -e SOURCE_COMMIT="${GITHUB_SHA}" "$CI_VERIFIED_TAG"
           docker exec "$name" cat /usr/share/nginx/html/__release.json | python3 -c 'import json,os,sys; x=json.load(sys.stdin); assert x["commit"]==os.environ["GITHUB_SHA"], "wrong image source SHA"; assert x["source"]=="jtrtdhrst/zar-i-szlif"'
+          # Preserved from the retired Web OCI publisher: the real nginx
+          # entrypoint must answer its health endpoint, not only emit a file.
+          docker exec "$name" sh -ec '
+            for n in $(seq 1 30); do
+              if test "$(wget -q -O - http://127.0.0.1/healthz 2>/dev/null)" = ok; then break; fi
+              sleep 1
+            done
+            test "$(wget -q -O - http://127.0.0.1/healthz)" = ok
+          '
       - name: Reject versionless container starts
         if: steps.web_source.outputs.web == 'true'
         run: |
