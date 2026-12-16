@@ -367,6 +367,7 @@ test("Product Web Coolify watch-path manifest selects only the canonical app and
     "app/**",
     "scripts/**",
     "!scripts/ci-path-coverage.mjs",
+    "tests/**",
     "registry/**",
     "content/**",
     "ops/coolify/**",
@@ -393,6 +394,9 @@ test("Product Web Coolify watch-path manifest selects only the canonical app and
     "scripts/lint.mjs",
     "scripts/install-git-hooks.mjs",
     "scripts/coolify-healthz-smoke.mjs",
+    "tests/ci-path-coverage.test.mjs",
+    "tests/fixtures/paperclip-projects.json",
+    "tests/new-added.test.mjs",
     "registry/kompas/ui/button.js",
     "content/catalog.json",
     "ops/coolify/nginx.conf",
@@ -403,7 +407,6 @@ test("Product Web Coolify watch-path manifest selects only the canonical app and
     ".dockerignore",
   ]) assert.equal(matches(runtimePath), true, runtimePath);
   for (const nonRuntimePath of [
-    "tests/ci-path-coverage.test.mjs",
     "scripts/ci-path-coverage.mjs",
     "ops/coolify/product-web-watch-paths.json",
     ".github/workflows/product-ci.yml",

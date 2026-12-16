@@ -13,6 +13,7 @@
     "app/**",
     "scripts/**",
     "!scripts/ci-path-coverage.mjs",
+    "tests/**",
     "registry/**",
     "content/**",
     "ops/coolify/**",
