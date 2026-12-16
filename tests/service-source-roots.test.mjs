@@ -168,4 +168,3 @@ test('build-root verification proves both the owned web Dockerfile and the actua
   // The Coolify-context build must use repository root context (.), not app/web.
   assert.match(workflow, /--file ops\/coolify\/Dockerfile[\s\S]*\n\s+\./);
 });
-
