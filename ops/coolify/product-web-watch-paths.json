@@ -1,0 +1,37 @@
+{
+  "schema_version": 1,
+  "application_uuid": "k0vwdsjazxguvgmh4qixjgxn",
+  "repository": "jtrtdhrst/zar-i-szlif",
+  "branch": "main",
+  "observed_build": {
+    "source_sha": "f8d24d1938cc50f250fed6851f4dbf6b32fd6ccf",
+    "base_directory": "/",
+    "dockerfile_location": "/ops/coolify/Dockerfile",
+    "note": "Observed live build uses the repository-root context and this Dockerfile; it is not yet migrated to app/web with named contexts. Preserve scripts/** until a separately reviewed build-root migration is verified."
+  },
+  "watch_paths": [
+    "app/**",
+    "scripts/**",
+    "tests/**",
+    "registry/**",
+    "content/**",
+    "ops/coolify/**",
+    "ops/mascot-worker/**",
+    "ops/service-build-roots.json",
+    "product/**",
+    "www/**",
+    "mcp/product-host/Dockerfile",
+    "mcp/README.md",
+    ".github/workflows/product-ci.yml",
+    ".github/workflows/product-build-root-verification.yml",
+    ".github/workflows/product-web-owned-image.yml",
+    ".github/workflows/product-mascot-owned-image.yml",
+    ".github/workflows/product-host-oci.yml",
+    ".github/workflows/product-host-owned-image.yml",
+    ".github/workflows/product-web-production-e2e.yml",
+    ".github/workflows/cloudflare-worker-release.yml",
+    "package.json",
+    "package-lock.json",
+    ".dockerignore"
+  ]
+}
