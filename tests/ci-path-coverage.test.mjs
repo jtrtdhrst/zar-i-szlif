@@ -366,12 +366,10 @@ test("Product Web Coolify watch-path manifest selects only the canonical app and
   const expected = [
     "app/**",
     "scripts/**",
-    "!scripts/ci-path-coverage.mjs",
     "tests/**",
     "registry/**",
     "content/**",
     "ops/coolify/**",
-    "!ops/coolify/product-web-watch-paths.json",
     "ops/mascot-worker/**",
     "ops/service-build-roots.json",
     "product/**",
@@ -406,12 +404,14 @@ test("Product Web Coolify watch-path manifest selects only the canonical app and
     "scripts/lint.mjs",
     "scripts/install-git-hooks.mjs",
     "scripts/coolify-healthz-smoke.mjs",
+    "scripts/ci-path-coverage.mjs",
     "tests/ci-path-coverage.test.mjs",
     "tests/fixtures/paperclip-projects.json",
     "tests/new-added.test.mjs",
     "registry/kompas/ui/button.js",
     "content/catalog.json",
     "ops/coolify/nginx.conf",
+    "ops/coolify/product-web-watch-paths.json",
     "ops/mascot-worker/reference-pins.json",
     "ops/mascot-worker/added-renamed-file.mjs",
     "ops/service-build-roots.json",
@@ -432,8 +432,6 @@ test("Product Web Coolify watch-path manifest selects only the canonical app and
     ".dockerignore",
   ]) assert.equal(matches(runtimePath), true, runtimePath);
   for (const nonRuntimePath of [
-    "scripts/ci-path-coverage.mjs",
-    "ops/coolify/product-web-watch-paths.json",
     ".github/workflows/unrelated-workflow.yml",
     "mcp/product-host/package.json",
     "mcp/other/README.md",
@@ -441,9 +439,6 @@ test("Product Web Coolify watch-path manifest selects only the canonical app and
     "docs/README.md",
     "README.md",
   ]) assert.equal(matches(nonRuntimePath), false, nonRuntimePath);
-
-  assert.equal(manifest.watch_paths.indexOf("!scripts/ci-path-coverage.mjs"),
-    manifest.watch_paths.indexOf("scripts/**") + 1);
 
   const dockerfile = readFileSync(new URL("../ops/coolify/Dockerfile", import.meta.url), "utf8");
   assert.match(dockerfile, /^COPY \. \.$/m);

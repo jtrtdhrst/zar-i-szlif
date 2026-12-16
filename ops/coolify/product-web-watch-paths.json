@@ -12,12 +12,10 @@
   "watch_paths": [
     "app/**",
     "scripts/**",
-    "!scripts/ci-path-coverage.mjs",
     "tests/**",
     "registry/**",
     "content/**",
     "ops/coolify/**",
-    "!ops/coolify/product-web-watch-paths.json",
     "ops/mascot-worker/**",
     "ops/service-build-roots.json",
     "product/**",
