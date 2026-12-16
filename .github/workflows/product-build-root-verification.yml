@@ -183,7 +183,9 @@ jobs:
             '--build-context registry=./registry', '--build-context config=./ops/coolify',
             '--file app/web/Dockerfile', 'app/web', '--file ops/mascot-worker/Dockerfile',
             'ops/mascot-worker', '--file mcp/product-host/Dockerfile', 'mcp/product-host',
-            'github.event.pull_request.head.sha'
+            'github.event.pull_request.head.sha',
+            '--file ops/coolify/Dockerfile',
+            'product-web-coolify-root-verify'
           ]) assert.ok(workflow.includes(argument), `missing owned source build argument: ${argument}`);
 
           const productCi = readFileSync('.github/workflows/product-ci.yml', 'utf8');
@@ -219,6 +221,13 @@ jobs:
           --file app/web/Dockerfile
           --tag product-web-root-verify:${{ github.event.pull_request.head.sha }}
           app/web
+      - name: Build actual Coolify Web Dockerfile (repo-root context) for release-path parity
+        if: steps.select.outputs.web == 'true'
+        run: >-
+          docker build --pull
+          --file ops/coolify/Dockerfile
+          --tag product-web-coolify-root-verify:${{ github.event.pull_request.head.sha }}
+          .
       - name: Build Mascot Worker from its isolated owned context
         if: steps.select.outputs.mascot == 'true'
         run: >-

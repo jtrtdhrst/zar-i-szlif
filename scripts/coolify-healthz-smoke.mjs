@@ -8,7 +8,9 @@
 //
 // It fails closed on any missing route, wrong content type, redirect drift or
 // SPA-fallback regression, so the readiness probe cannot silently degrade to
-// the HTML shell.
+// the HTML shell. Release provenance (ZARI-540) is likewise fail-closed: the
+// exact /__release.json route must be no-store JSON or an explicit 404,
+// never the SPA shell.
 
 const baseUrl = (process.argv[2] || process.env.COOLIFY_SMOKE_BASE_URL || "").replace(/\/+$/, "");
 if (!baseUrl) {
@@ -66,6 +68,61 @@ try {
   const healthzBody = await healthz.text();
   check("/healthz is 200 text/plain", healthz.status === 200 && isPlainText(healthz), `${healthz.status} ${contentType(healthz)}`);
   check('/healthz body is the literal "ok\\n"', healthzBody === "ok\n", JSON.stringify(healthzBody));
+
+  // Release provenance (ZARI-540): exact route only, no-store, fail-closed.
+  // The build-stage artifact has no __release.json yet (the runtime entrypoint
+  // writes it from SOURCE_COMMIT), so there a 404 is the correct fail-closed
+  // answer. Set RELEASE_PROVENANCE_REQUIRED=1 (and optionally
+  // EXPECTED_RELEASE_SHA) once the entrypoint-generated file exists.
+  const provenanceRequired = process.env.RELEASE_PROVENANCE_REQUIRED === "1";
+  const expectedReleaseSha = process.env.EXPECTED_RELEASE_SHA || "";
+  const release = await get("/__release.json");
+  const releaseBody = await release.text();
+  const releaseCacheControl = release.headers.get("cache-control") ?? "";
+  const isJson = /^application\/json\b/i.test(contentType(release));
+  check(
+    "/__release.json is never the SPA shell",
+    // A fail-closed 404 legitimately carries nginx's small HTML error page;
+    // the regression being guarded is returning the 200 SPA app shell.
+    !releaseBody.includes(SPA_MARKER) && !(release.status === 200 && isHtml(release)),
+    `${release.status} ${contentType(release)}`,
+  );
+  check(
+    "/__release.json sends Cache-Control: no-store",
+    /(?:^|,)\s*no-store\s*(?:,|$)/i.test(releaseCacheControl),
+    `${release.status} cache-control=${JSON.stringify(releaseCacheControl)}`,
+  );
+  if (release.status === 200) {
+    let releaseJson = null;
+    try {
+      releaseJson = JSON.parse(releaseBody);
+    } catch {
+      releaseJson = null;
+    }
+    check(
+      "/__release.json is 200 application/json with the canonical schema",
+      isJson &&
+        releaseJson !== null &&
+        /^[0-9a-f]{40}$/.test(releaseJson.commit ?? "") &&
+        releaseJson.source === "jtrtdhrst/zar-i-szlif" &&
+        (!expectedReleaseSha || releaseJson.commit === expectedReleaseSha),
+      `${release.status} ${contentType(release)} ${releaseBody.slice(0, 120)}`,
+    );
+  } else {
+    check(
+      "/__release.json missing file fails closed with explicit 404",
+      release.status === 404 && !provenanceRequired,
+      `${release.status} provenanceRequired=${provenanceRequired}`,
+    );
+  }
+
+  const releaseExtra = await get("/__release.json/extra");
+  const releaseExtraBody = await releaseExtra.text();
+  check(
+    "/__release.json/extra does not match the exact provenance route",
+    releaseExtra.status === 200 && isHtml(releaseExtra) && releaseExtraBody.includes(SPA_MARKER),
+    `${releaseExtra.status} ${contentType(releaseExtra)}`,
+  );
 
   const health = await get("/health");
   const healthBody = await health.text();
