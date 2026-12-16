@@ -3,7 +3,12 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
+
+// The real Coolify Web build runs `npm test` in a node:24-bookworm-slim stage
+// without a git binary, so the Git behavior fixture must skip there instead of
+// spawning a missing executable.
+const gitAvailable = spawnSync("git", ["--version"], { stdio: "ignore" }).status === 0;
 
 const repo = resolve(import.meta.dirname, "..");
 const workflows = resolve(repo, ".github", "workflows");
@@ -49,7 +54,10 @@ test("exact-main verification runs on push while the expensive baseline stays PR
   );
 });
 
-test("changed-path selection sees both sides of a rename and every delete", () => {
+test(
+  "changed-path selection sees both sides of a rename and every delete",
+  { skip: gitAvailable ? false : "git binary is not installed in this build environment" },
+  () => {
   const dir = mkdtempSync(join(tmpdir(), "merge-gate-"));
   const git = (...args) =>
     execFileSync("git", ["-c", "user.name=CI", "-c", "user.email=ci@example.invalid", ...args], {
