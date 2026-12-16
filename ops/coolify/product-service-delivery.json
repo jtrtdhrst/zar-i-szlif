@@ -1,0 +1,53 @@
+{
+  "schema_version": 1,
+  "source_repository": "jtrtdhrst/zar-i-szlif",
+  "source_branch": "main",
+  "source_build_manifest": "ops/service-build-roots.json",
+  "observed_at": "2026-12-16",
+  "policy": "Each Product service has exactly one production delivery path. A Git-backed service is delivered by Coolify watch paths; an image-backed service is delivered by the exact digest published by its single OCI workflow. Artifact-only lanes are manual and are never a second production publisher.",
+  "evidence": {
+    "web_release_readback": "https://panel.zariszlif.pl/__release.json",
+    "mcp_health_readback": "https://mcp.zariszlif.pl/health",
+    "mascot_readback": "Private Coolify resource; no public release endpoint."
+  },
+  "services": [
+    {
+      "id": "product-web",
+      "production_uuid": "k0vwdsjazxguvgmh4qixjgxn",
+      "delivery": "git",
+      "watch_manifest": "ops/coolify/product-web-watch-paths.json",
+      "post_merge_image_workflow": null,
+      "rollback": "Previous Coolify deployment."
+    },
+    {
+      "id": "product-mascot-worker",
+      "production_uuid": "e8rnh91jkim7cladg7lqdmfu",
+      "delivery": "git",
+      "watch_manifest": null,
+      "post_merge_image_workflow": null,
+      "manual_artifact_workflow": ".github/workflows/product-mascot-owned-image.yml",
+      "rollback": "Previous Coolify deployment; the manual OCI lane is not a production consumer."
+    },
+    {
+      "id": "product-mcp-host",
+      "production_uuid": "z4ikllc2j5zvhjr2tyloovmg",
+      "delivery": "image",
+      "watch_manifest": null,
+      "post_merge_image_workflow": ".github/workflows/product-host-oci.yml",
+      "image": "ghcr.io/jtrtdhrst/zar-i-szlif-product-host",
+      "rollback": "Previous Coolify image digest."
+    }
+  ],
+  "non_production_resources": [
+    {
+      "id": "zar-i-szlif-mcp-host",
+      "uuid": "xevk2uwgf7lgbnflyvwkaoqp",
+      "role": "Private Git candidate for Product MCP Host; never a production delivery path."
+    },
+    {
+      "id": "zar-i-szlif-image-canary",
+      "uuid": "cs847jiwtuq5rlm8ntjeohgf",
+      "role": "Product Web image canary; never a production delivery path."
+    }
+  ]
+}
