@@ -41,6 +41,10 @@ RUN npm --prefix app run build
 #
 # KOMAA-1565: the rebind must happen exactly once and no enabled nginx config
 # may still listen on :80; the guards below fail the build otherwise.
+#
+# ZARI-540: the smoke runs twice over real HTTP — first with no
+# __release.json (explicit no-store 404, never the SPA shell), then with an
+# entrypoint-shaped fixture file (required 200 application/json, no-store).
 RUN printf '#!/bin/sh\nexit 101\n' > /usr/sbin/policy-rc.d \
     && chmod +x /usr/sbin/policy-rc.d \
     && apt-get update \
@@ -57,6 +61,9 @@ RUN printf '#!/bin/sh\nexit 101\n' > /usr/sbin/policy-rc.d \
     && nginx -t \
     && nginx \
     && node scripts/coolify-healthz-smoke.mjs http://127.0.0.1:18999 \
+    && zero40=$(printf '0%.0s' $(seq 1 40)) \
+    && printf '{"commit":"%s","source":"jtrtdhrst/zar-i-szlif"}\n' "$zero40" > /usr/share/nginx/html/__release.json \
+    && RELEASE_PROVENANCE_REQUIRED=1 EXPECTED_RELEASE_SHA="$zero40" node scripts/coolify-healthz-smoke.mjs http://127.0.0.1:18999 \
     && nginx -s quit
 
 FROM nginx:alpine AS runtime

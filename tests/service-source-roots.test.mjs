@@ -159,3 +159,12 @@ test('web OCI push watch covers every named registry input and only its source d
   assert.ok(workflow.includes('--build-context config=./ops/coolify'));
   assert.ok(workflow.includes('--tag "$IMAGE" app/web'));
 });
+
+test('build-root verification proves both the owned web Dockerfile and the actual Coolify web Dockerfile', () => {
+  const workflow = readFileSync(resolve(repo, '.github/workflows/product-build-root-verification.yml'), 'utf8');
+  assert.match(workflow, /docker build --pull[\s\S]*--file app\/web\/Dockerfile[\s\S]*app\/web/);
+  assert.match(workflow, /Build actual Coolify Web Dockerfile \(repo-root context\) for release-path parity/);
+  assert.match(workflow, /docker build --pull[\s\S]*--file ops\/coolify\/Dockerfile[\s\S]*--tag product-web-coolify-root-verify/);
+  // The Coolify-context build must use repository root context (.), not app/web.
+  assert.match(workflow, /--file ops\/coolify\/Dockerfile[\s\S]*\n\s+\./);
+});
