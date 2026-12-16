@@ -24,7 +24,6 @@
     "mcp/README.md",
     ".github/workflows/product-ci.yml",
     ".github/workflows/product-build-root-verification.yml",
-    ".github/workflows/product-web-owned-image.yml",
     ".github/workflows/product-mascot-owned-image.yml",
     ".github/workflows/product-host-oci.yml",
     ".github/workflows/product-host-owned-image.yml",

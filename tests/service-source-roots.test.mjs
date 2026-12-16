@@ -92,10 +92,11 @@ test('Product CI builds with source-owned contexts, not the repository root', ()
   assert.match(workflow, /ops\/service-build-roots\.json/);
 });
 
-test('all three source-owned OCI lanes verify the published SHA and digest', () => {
-  // Web and mascot retain the existing docker CLI-based immutable digest flow.
+test('source-owned OCI lanes verify the published SHA and digest', () => {
+  // Mascot retains the docker CLI-based immutable digest flow. Product Web's
+  // duplicate GHCR publication was retired by ZARI-555: Coolify builds the Web
+  // image from Git, and no active or rollback consumer reads that registry tag.
   const jobs = [
-    ['product-web-owned-image.yml', 'app/web'],
     ['product-mascot-owned-image.yml', 'ops/mascot-worker']
   ];
   for (const [file, root] of jobs) {
@@ -148,16 +149,13 @@ test('offline full-repository validation keeps npm cache inside disposable volum
 });
 
 
-test('web OCI push watch covers every named registry input and only its source dependencies', () => {
-  const workflow = readFileSync(resolve(repo, '.github/workflows/product-web-owned-image.yml'), 'utf8');
-  assert.ok(workflow.includes('branches: [main]'));
-  for (const source of ['app/web/**', 'registry/**', 'ops/coolify/**']) {
-    assert.ok(workflow.includes(`- '${source}'`), `missing push watch: ${source}`);
-  }
-  assert.ok(!workflow.includes("'registry/kompas/**'"), 'subfolder-only watch silently misses other registry inputs');
-  assert.ok(workflow.includes('--build-context registry=./registry'));
-  assert.ok(workflow.includes('--build-context config=./ops/coolify'));
-  assert.ok(workflow.includes('--tag "$IMAGE" app/web'));
+test('redundant Web OCI publication is retired and its unique smoke check stays in Product CI', () => {
+  assert.equal(existsSync(resolve(repo, '.github/workflows/product-web-owned-image.yml')), false);
+  const productCi = readFileSync(resolve(repo, '.github/workflows/product-ci.yml'), 'utf8');
+  assert.match(productCi, /http:\/\/127\.0\.0\.1\/healthz/);
+  assert.match(productCi, /--file app\/web\/Dockerfile[\s\S]*?app\/web/);
+  const manifest = JSON.parse(readFileSync(resolve(repo, 'ops/coolify/product-web-watch-paths.json'), 'utf8'));
+  assert.ok(!manifest.watch_paths.includes('.github/workflows/product-web-owned-image.yml'));
 });
 
 test('build-root verification proves both the owned web Dockerfile and the actual Coolify web Dockerfile', () => {

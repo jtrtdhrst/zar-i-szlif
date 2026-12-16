@@ -28,7 +28,6 @@ on:
       - 'tests/mascot-factory-service.test.mjs'
       - '.github/workflows/product-build-root-verification.yml'
       - '.github/workflows/product-ci.yml'
-      - '.github/workflows/product-web-owned-image.yml'
       - '.github/workflows/product-mascot-owned-image.yml'
       - '.github/workflows/product-host-oci.yml'
       - '.github/workflows/pr-merge-gate.yml'
@@ -85,7 +84,6 @@ jobs:
             else if (changedPath === '.github/workflows/product-build-root-verification.yml' ||
               changedPath === '.github/workflows/product-ci.yml' ||
               changedPath === '.github/workflows/pr-merge-gate.yml') return allRoots();
-            else if (changedPath === '.github/workflows/product-web-owned-image.yml') selected.add('web');
             else if (changedPath === '.github/workflows/product-mascot-owned-image.yml') selected.add('mascot');
             else if (changedPath === '.github/workflows/product-host-oci.yml') selected.add('mcp');
             else if (['tests/service-source-roots.test.mjs', 'tests/mascot-factory.test.mjs', 'tests/mascot-factory-service.test.mjs'].includes(changedPath)) return selected;
