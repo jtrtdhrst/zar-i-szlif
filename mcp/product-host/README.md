@@ -57,6 +57,7 @@ row matches — absence is reported to the model, not as a protocol failure.
 | route                                       | method      | behaviour                                                        |
 | ------------------------------------------- | ----------- | ---------------------------------------------------------------- |
 | `/health`                                   | GET         | `200 {ok:true,name,version,environment}` — public                  |
+| `/__release.json`                           | GET         | `200 {commit,source}` runtime provenance, or `503` fail-closed when `SOURCE_COMMIT` is missing/invalid — public |
 | `/`                                         | GET         | short service info — public                                      |
 | `/.well-known/oauth-protected-resource`     | GET         | RFC 9728 metadata (see below)                                    |
 | `/mcp`                                      | POST        | Streamable HTTP MCP, stateless, requires a Supabase bearer token |
@@ -85,6 +86,20 @@ Metadata document:
 or `API_EXTERNAL_URL`), not the internal URL used server-side for PostgREST: a self-hosted
 stack's `http://api-gw-…:8000` alias is not resolvable by any MCP client.
 
+`GET /__release.json` is the runtime provenance readback, with the same canonical schema
+as Product Web:
+
+```json
+{"commit":"<40-hex SOURCE_COMMIT>","source":"jtrtdhrst/zar-i-szlif"}
+```
+
+Only the repository identity and the exact commit are published. `SOURCE_COMMIT` is
+trimmed, must be exactly 40 hex characters and is reported lowercase; anything else
+(branch name, tag, short SHA, empty value) is never published. When it is missing or
+invalid the route answers `503 {"error":"release_provenance_unavailable"}` with
+`Cache-Control: no-store`, and `/health` keeps working — the image-backed deployment has
+no `SOURCE_COMMIT`, so provenance being unavailable must not take liveness down.
+
 ## Configuration
 
 | variable              | required | default                     | meaning                                                     |
@@ -99,6 +114,7 @@ stack's `http://api-gw-…:8000` alias is not resolvable by any MCP client.
 | `SUPABASE_JWT_ISSUER` | no       | unset                       | when set, `iss` is pinned to this value                     |
 | `LOG_LEVEL`           | no       | `info`                      | `debug` \| `info` \| `warn` \| `error`                      |
 | `MCP_ENVIRONMENT`     | no       | `unknown`                   | deployment label echoed in `GET /health` and every tool response (max 64 chars, trimmed, blank ⇒ `unknown`); informational only |
+| `SOURCE_COMMIT`       | no       | unset                       | exact 40-hex Git commit supplied by Coolify for Git-backed deployments; published by `GET /__release.json`. Missing/invalid ⇒ that route is `503`, never a guessed revision |
 
 The process refuses to start without `SUPABASE_URL`, `SUPABASE_ANON_KEY` and
 `SUPABASE_JWT_SECRET`, and — when `NODE_ENV=production` — without a client-visible
@@ -192,6 +208,10 @@ psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 \
   Dockerfile `mcp/product-host/Dockerfile`, exposed port `8080`.
 - Public domain `https://mcp.zariszlif.pl` ⇒ `MCP_PUBLIC_ORIGIN=https://mcp.zariszlif.pl`.
 - Container healthcheck: the Dockerfile probes `/health`.
+- Runtime provenance: Coolify supplies `SOURCE_COMMIT` for Git-backed deployments and
+  `GET /__release.json` publishes it after exact 40-hex validation. That readback ties a
+  running container to a merged `main` SHA; it is the evidence a native push deploy is
+  verified with, not a substitute for the Coolify deployment record.
 - Runtime secrets (`SUPABASE_URL`, `SUPABASE_PUBLIC_URL` — or `API_EXTERNAL_URL` —
   `SUPABASE_ANON_KEY`, `SUPABASE_JWT_SECRET`, optionally `SUPABASE_JWT_ISSUER`) are
   injected by Coolify. None of them are baked into the image. Staging example:
@@ -208,6 +228,7 @@ psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 \
 BASE=https://mcp.zariszlif.pl
 
 curl -s "$BASE/health"
+curl -s "$BASE/__release.json"
 curl -s "$BASE/.well-known/oauth-protected-resource"
 
 # unauthenticated POST must be 401 with a resource_metadata challenge

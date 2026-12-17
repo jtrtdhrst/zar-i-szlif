@@ -105,6 +105,31 @@ test("MCP_ENVIRONMENT is reported verbatim after trimming", () => {
   );
 });
 
+test("SOURCE_COMMIT is optional and only an exact 40-hex commit is accepted", () => {
+  const commit = "0123456789abcdef0123456789abcdef01234567";
+  assert.equal(loadConfig({ ...baseEnv }).sourceCommit, null, "absent is not an error: the image deployment has none");
+  assert.equal(loadConfig({ ...baseEnv, SOURCE_COMMIT: `  ${commit}\n` }).sourceCommit, commit);
+  assert.equal(
+    loadConfig({ ...baseEnv, SOURCE_COMMIT: commit.toUpperCase() }).sourceCommit,
+    commit,
+    "hex is case-insensitive on input but published canonically lowercase",
+  );
+
+  const rejected = [
+    "",
+    "   ",
+    "not-a-commit",
+    "e5880d5",
+    commit.slice(0, 39),
+    `${commit}0`,
+    "z".repeat(40),
+    `refs/heads/${commit}`,
+  ];
+  for (const value of rejected) {
+    assert.equal(loadConfig({ ...baseEnv, SOURCE_COMMIT: value }).sourceCommit, null, JSON.stringify(value));
+  }
+});
+
 test("an over-long MCP_ENVIRONMENT fails closed instead of being truncated", () => {
   assert.throws(
     () => loadConfig({ ...baseEnv, MCP_ENVIRONMENT: "a".repeat(65) }),

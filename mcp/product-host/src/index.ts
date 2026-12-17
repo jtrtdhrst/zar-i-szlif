@@ -24,6 +24,10 @@ function start(): void {
       fallback: config.publicOrigin,
     });
   }
+  if (process.env.SOURCE_COMMIT?.trim() && !config.sourceCommit) {
+    // Never log the raw value: it is deployment input, not evidence.
+    logger.warn("SOURCE_COMMIT is not an exact 40-hex Git commit; /__release.json will fail closed");
+  }
   if (config.supabasePublicUrlSource === "fallback") {
     logger.warn(
       "SUPABASE_PUBLIC_URL is unset; advertising SUPABASE_URL as the auth server " +
