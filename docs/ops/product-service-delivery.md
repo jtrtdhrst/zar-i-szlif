@@ -8,17 +8,28 @@ The machine-readable contract is `ops/coolify/product-service-delivery.json`; bu
 | --- | --- | --- | --- |
 | Product Web | `k0vwdsjazxguvgmh4qixjgxn` | Coolify Git watch paths (`ops/coolify/product-web-watch-paths.json`) | Public release readback verified; UUID owner-declared |
 | Product Mascot Worker | `e8rnh91jkim7cladg7lqdmfu` | Coolify Git watch paths | **UNVERIFIED**; private resource |
-| Product MCP Host | `z4ikllc2j5zvhjr2tyloovmg` | OCI image, exact-target promotion **BLOCKED** | Public health only; SHA/digest unverified |
+| Product MCP Host | `z4ikllc2j5zvhjr2tyloovmg` (current image) | OCI image **BLOCKED**; native Git candidate `xevk2uwgf7lgbnflyvwkaoqp` is the intended path, cutover not performed | Public health only; SHA/digest/consumer unverified |
 
-`xevk2uwgf7lgbnflyvwkaoqp` is the private Git candidate for Product MCP Host, and `cs847jiwtuq5rlm8ntjeohgf` is the Product Web image canary. Neither is a production delivery path.
+`xevk2uwgf7lgbnflyvwkaoqp` is the private native Git main-push candidate for Product MCP Host and the intended production delivery path after a COO-verified cutover; it is not production before that receipt. `cs847jiwtuq5rlm8ntjeohgf` is the Product Web image canary and is never a production delivery path.
 
 ## MCP Host promotion blocker
 
 `.github/workflows/product-host-oci.yml` builds the owned Dockerfile and publishes `ghcr.io/jtrtdhrst/zar-i-szlif-product-host:sha-<main SHA>` with a verified immutable digest. It does not update the image-backed Coolify resource `z4ikllc2j5zvhjr2tyloovmg`, and this repository has no authorized exact-target promotion mechanism.
 
 - **Owner:** COO.
-- **Re-entry:** COO verifies `z4ikllc2j5zvhjr2tyloovmg` is the production consumer, then provides a supported exact-digest promotion with rollback through the existing release controls. Do not add a second publisher, scheduler or token.
-- **Rollback consequence:** if the UUID is wrong, promotion or rollback would affect the wrong target. Keep the current production revision untouched until verified.
+- **Re-entry:** COO verifies `z4ikllc2j5zvhjr2tyloovmg` is the production consumer and provides a supported exact-digest promotion with rollback through the existing release controls, **or** COO verifies the native Git candidate and completes the cutover receipt below. Do not add a second publisher, scheduler or token.
+- **Rollback consequence:** if the UUID is wrong, promotion, cutover or rollback would affect the wrong target. Keep the current production revision untouched until verified.
+
+## MCP Host native Git cutover contract
+
+`xevk2uwgf7lgbnflyvwkaoqp` is the owner-declared Coolify GitHub App application for Product MCP Host: branch `main`, base directory `/mcp/product-host`, Dockerfile `/Dockerfile`, auto-deploy on. The repository-side watch contract is `ops/coolify/product-mcp-host-watch-paths.json`; it watches only the isolated build inputs (`src/**`, `package.json`, `package-lock.json`, `tsconfig.json`, `Dockerfile`, `.dockerignore`) and excludes tests, migrations, docs, other services and shared repository files that this context never copies. `tests/product-host-delivery.test.mjs` proves relevant/unrelated selection, renames and deletions, Dockerfile-input coverage and the cutover state machine.
+
+The contract stays fail-closed:
+
+- `ops/coolify/product-service-delivery.json` still declares `z4ikllc2j5zvhjr2tyloovmg` as the image-backed production resource with `delivery: image`. The Git application is recorded only as `intended_production_uuid` with `cutover.status: NOT_PERFORMED`.
+- A cutover is accepted only with COO authority, consumer readback, exact main SHA equal to the deployed SHA, authenticated MCP E2E, equivalent runtime secrets/configuration, and recorded rollback identity for both the image and Git deployments. The resource moves from non-production to production exactly once; it is never both.
+- A failed or unauthorized cutover leaves the image resource serving its previous deployment and records no deployment SHA. Do not partially rewrite the Git application, DNS or watch paths.
+- `.github/workflows/product-host-oci.yml` is retained until COO readback proves no active or rollback consumer of its GHCR image or digests. A Git cutover alone is not that proof.
 
 ## Mascot artifact lane
 
