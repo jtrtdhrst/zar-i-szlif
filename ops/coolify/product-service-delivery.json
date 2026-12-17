@@ -4,10 +4,11 @@
   "source_branch": "main",
   "source_build_manifest": "ops/service-build-roots.json",
   "observed_at": "2026-12-17",
-  "policy": "Each Product service has exactly one declared production resource. A Git-backed service is delivered by Coolify watch paths; an image-backed service is delivered only after its exact digest is promoted to that resource. An OCI publish alone is not delivery. Artifact-only lanes are not production publishers. An intended native Git path is a candidate until a COO-verified cutover receipt changes the declared delivery; a failed or unauthorized cutover changes nothing.",
+  "policy": "Each Product service has exactly one declared production delivery resource. A Git-backed service is delivered by Coolify watch paths; an image-backed service is delivered only after its exact digest is promoted to that resource. An OCI publish alone is not delivery. Artifact-only lanes are not production publishers. A retained image resource is a rollback consumer, never a second production path. A cutover is recorded only from a COO-authorized receipt: a failed or unauthorized cutover changes nothing, and a receipt with open verification gaps is recorded as partial, never as a full pass.",
   "evidence": {
     "web_release_readback": "https://panel.zariszlif.pl/__release.json",
     "mcp_health_readback": "https://mcp.zariszlif.pl/health",
+    "mcp_release_readback": "https://mcp.zariszlif.pl/__release.json",
     "mascot_readback": "Private Coolify resource; no public release endpoint."
   },
   "services": [
@@ -51,71 +52,67 @@
     },
     {
       "id": "product-mcp-host",
-      "production_uuid": "z4ikllc2j5zvhjr2tyloovmg",
-      "delivery": "image",
-      "watch_manifest": null,
-      "post_merge_image_workflow": ".github/workflows/product-host-oci.yml",
-      "image": "ghcr.io/jtrtdhrst/zar-i-szlif-product-host",
-      "delivery_status": "BLOCKED",
-      "intended_delivery": "git",
-      "intended_production_uuid": "xevk2uwgf7lgbnflyvwkaoqp",
-      "intended_watch_manifest": "ops/coolify/product-mcp-host-watch-paths.json",
+      "production_uuid": "xevk2uwgf7lgbnflyvwkaoqp",
+      "delivery": "git",
+      "watch_manifest": "ops/coolify/product-mcp-host-watch-paths.json",
+      "post_merge_image_workflow": null,
+      "delivery_status": "VERIFIED_PUBLIC_RELEASE",
       "consumer_evidence": {
-        "status": "UNVERIFIED",
-        "readback": "https://mcp.zariszlif.pl/health",
-        "detail": "Health returns zar-i-szlif-product-host-mcp 0.1.1 but no source SHA or image digest, so it cannot be tied to z4ikllc2j5zvhjr2tyloovmg or a GHCR digest.",
-        "uuid_status": "OWNER_DECLARED",
-        "blocker": "No Coolify configuration or deployment-digest readback is available to coding agents.",
+        "status": "VERIFIED_PUBLIC_RELEASE",
+        "readback": "https://mcp.zariszlif.pl/__release.json",
+        "detail": "Served 164c8c67644731ee78578dd973b20add10773d6a, matching main at observation; /health returned 200. This verifies the public MCP consumer, not the Coolify UUID or the running image digest.",
+        "uuid_status": "ATTESTED",
+        "blocker": "Authenticated MCP initialize/tools/list/read is NOT_VERIFIED because no legitimate Supabase session was available. The running image digest, the seven runtime environment values, UUID/alias ownership and HOLD readback are operator/COO-attested only; the scoped COO Coolify credential returns 404 for both application UUIDs.",
         "owner": "COO",
-        "rollback_consequence": "If z4ikllc2j5zvhjr2tyloovmg is not the production consumer, an image promotion or rollback would affect the wrong target."
+        "rollback_consequence": "If mcp.zariszlif.pl is not bound to xevk2uwgf7lgbnflyvwkaoqp, restoring the saved Caddy route or the image resource could target the wrong application. The operator-attested route backup and image digest are the current fallback."
       },
       "cutover": {
-        "status": "NOT_PERFORMED",
+        "status": "VERIFIED_PARTIAL",
         "authority": "COO",
         "application_uuid": "xevk2uwgf7lgbnflyvwkaoqp",
-        "main_sha": null,
-        "deployed_sha": null,
-        "consumer_readback_verified": false,
+        "main_sha": "164c8c67644731ee78578dd973b20add10773d6a",
+        "deployed_sha": "164c8c67644731ee78578dd973b20add10773d6a",
+        "consumer_readback_verified": true,
         "authenticated_e2e_verified": false,
-        "rollback_identity": "Previous Coolify image deployment digest of z4ikllc2j5zvhjr2tyloovmg and the previous Git deployment of xevk2uwgf7lgbnflyvwkaoqp; COO records both before cutover.",
-        "required_before_cutover": [
-          "COO readback of mcp.zariszlif.pl ingress and the active/rollback consumers of both resources",
-          "Equivalent runtime configuration and secrets on the Git application (Supabase URL/public URL, anon key, JWT secret/issuer, MCP_PUBLIC_ORIGIN, MCP_ENVIRONMENT)",
-          "Exact main SHA deployed by the native Git main push, with public health, authenticated MCP initialize/tools/list/read and anonymous/invalid-token denial",
-          "A real relevant-push webhook deploy observed and an unrelated-path push observed as no deploy",
-          "Rollback identity recorded for both the image and Git deployments"
+        "authenticated_e2e_status": "NOT_VERIFIED",
+        "authenticated_e2e_detail": "No legitimate Supabase Auth session was available. Never record a live authenticated PASS; only an authorized session may close this gap.",
+        "rollback_identity": "Image-backed z4ikllc2j5zvhjr2tyloovmg with running image sha256:04090dc2e20f80773fbbfec63cdd8c62ee7ad5e9eb9f304d9d6698eac409bf1e and the saved Caddy route /root/coolify-release-backups/product-host-caddy-before-20261217T172539Z.conf (operator-attested).",
+        "evidence": {
+          "source": "main 164c8c67644731ee78578dd973b20add10773d6a (PR #227; independent CTO approval 6395645103 on exact HEAD dc6e50d; COO release approval from App 5774969; protected squash merge)",
+          "native_push": "GitHub Deployment 8638985201 and Coolify deployment wk5qoehvd5dr26fptxphx3y5 succeeded for the exact SHA on xevk2uwgf7lgbnflyvwkaoqp",
+          "public_ingress": "/health 200; /__release.json 200 with the exact main SHA; anonymous and invalid-bearer MCP initialize 401; GET /mcp 405; protected-resource metadata 200 for https://mcp.zariszlif.pl/mcp",
+          "authorization": "COO scoped ACCEPT for the single Caddy route switch; the operator performed it (receipt 17:25Z). The target-specific HOLD is superseded only for this migration; no other HOLD is cleared.",
+          "attested_only": "Running image sha256:46af07cb1c058585f4da765d01db856a106cb3f3129cc86474f448903b2395bd, the seven runtime environment values, UUID/alias ownership and HOLD readback are operator/COO-attested; the scoped COO Coolify credential returns 404 for both application UUIDs.",
+          "unaffected": "panel.zariszlif.pl unchanged."
+        },
+        "open_gaps": [
+          "Authenticated MCP initialize/tools/list/read using an existing legitimate Supabase session.",
+          "Independent readback of the running image digest, runtime environment equivalence, UUID/alias ownership and HOLD state with a credential that can read the Coolify applications.",
+          "End-to-end rollback exercise; the saved route and the image deployment are operator-attested only."
         ],
-        "failure_policy": "A failed or unauthorized cutover leaves z4ikllc2j5zvhjr2tyloovmg serving its previous image and keeps the OCI publisher. Do not partially rewrite the Git application, DNS or watch paths; record the failure and retry only after the cause is fixed."
-      },
-      "production_promotion": {
-        "status": "BLOCKED",
-        "artifact_only": true,
-        "publisher": ".github/workflows/product-host-oci.yml",
-        "blocker": "No authorized exact-target promotion from the published OCI digest to Coolify resource z4ikllc2j5zvhjr2tyloovmg exists; coding agents have no Coolify access and no promotion token exists.",
-        "owner": "COO",
-        "reentry": "COO verifies z4ikllc2j5zvhjr2tyloovmg as the production consumer and provides a supported exact-digest promotion with rollback through existing release controls. Alternatively, COO verifies the native Git candidate xevk2uwgf7lgbnflyvwkaoqp as the intended consumer and completes the cutover receipt with equivalent runtime configuration, exact main SHA, authenticated E2E and rollback.",
-        "rollback_consequence": "Do not promote, cut over or roll back either target until COO has verified the resource and retained the previous digest or deployment."
+        "failure_policy": "Any regression in health, provenance or auth restores the saved Caddy route to z4ikllc2j5zvhjr2tyloovmg and its retained image. Do not partially rewrite the Git application, DNS or watch paths."
       },
       "redundant_oci_publisher": {
         "workflow": ".github/workflows/product-host-oci.yml",
+        "published_image": "ghcr.io/jtrtdhrst/zar-i-szlif-product-host",
         "status": "RETAINED",
         "owner": "COO",
-        "reason": "The image-backed resource z4ikllc2j5zvhjr2tyloovmg may still be an active or rollback consumer; COO readback has not verified it, so the publisher remains a possible rollback source.",
+        "reason": "The image-backed resource z4ikllc2j5zvhjr2tyloovmg is the rollback consumer of the retained GHCR image; the rollback window is not closed, so the publisher remains a possible rollback source.",
         "retire_only_after": [
           "COO readback proves no active or rollback consumer of the GHCR image or its digests",
-          "The native Git main-push path is verified at exact main SHA with authenticated E2E and rollback",
-          "The cutover receipt is VERIFIED in this manifest"
+          "Authenticated MCP E2E is verified with a legitimate authorized session",
+          "COO closes the rollback window and records the final disposition of the saved Caddy route and the image deployment"
         ]
       },
-      "rollback": "Previous Coolify image digest of z4ikllc2j5zvhjr2tyloovmg, or the previous Git deployment of xevk2uwgf7lgbnflyvwkaoqp after a verified cutover."
+      "rollback": "Restore the saved Caddy route to z4ikllc2j5zvhjr2tyloovmg and its image sha256:04090dc2e20f80773fbbfec63cdd8c62ee7ad5e9eb9f304d9d6698eac409bf1e (operator-attested); the retained OCI publisher can reproduce the image artifact."
     }
   ],
   "non_production_resources": [
     {
-      "id": "zar-i-szlif-mcp-host",
-      "uuid": "xevk2uwgf7lgbnflyvwkaoqp",
-      "role": "Private native Git main-push candidate for Product MCP Host and the intended production delivery path after a COO-verified cutover; never treated as production before that receipt.",
-      "watch_manifest": "ops/coolify/product-mcp-host-watch-paths.json"
+      "id": "zar-i-szlif-mcp-host-image-rollback",
+      "uuid": "z4ikllc2j5zvhjr2tyloovmg",
+      "role": "Retained image-backed rollback consumer for Product MCP Host; no longer a production delivery path after the COO-authorized Git cutover. Keep its image and the OCI publisher until COO closes the rollback window.",
+      "watch_manifest": null
     },
     {
       "id": "zar-i-szlif-image-canary",
