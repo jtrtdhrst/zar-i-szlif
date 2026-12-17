@@ -329,7 +329,7 @@ test("Docker context with an unsupported glob applies no exclusions", () => {
   }
 });
 
-test("Product Web Coolify watch paths track runtime inputs, not metadata or CI-only sources", () => {
+test("Product Web Coolify watch paths track artifact-producing build inputs, not validation-only or foreign sources", () => {
   const manifest = JSON.parse(
     readFileSync(new URL("../ops/coolify/product-web-watch-paths.json", import.meta.url), "utf8"),
   );
@@ -348,7 +348,7 @@ test("Product Web Coolify watch paths track runtime inputs, not metadata or CI-o
     source_sha: "f8d24d1938cc50f250fed6851f4dbf6b32fd6ccf",
     base_directory: "/",
     dockerfile_location: "/ops/coolify/Dockerfile",
-    note: "Observed live build uses the repository-root context and this Dockerfile; it is not yet migrated to app/web with named contexts. Watch paths list only inputs that change the served Web artifact, its runtime image or the build that produces it; repository-wide lint and test sources stay in protected Product CI.",
+    note: "Observed live build uses the repository-root context and this Dockerfile; it is not yet migrated to app/web with named contexts. Watch paths cover inputs that change the served Web artifact or runtime image and the artifact-producing build steps (npm ci, the app workspace build, the plugin it compiles, and the runtime smoke); repository-wide validation sources and other Product service roots stay in protected Product CI.",
   });
   assert.deepEqual(
     {
@@ -365,6 +365,7 @@ test("Product Web Coolify watch paths track runtime inputs, not metadata or CI-o
 
   const expected = [
     "app/web/**",
+    "app/plugin/**",
     "app/package.json",
     "app/package-lock.json",
     "package.json",
@@ -427,12 +428,30 @@ test("Product Web Coolify watch paths track runtime inputs, not metadata or CI-o
     ["ops/coolify/Dockerfile", ...dockerConfigInputs],
   );
 
+  // The app workspace build is an artifact-producing step of the image build:
+  // app/package.json builds the static Web bundle and compiles app/plugin.
+  // The plugin is also the runtime consumer of app/web/dist, so both sides of
+  // that shared contract must trigger the Web deployment.
+  const appPackage = JSON.parse(readFileSync(new URL("../app/package.json", import.meta.url), "utf8"));
+  assert.match(appPackage.scripts.build, /tsc -p plugin\/tsconfig\.json/);
+  assert.equal(matches("app/plugin/index.ts"), true);
+  assert.equal(matches("app/plugin/tsconfig.json"), true);
+  assert.deepEqual(
+    manifest.watch_paths.filter((entry) => entry.startsWith("app/") && entry.endsWith("/**")),
+    ["app/web/**", "app/plugin/**"],
+    "only the Web application and its plugin may be watched; other app roots keep their own release scope",
+  );
+
   for (const runtimePath of [
     "app/web/src/static-app-v2.js",
     "app/web/src/styles.css",
     "app/web/public/kompas-logo.png",
     "app/web/scripts/build-static.mjs",
     "app/web/Dockerfile",
+    "app/plugin/index.ts",
+    "app/plugin/server.ts",
+    "app/plugin/knowledge/pipeline.ts",
+    "app/plugin/contract.test.mjs",
     "app/package.json",
     "app/package-lock.json",
     "scripts/install-git-hooks.mjs",
@@ -447,12 +466,20 @@ test("Product Web Coolify watch paths track runtime inputs, not metadata or CI-o
     ".dockerignore",
   ]) assert.equal(matches(runtimePath), true, runtimePath);
 
-  // Added/deleted Web files stay selected through the prefix glob; exact
-  // entries select add/delete of a shared module; a rename is evaluated by
-  // both its old and new path.
+  // Added/deleted Web and plugin files stay selected through the prefix
+  // globs; exact entries select add/delete of a shared module; a rename is
+  // evaluated by both its old and new path, so moving across a scope boundary
+  // still triggers on the side that belongs to Web.
+  const renameTriggers = (from, to) => matches(from) || matches(to);
   assert.equal(matches("app/web/src/added-file.js"), true);
   assert.equal(matches("app/web/src/deleted-file.js"), true);
   assert.equal(matches("app/web/src/renamed-in.js"), true);
+  assert.equal(matches("app/plugin/added-file.ts"), true);
+  assert.equal(matches("app/plugin/deleted-file.ts"), true);
+  assert.equal(renameTriggers("app/plugin/old.ts", "app/plugin/new.ts"), true);
+  assert.equal(renameTriggers("app/plugin/moved-out.ts", "app/cloudflare-worker/moved-in.ts"), true);
+  assert.equal(renameTriggers("app/cloudflare-worker/moved-out.ts", "app/plugin/moved-in.ts"), true);
+  assert.equal(renameTriggers("app/cloudflare-worker/old.ts", "app/cloudflare-worker/new.ts"), false);
   assert.equal(matches("registry/kompas/ui/renamed-away.js"), false);
   assert.equal(matches("docs/renamed-out.js"), false);
 
@@ -476,7 +503,6 @@ test("Product Web Coolify watch paths track runtime inputs, not metadata or CI-o
     "content/catalog.json",
     "product/manifest.json",
     "www/index.html",
-    "app/plugin/index.ts",
     "app/cloudflare-worker/src/mcp.ts",
     "app/mcp-worker/src/index.ts",
     "app/website/.gitkeep",
