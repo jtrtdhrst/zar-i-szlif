@@ -34,3 +34,14 @@ The machine-readable contract is `ops/coolify/product-service-delivery.json`; bu
 ## Current Web branch contract
 
 Product Web's current Git-backed production ref is `main`, as recorded in `ops/coolify/product-web-watch-paths.json` and matched by the live release SHA. The older `ci-approved` promotion contract in `ops/coolify/CI_GATED_RELEASE.md` is historical and explicitly superseded; do not reactivate its controller as a second promoter.
+
+## Product Web watch-path scope
+
+The live build still uses the repository-root context and `ops/coolify/Dockerfile`, so the watch manifest lists only inputs that change the served Web artifact, its runtime image or the build producing it:
+
+- `app/web/**` (static sources, public assets, build script) and the workspace/root `package.json`/`package-lock.json` files;
+- the scripts the image build invokes: `scripts/install-git-hooks.mjs` (npm `prepare`), `scripts/lint.mjs` and `scripts/coolify-healthz-smoke.mjs`;
+- the four registry modules concatenated by `app/web/scripts/build-static.mjs`;
+- `ops/coolify/Dockerfile`, `ops/coolify/nginx.conf`, `ops/coolify/40-release-provenance.sh` and `.dockerignore`.
+
+Repository-wide lint and test sources (`tests/**`, non-Web `app/` roots, `scripts/**` beyond the three build scripts), delivery metadata (`ops/service-build-roots.json`, `ops/coolify/product-service-delivery.json`, the watch manifest itself), documentation and CI workflow files are intentionally excluded: protected Product CI validates them, and a change there does not alter the running Web artifact. `tests/ci-path-coverage.test.mjs` enforces this list against the builder's actual registry imports and the Dockerfile's runtime copies, including added, deleted and renamed paths. Applying the manifest to the Coolify resource remains COO's authorized release step with readback, health and rollback.
