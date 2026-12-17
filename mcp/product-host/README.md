@@ -182,7 +182,12 @@ psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 \
 
 ## Deployment contract
 
-- Source: `miloszspyrka-code/zar-i-szlif`, branch `main` after reviewed merge.
+- Source: `jtrtdhrst/zar-i-szlif`, branch `main` after reviewed merge.
+- Coolify production is currently the image-backed resource `z4ikllc2j5zvhjr2tyloovmg`.
+  `xevk2uwgf7lgbnflyvwkaoqp` is the native Git main-push candidate and the intended
+  path after a COO-verified cutover; it is not production before that receipt. The
+  repository-side watch contract is `ops/coolify/product-mcp-host-watch-paths.json`;
+  see `docs/ops/product-service-delivery.md`.
 - Coolify application built **from GitHub**, base/build context `mcp/product-host`,
   Dockerfile `mcp/product-host/Dockerfile`, exposed port `8080`.
 - Public domain `https://mcp.zariszlif.pl` ⇒ `MCP_PUBLIC_ORIGIN=https://mcp.zariszlif.pl`.

@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "application_uuid": "xevk2uwgf7lgbnflyvwkaoqp",
+  "repository": "jtrtdhrst/zar-i-szlif",
+  "branch": "main",
+  "role": "native-git-main-push-candidate",
+  "observed_build": {
+    "base_directory": "/mcp/product-host",
+    "dockerfile_location": "/Dockerfile",
+    "context": "mcp/product-host",
+    "note": "Owner-declared Coolify GitHub App application: branch main, auto-deploy on, base directory /mcp/product-host, Dockerfile /Dockerfile. Watch paths are repository-root relative, matching the observed candidate watch and ops/coolify/product-web-watch-paths.json. The isolated build context copies only package.json, package-lock.json, tsconfig.json and src/, so shared inputs outside mcp/product-host do not change this image. This manifest records a candidate contract; it does not prove the application or its consumers."
+  },
+  "watch_paths": [
+    "mcp/product-host/src/**",
+    "mcp/product-host/package.json",
+    "mcp/product-host/package-lock.json",
+    "mcp/product-host/tsconfig.json",
+    "mcp/product-host/Dockerfile",
+    "mcp/product-host/.dockerignore"
+  ]
+}
