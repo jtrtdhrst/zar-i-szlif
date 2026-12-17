@@ -1,6 +1,14 @@
 # Reviewed production release: Żar i Szlif panel
 
-## GitHub source contract — reviewed on 2026-11-05
+> **Historical contract, superseded 2026-12-17.** Current Product Web delivery is
+> Coolify Git-backed watch paths on `main`
+> (`ops/coolify/product-web-watch-paths.json`), and the live
+> `https://panel.zariszlif.pl/__release.json` matched `main` when checked. The
+> `ci-approved` controller described below is not the current production ref and
+> must not be reactivated as a second promoter. Current per-service delivery and
+> blockers are in `docs/ops/product-service-delivery.md`.
+
+## GitHub source contract — reviewed on 2026-11-05 (historical)
 
 - **Product source:** `miloszspyrka-code/zar-i-szlif:main`.
 - **CI:** `.github/workflows/product-ci.yml` runs `validate-product`, including code verification, production Docker build and release-SHA/negative startup checks. **There is no `promote-release` or `verify-production` job in this workflow after merged Product PR #156.** Green CI alone must not advance production.
