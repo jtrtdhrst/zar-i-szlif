@@ -1,8 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, posix } from "node:path";
 import {
   LANES,
   PROJECT_MAP,
@@ -329,7 +329,7 @@ test("Docker context with an unsupported glob applies no exclusions", () => {
   }
 });
 
-test("Product Web Coolify watch-path manifest selects only the canonical app and repo", () => {
+test("Product Web Coolify watch paths track runtime inputs, not metadata or CI-only sources", () => {
   const manifest = JSON.parse(
     readFileSync(new URL("../ops/coolify/product-web-watch-paths.json", import.meta.url), "utf8"),
   );
@@ -348,7 +348,7 @@ test("Product Web Coolify watch-path manifest selects only the canonical app and
     source_sha: "f8d24d1938cc50f250fed6851f4dbf6b32fd6ccf",
     base_directory: "/",
     dockerfile_location: "/ops/coolify/Dockerfile",
-    note: "Observed live build uses the repository-root context and this Dockerfile; it is not yet migrated to app/web with named contexts. Preserve scripts/** until a separately reviewed build-root migration is verified.",
+    note: "Observed live build uses the repository-root context and this Dockerfile; it is not yet migrated to app/web with named contexts. Watch paths list only inputs that change the served Web artifact, its runtime image or the build that produces it; repository-wide lint and test sources stay in protected Product CI.",
   });
   assert.deepEqual(
     {
@@ -364,30 +364,30 @@ test("Product Web Coolify watch-path manifest selects only the canonical app and
   assert.equal(selects({ ...manifest, branch: "ci-approved" }), false);
 
   const expected = [
-    "app/**",
-    "scripts/**",
-    "tests/**",
-    "registry/**",
-    "content/**",
-    "ops/coolify/**",
-    "ops/mascot-worker/**",
-    "ops/service-build-roots.json",
-    "product/**",
-    "www/**",
-    "mcp/product-host/Dockerfile",
-    "mcp/README.md",
-    ".github/workflows/product-ci.yml",
-    ".github/workflows/product-build-root-verification.yml",
-    ".github/workflows/product-mascot-owned-image.yml",
-    ".github/workflows/product-host-oci.yml",
-    ".github/workflows/product-host-owned-image.yml",
-    ".github/workflows/product-web-production-e2e.yml",
-    ".github/workflows/cloudflare-worker-release.yml",
+    "app/web/**",
+    "app/package.json",
+    "app/package-lock.json",
     "package.json",
     "package-lock.json",
+    "scripts/install-git-hooks.mjs",
+    "scripts/lint.mjs",
+    "scripts/coolify-healthz-smoke.mjs",
+    "registry/kompas/ui/kompas-button.js",
+    "registry/kompas/components/brand-header.js",
+    "registry/kompas/blocks/stage-checklist.js",
+    "registry/kompas/shells/app-shell.js",
+    "ops/coolify/Dockerfile",
+    "ops/coolify/nginx.conf",
+    "ops/coolify/40-release-provenance.sh",
     ".dockerignore",
   ];
   assert.deepEqual(manifest.watch_paths, expected);
+  assert.equal(new Set(manifest.watch_paths).size, manifest.watch_paths.length, "watch paths must be unique");
+  for (const entry of manifest.watch_paths) {
+    if (!entry.endsWith("/**")) {
+      assert.ok(existsSync(new URL(`../${entry}`, import.meta.url)), `watched exact file is missing: ${entry}`);
+    }
+  }
 
   const matches = (path) =>
     manifest.watch_paths.reduce((included, entry) => {
@@ -398,47 +398,93 @@ test("Product Web Coolify watch-path manifest selects only the canonical app and
         : path === pattern;
       return matchesPattern ? !excluded : included;
     }, false);
-  for (const runtimePath of [
-    "app/web/src/main.js",
-    "scripts/lint.mjs",
-    "scripts/install-git-hooks.mjs",
-    "scripts/coolify-healthz-smoke.mjs",
-    "scripts/ci-path-coverage.mjs",
-    "tests/ci-path-coverage.test.mjs",
-    "tests/fixtures/paperclip-projects.json",
-    "tests/new-added.test.mjs",
-    "registry/kompas/ui/button.js",
-    "content/catalog.json",
+
+  // Source/runtime parity: the registry modules are exactly the ones the
+  // static builder concatenates, and nothing else under registry/ is watched.
+  const builder = readFileSync(new URL("../app/web/scripts/build-static.mjs", import.meta.url), "utf8");
+  const registryInputs = [...builder.matchAll(/['"](\.\.\/registry\/[^'"]+)['"]/g)]
+    .map(([, input]) => posix.normalize(posix.join("app", input)));
+  assert.deepEqual(new Set(registryInputs), new Set([
+    "registry/kompas/ui/kompas-button.js",
+    "registry/kompas/components/brand-header.js",
+    "registry/kompas/blocks/stage-checklist.js",
+    "registry/kompas/shells/app-shell.js",
+  ]), "registry runtime closure changed; update watch paths and this test");
+  assert.deepEqual(
+    manifest.watch_paths.filter((entry) => entry.startsWith("registry/")),
+    registryInputs,
+  );
+
+  const dockerfile = readFileSync(new URL("../ops/coolify/Dockerfile", import.meta.url), "utf8");
+  const dockerConfigInputs = [...dockerfile.matchAll(/COPY ops\/coolify\/([^\s]+)/g)]
+    .map(([, input]) => `ops/coolify/${input}`);
+  assert.deepEqual(new Set(dockerConfigInputs), new Set([
     "ops/coolify/nginx.conf",
-    "ops/coolify/product-web-watch-paths.json",
-    "ops/mascot-worker/reference-pins.json",
-    "ops/mascot-worker/added-renamed-file.mjs",
-    "ops/service-build-roots.json",
-    "product/manifest.json",
-    "www/index.html",
-    "mcp/product-host/Dockerfile",
-    "mcp/README.md",
-    ".github/workflows/product-ci.yml",
-    ".github/workflows/product-build-root-verification.yml",
-    ".github/workflows/product-mascot-owned-image.yml",
-    ".github/workflows/product-host-oci.yml",
-    ".github/workflows/product-host-owned-image.yml",
-    ".github/workflows/product-web-production-e2e.yml",
-    ".github/workflows/cloudflare-worker-release.yml",
+    "ops/coolify/40-release-provenance.sh",
+  ]));
+  assert.deepEqual(
+    manifest.watch_paths.filter((entry) => entry.startsWith("ops/coolify/")),
+    ["ops/coolify/Dockerfile", ...dockerConfigInputs],
+  );
+
+  for (const runtimePath of [
+    "app/web/src/static-app-v2.js",
+    "app/web/src/styles.css",
+    "app/web/public/kompas-logo.png",
+    "app/web/scripts/build-static.mjs",
+    "app/web/Dockerfile",
+    "app/package.json",
+    "app/package-lock.json",
+    "scripts/install-git-hooks.mjs",
+    "scripts/lint.mjs",
+    "scripts/coolify-healthz-smoke.mjs",
+    ...registryInputs,
+    "ops/coolify/Dockerfile",
+    "ops/coolify/nginx.conf",
+    "ops/coolify/40-release-provenance.sh",
     "package.json",
     "package-lock.json",
     ".dockerignore",
   ]) assert.equal(matches(runtimePath), true, runtimePath);
+
+  // Added/deleted Web files stay selected through the prefix glob; exact
+  // entries select add/delete of a shared module; a rename is evaluated by
+  // both its old and new path.
+  assert.equal(matches("app/web/src/added-file.js"), true);
+  assert.equal(matches("app/web/src/deleted-file.js"), true);
+  assert.equal(matches("app/web/src/renamed-in.js"), true);
+  assert.equal(matches("registry/kompas/ui/renamed-away.js"), false);
+  assert.equal(matches("docs/renamed-out.js"), false);
+
   for (const nonRuntimePath of [
+    ".github/workflows/product-ci.yml",
+    ".github/workflows/product-build-root-verification.yml",
     ".github/workflows/unrelated-workflow.yml",
-    "mcp/product-host/package.json",
-    "mcp/other/README.md",
-    "ops/other.json",
-    "docs/README.md",
+    "tests/ci-path-coverage.test.mjs",
+    "tests/new-added.test.mjs",
+    "tests/fixtures/paperclip-projects.json",
+    "scripts/ci-path-coverage.mjs",
+    "scripts/mascot-factory.mjs",
+    "ops/service-build-roots.json",
+    "ops/coolify/product-service-delivery.json",
+    "ops/coolify/product-web-watch-paths.json",
+    "ops/coolify/CI_GATED_RELEASE.md",
+    "docs/ops/product-service-delivery.md",
+    "ops/mascot-worker/mascot-factory-service.mjs",
+    "mcp/product-host/Dockerfile",
+    "mcp/README.md",
+    "content/catalog.json",
+    "product/manifest.json",
+    "www/index.html",
+    "app/plugin/index.ts",
+    "app/cloudflare-worker/src/mcp.ts",
+    "app/mcp-worker/src/index.ts",
+    "app/website/.gitkeep",
+    "registry/kompas/blocks/site-header.js",
+    "registry/kompas/ui/kompas-badge.js",
     "README.md",
   ]) assert.equal(matches(nonRuntimePath), false, nonRuntimePath);
 
-  const dockerfile = readFileSync(new URL("../ops/coolify/Dockerfile", import.meta.url), "utf8");
   assert.match(dockerfile, /^COPY \. \.$/m);
   assert.match(dockerfile, /RUN npm ci --include=dev/);
   assert.match(dockerfile, /RUN npm run lint && npm run typecheck && npm test/);
