@@ -1,5 +1,6 @@
 // HTTP surface:
 //   GET  /health                                  public liveness/readiness
+//   GET  /__release.json                          public runtime provenance (repo + exact commit)
 //   GET  /                                        public service info
 //   GET  /.well-known/oauth-protected-resource    RFC 9728 protected-resource metadata
 //   POST /mcp                                     Streamable HTTP MCP (stateless, bearer auth)
@@ -12,7 +13,13 @@ import { createServer } from "node:http";
 import type { IncomingMessage, Server, ServerResponse } from "node:http";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { AuthError, type Authenticator } from "./auth.ts";
-import { SERVICE_NAME, SERVICE_VERSION, type Config } from "./config.ts";
+import {
+  RELEASE_SOURCE,
+  SERVICE_NAME,
+  SERVICE_VERSION,
+  parseSourceCommit,
+  type Config,
+} from "./config.ts";
 import type { Logger } from "./logger.ts";
 import { createProductMcpServer } from "./mcp-server.ts";
 import type { SprawnoscRepository } from "./supabase.ts";
@@ -143,6 +150,21 @@ export function createApp(deps: AppDeps): Server {
             version: SERVICE_VERSION,
             environment: config.environment,
           });
+          return;
+        }
+        if (method === "GET" && pathname === "/__release.json") {
+          // Runtime provenance, the same canonical schema as Product Web:
+          // repository identity plus the exact commit this process started
+          // from. Re-validated here, not only at config load, so this route
+          // can never publish a branch name, short SHA or empty value. A
+          // missing or malformed SOURCE_COMMIT fails closed and is never
+          // echoed back.
+          const commit = parseSourceCommit(config.sourceCommit ?? undefined);
+          if (!commit) {
+            sendJson(res, 503, { error: "release_provenance_unavailable" });
+            return;
+          }
+          sendJson(res, 200, { commit, source: RELEASE_SOURCE });
           return;
         }
         if (method === "GET" && pathname === "/") {

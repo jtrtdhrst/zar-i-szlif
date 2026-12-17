@@ -4,6 +4,13 @@
 export const SERVICE_NAME = "zar-i-szlif-product-host-mcp";
 export const SERVICE_VERSION = "0.1.1";
 
+/**
+ * Canonical repository identity published by `/__release.json`, matching
+ * Product Web. It names the repository, never a branch: the deployed ref can
+ * be `ci-approved` or a migration branch while `main` points elsewhere.
+ */
+export const RELEASE_SOURCE = "jtrtdhrst/zar-i-szlif";
+
 export type LogLevel = "debug" | "info" | "warn" | "error";
 
 /** Where the client-visible Supabase origin came from. */
@@ -37,6 +44,13 @@ export interface Config {
    */
   environment: string;
   logLevel: LogLevel;
+  /**
+   * Exact 40-hex Git commit this process was built from (`SOURCE_COMMIT`,
+   * supplied by Coolify for Git-backed deployments), lowercased. `null` when
+   * absent or malformed: `/__release.json` then fails closed instead of
+   * publishing an unverified revision.
+   */
+  sourceCommit: string | null;
 }
 
 export class ConfigError extends Error {
@@ -80,6 +94,20 @@ function parsePort(env: NodeJS.ProcessEnv): number {
     throw new ConfigError(`PORT must be an integer between 1 and 65535, got ${raw}`);
   }
   return port;
+}
+
+/**
+ * Validate the runtime Git revision.
+ *
+ * Only an exact 40-hex commit is accepted. A branch name, tag, short SHA or
+ * any other value resolves to `null`, so the release endpoint can never
+ * publish something that is not a commit. Hex is case-insensitive on input;
+ * the published value is canonical lowercase.
+ */
+export function parseSourceCommit(raw: string | undefined): string | null {
+  const value = raw?.trim() ?? "";
+  if (!/^[0-9a-f]{40}$/i.test(value)) return null;
+  return value.toLowerCase();
 }
 
 function parseLogLevel(env: NodeJS.ProcessEnv): LogLevel {
@@ -164,5 +192,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     jwtIssuer: jwtIssuer ? stripTrailingSlash(jwtIssuer) : undefined,
     environment: parseEnvironment(env),
     logLevel: parseLogLevel(env),
+    sourceCommit: parseSourceCommit(env.SOURCE_COMMIT),
   };
 }

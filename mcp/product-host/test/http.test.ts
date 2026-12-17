@@ -9,6 +9,8 @@ import { createSprawnoscRepository } from "../src/supabase.ts";
 import { createFetchStub, sampleRow, type StubHandler } from "./helpers/postgrest.ts";
 import { TEST_SECRET, TEST_USER_ID, signToken, validClaims, validToken } from "./helpers/jwt.ts";
 
+const TEST_COMMIT = "0123456789abcdef0123456789abcdef01234567";
+
 const config: Config = {
   port: 8080,
   publicOrigin: "https://mcp.zariszlif.pl",
@@ -22,6 +24,7 @@ const config: Config = {
   jwtIssuer: undefined,
   environment: "unit-test",
   logLevel: "debug",
+  sourceCommit: TEST_COMMIT,
 };
 
 interface Harness {
@@ -408,6 +411,62 @@ test("public endpoints expose health, service info and protected-resource metada
       );
     },
   );
+});
+
+test("/__release.json reports the canonical repository and the exact commit", async () => {
+  await withApp(
+    () => ({ body: [] }),
+    async ({ origin }) => {
+      const response = await fetch(`${origin}/__release.json`);
+      assert.equal(response.status, 200);
+      assert.match(response.headers.get("content-type") ?? "", /^application\/json/);
+      assert.equal(response.headers.get("cache-control"), "no-store");
+      assert.deepEqual(await response.json(), {
+        commit: TEST_COMMIT,
+        source: "jtrtdhrst/zar-i-szlif",
+      });
+
+      // Exact route only: a subpath is not the provenance document.
+      assert.equal((await fetch(`${origin}/__release.json/extra`)).status, 404);
+    },
+  );
+});
+
+test("/__release.json fails closed without a valid SOURCE_COMMIT and health stays up", async () => {
+  const rejected: Array<string | null> = [
+    null,
+    "",
+    "   ",
+    "not-a-commit",
+    "e5880d5",
+    TEST_COMMIT.slice(0, 39),
+    `${TEST_COMMIT}0`,
+    "z".repeat(40),
+    `refs/heads/${TEST_COMMIT}`,
+  ];
+  for (const sourceCommit of rejected) {
+    await withApp(
+      () => ({ body: [] }),
+      async ({ origin }) => {
+        const response = await fetch(`${origin}/__release.json`);
+        assert.equal(response.status, 503, JSON.stringify(sourceCommit));
+        assert.equal(response.headers.get("cache-control"), "no-store");
+        const body = (await response.json()) as Record<string, unknown>;
+        assert.deepEqual(body, { error: "release_provenance_unavailable" });
+        if (sourceCommit) {
+          assert.equal(
+            JSON.stringify(body).includes(sourceCommit),
+            false,
+            "the raw revision must never be echoed",
+          );
+        }
+        // Missing provenance must not take liveness down: the image-backed
+        // production resource has no SOURCE_COMMIT.
+        assert.equal((await fetch(`${origin}/health`)).status, 200);
+      },
+      { sourceCommit },
+    );
+  }
 });
 
 test("/health reports MCP_ENVIRONMENT for explicit, default and blank values", async () => {
