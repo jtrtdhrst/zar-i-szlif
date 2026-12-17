@@ -62,7 +62,7 @@ test('Mascot Worker owns its entire runtime source tree', () => {
   assert.match(original, /re-export|Backward-compatible/);
 });
 
-// Git-backed production currently deploys ci-approved; its SHA can differ from main.
+// Git-backed Product Web currently deploys main; ci-approved is a historical ref.
 // The public release manifest must never claim an unverified source branch.
 test('release manifest identifies the canonical repository without fabricating a branch', () => {
   const script = readFileSync(resolve(repo, 'ops/coolify/40-release-provenance.sh'), 'utf8');

@@ -1,21 +1,36 @@
 # Product service delivery paths
 
-Date: 2026-12-16. Scope: `jtrtdhrst/zar-i-szlif` Product services.
+Date: 2026-12-17. Scope: `jtrtdhrst/zar-i-szlif` Product services.
 
-The machine-readable contract is `ops/coolify/product-service-delivery.json`; build contexts remain in `ops/service-build-roots.json`. Each Coolify resource has one role: production delivery, a non-production candidate/canary, or no role. A service with a Git-backed production path must not also publish an image automatically on `main`.
+The machine-readable contract is `ops/coolify/product-service-delivery.json`; build contexts remain in `ops/service-build-roots.json`. Each Coolify resource has one role: production delivery, a non-production candidate/canary, or no role. An image publish is not a production promotion.
 
-| Service | Production resource | Delivery | Rollback |
+| Service | Production resource | Declared delivery | Evidence status |
 | --- | --- | --- | --- |
-| Product Web | `k0vwdsjazxguvgmh4qixjgxn` | Coolify Git watch paths (`ops/coolify/product-web-watch-paths.json`) | Previous Coolify deployment |
-| Product Mascot Worker | `e8rnh91jkim7cladg7lqdmfu` | Coolify Git watch paths | Previous Coolify deployment |
-| Product MCP Host | `z4ikllc2j5zvhjr2tyloovmg` | Image digest published by `.github/workflows/product-host-oci.yml` | Previous Coolify image digest |
+| Product Web | `k0vwdsjazxguvgmh4qixjgxn` | Coolify Git watch paths (`ops/coolify/product-web-watch-paths.json`) | Public release readback verified; UUID owner-declared |
+| Product Mascot Worker | `e8rnh91jkim7cladg7lqdmfu` | Coolify Git watch paths | **UNVERIFIED**; private resource |
+| Product MCP Host | `z4ikllc2j5zvhjr2tyloovmg` | OCI image, exact-target promotion **BLOCKED** | Public health only; SHA/digest unverified |
 
 `xevk2uwgf7lgbnflyvwkaoqp` is the private Git candidate for Product MCP Host, and `cs847jiwtuq5rlm8ntjeohgf` is the Product Web image canary. Neither is a production delivery path.
 
-`product-mascot-owned-image.yml` remains a manual artifact lane (`workflow_dispatch` only). It is useful for an explicitly authorized image/rollback exercise, but it is not a second automatic publisher for the Git-backed Mascot production resource.
+## MCP Host promotion blocker
+
+`.github/workflows/product-host-oci.yml` builds the owned Dockerfile and publishes `ghcr.io/jtrtdhrst/zar-i-szlif-product-host:sha-<main SHA>` with a verified immutable digest. It does not update the image-backed Coolify resource `z4ikllc2j5zvhjr2tyloovmg`, and this repository has no authorized exact-target promotion mechanism.
+
+- **Owner:** COO.
+- **Re-entry:** COO verifies `z4ikllc2j5zvhjr2tyloovmg` is the production consumer, then provides a supported exact-digest promotion with rollback through the existing release controls. Do not add a second publisher, scheduler or token.
+- **Rollback consequence:** if the UUID is wrong, promotion or rollback would affect the wrong target. Keep the current production revision untouched until verified.
+
+## Mascot artifact lane
+
+`product-mascot-owned-image.yml` remains an automatic artifact-only lane because its active and rollback consumers are not readable by coding agents. Removing it without COO readback could delete an existing rollback source. Mascot production remains Git-backed by owner declaration, but the OCI lane is not thereby proven unused.
 
 ## Evidence boundary
 
-- Product Web production readback served `ed32d97be5bde8fcb324ee893839d3b7de63ac4d` from `https://panel.zariszlif.pl/__release.json`, matching `main` when observed. `/healthz` returned `ok`.
-- Product MCP Host `https://mcp.zariszlif.pl/health` returned `{"ok":true,"name":"zar-i-szlif-product-host-mcp","version":"0.1.1","environment":"production"}`. It does not expose a release SHA, so its exact deployed digest is **UNVERIFIED** from public readback.
-- Product Mascot Worker is private. Its running revision and digest are **UNVERIFIED** from this checkout; the Git-backed delivery mode is the owner-declared topology in ZARI-559, not a public readback.
+- Product Web production readback served `ed32d97be5bde8fcb324ee893839d3b7de63ac4d` from `https://panel.zariszlif.pl/__release.json`, matching `main` when observed. `/healthz` returned `ok`. This proves the public Web consumer, not that UUID `k0vwdsjazxguvgmh4qixjgxn` is the resource behind it.
+- Product MCP Host `https://mcp.zariszlif.pl/health` returned `{"ok":true,"name":"zar-i-szlif-product-host-mcp","version":"0.1.1","environment":"production"}`. It exposes no source SHA or digest.
+- Product Mascot Worker is private and has no public readback.
+- Coolify configuration is intentionally unavailable to coding agents. The production UUIDs and Git/image delivery modes are owner-declared in ZARI-559; only the public Web release is independently verified.
+
+## Current Web branch contract
+
+Product Web's current Git-backed production ref is `main`, as recorded in `ops/coolify/product-web-watch-paths.json` and matched by the live release SHA. The older `ci-approved` promotion contract in `ops/coolify/CI_GATED_RELEASE.md` is historical and explicitly superseded; do not reactivate its controller as a second promoter.

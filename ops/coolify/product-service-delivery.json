@@ -3,8 +3,8 @@
   "source_repository": "jtrtdhrst/zar-i-szlif",
   "source_branch": "main",
   "source_build_manifest": "ops/service-build-roots.json",
-  "observed_at": "2026-12-16",
-  "policy": "Each Product service has exactly one production delivery path. A Git-backed service is delivered by Coolify watch paths; an image-backed service is delivered by the exact digest published by its single OCI workflow. Artifact-only lanes are manual and are never a second production publisher.",
+  "observed_at": "2026-12-17",
+  "policy": "Each Product service has exactly one declared production resource. A Git-backed service is delivered by Coolify watch paths; an image-backed service is delivered only after its exact digest is promoted to that resource. An OCI publish alone is not delivery. Artifact-only lanes are not production publishers.",
   "evidence": {
     "web_release_readback": "https://panel.zariszlif.pl/__release.json",
     "mcp_health_readback": "https://mcp.zariszlif.pl/health",
@@ -17,6 +17,16 @@
       "delivery": "git",
       "watch_manifest": "ops/coolify/product-web-watch-paths.json",
       "post_merge_image_workflow": null,
+      "delivery_status": "VERIFIED_PUBLIC_RELEASE",
+      "consumer_evidence": {
+        "status": "VERIFIED_PUBLIC_RELEASE",
+        "readback": "https://panel.zariszlif.pl/__release.json",
+        "detail": "Served ed32d97be5bde8fcb324ee893839d3b7de63ac4d, matching main at observation; /healthz returned ok. This verifies the public Web consumer, not the Coolify UUID.",
+        "uuid_status": "OWNER_DECLARED",
+        "blocker": null,
+        "owner": null,
+        "rollback_consequence": "If k0vwdsjazxguvgmh4qixjgxn is not the serving resource, a Coolify rollback could target the wrong app. COO must read back the UUID before a release."
+      },
       "rollback": "Previous Coolify deployment."
     },
     {
@@ -25,8 +35,19 @@
       "delivery": "git",
       "watch_manifest": null,
       "post_merge_image_workflow": null,
-      "manual_artifact_workflow": ".github/workflows/product-mascot-owned-image.yml",
-      "rollback": "Previous Coolify deployment; the manual OCI lane is not a production consumer."
+      "artifact_workflow": ".github/workflows/product-mascot-owned-image.yml",
+      "artifact_workflow_automatic": true,
+      "delivery_status": "UNVERIFIED",
+      "consumer_evidence": {
+        "status": "UNVERIFIED",
+        "readback": null,
+        "detail": "Private Coolify resource; no public release endpoint. Active and rollback consumers of the GHCR artifact are unknown.",
+        "uuid_status": "OWNER_DECLARED",
+        "blocker": "No Coolify readback credential is available to coding agents; the production UUID and any active or rollback consumer of the automatic OCI artifact cannot be read back.",
+        "owner": "COO",
+        "rollback_consequence": "Removing the automatic OCI artifact before readback could delete an existing rollback source. Retain it until COO verifies the consumer."
+      },
+      "rollback": "Previous Coolify deployment; automatic OCI artifact retained until consumer readback."
     },
     {
       "id": "product-mcp-host",
@@ -35,6 +56,25 @@
       "watch_manifest": null,
       "post_merge_image_workflow": ".github/workflows/product-host-oci.yml",
       "image": "ghcr.io/jtrtdhrst/zar-i-szlif-product-host",
+      "delivery_status": "BLOCKED",
+      "consumer_evidence": {
+        "status": "UNVERIFIED",
+        "readback": "https://mcp.zariszlif.pl/health",
+        "detail": "Health returns zar-i-szlif-product-host-mcp 0.1.1 but no source SHA or image digest, so it cannot be tied to z4ikllc2j5zvhjr2tyloovmg or a GHCR digest.",
+        "uuid_status": "OWNER_DECLARED",
+        "blocker": "No Coolify configuration or deployment-digest readback is available to coding agents.",
+        "owner": "COO",
+        "rollback_consequence": "If z4ikllc2j5zvhjr2tyloovmg is not the production consumer, an image promotion or rollback would affect the wrong target."
+      },
+      "production_promotion": {
+        "status": "BLOCKED",
+        "artifact_only": true,
+        "publisher": ".github/workflows/product-host-oci.yml",
+        "blocker": "No authorized exact-target promotion from the published OCI digest to Coolify resource z4ikllc2j5zvhjr2tyloovmg exists; coding agents have no Coolify access and no promotion token exists.",
+        "owner": "COO",
+        "reentry": "COO verifies z4ikllc2j5zvhjr2tyloovmg as the production consumer and provides a supported exact-digest promotion with rollback through existing release controls.",
+        "rollback_consequence": "Do not promote or roll back the image target until COO has verified the resource and retained the previous digest."
+      },
       "rollback": "Previous Coolify image digest."
     }
   ],
