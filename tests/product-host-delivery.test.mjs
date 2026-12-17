@@ -10,7 +10,7 @@ const readJson = (path) => JSON.parse(read(path));
 const watch = readJson('ops/coolify/product-mcp-host-watch-paths.json');
 const delivery = readJson('ops/coolify/product-service-delivery.json');
 const service = delivery.services.find((entry) => entry.id === 'product-mcp-host');
-const candidate = delivery.non_production_resources.find((entry) => entry.id === 'zar-i-szlif-mcp-host');
+const imageRollback = delivery.non_production_resources.find((entry) => entry.uuid === 'z4ikllc2j5zvhjr2tyloovmg');
 const ociWorkflowPath = '.github/workflows/product-host-oci.yml';
 
 // Same gitignore-style subset as the Product Web watch contract: ordered
@@ -42,7 +42,7 @@ function parseNameStatus(output) {
 
 const deploys = (paths) => paths.some((path) => matches(watch.watch_paths, path));
 
-test('MCP Host watch contract targets only the native Git candidate on main', () => {
+test('MCP Host watch contract targets the native Git production application on main', () => {
   assert.equal(watch.schema_version, 1);
   assert.equal(watch.application_uuid, 'xevk2uwgf7lgbnflyvwkaoqp');
   assert.equal(watch.repository, 'jtrtdhrst/zar-i-szlif');
@@ -61,16 +61,15 @@ test('MCP Host watch contract targets only the native Git candidate on main', ()
     assert.ok(existsSync(resolve(repo, entry)), `watched exact file is missing: ${entry}`);
   }
 
-  // The candidate is not production until the COO cutover receipt exists.
-  assert.equal(service.intended_delivery, 'git');
-  assert.equal(service.intended_production_uuid, watch.application_uuid);
-  assert.equal(service.intended_watch_manifest, 'ops/coolify/product-mcp-host-watch-paths.json');
-  assert.equal(candidate.uuid, watch.application_uuid);
-  assert.equal(candidate.watch_manifest, service.intended_watch_manifest);
-  assert.equal(service.delivery, 'image');
-  assert.equal(service.production_uuid, 'z4ikllc2j5zvhjr2tyloovmg');
-  assert.notEqual(service.production_uuid, watch.application_uuid);
-  assert.equal(service.cutover.status, 'NOT_PERFORMED');
+  // The Git application is the recorded production delivery after the
+  // COO-authorized cutover; the image resource is retained only for rollback.
+  assert.equal(service.delivery, 'git');
+  assert.equal(service.production_uuid, watch.application_uuid);
+  assert.equal(service.watch_manifest, 'ops/coolify/product-mcp-host-watch-paths.json');
+  assert.equal(service.post_merge_image_workflow, null);
+  assert.equal(delivery.non_production_resources.some((entry) => entry.uuid === watch.application_uuid), false);
+  assert.equal(imageRollback.id, 'zar-i-szlif-mcp-host-image-rollback');
+  assert.equal(imageRollback.watch_manifest, null);
 });
 
 test('watch paths cover every Dockerfile build input and the context ignore file', () => {
@@ -179,8 +178,10 @@ test('renames, additions and deletions use both sides of the Git diff', () => {
 });
 
 // The delivery contract is fail-closed: a cutover is atomic and only a
-// COO-verified receipt may rewrite the declared production path.
-const CUTOVER_STATES = new Set(['NOT_PERFORMED', 'FAILED', 'UNAUTHORIZED', 'VERIFIED']);
+// COO-authorized receipt may rewrite the declared production path. A receipt
+// with open verification gaps is recorded as VERIFIED_PARTIAL, which can never
+// claim a live authenticated PASS.
+const CUTOVER_STATES = new Set(['NOT_PERFORMED', 'FAILED', 'UNAUTHORIZED', 'VERIFIED', 'VERIFIED_PARTIAL']);
 
 function validateDelivery(state) {
   const services = state.services ?? [];
@@ -189,39 +190,45 @@ function validateDelivery(state) {
   if (new Set(all).size !== all.length) throw new Error('duplicate Coolify UUID');
 
   for (const entry of services) {
-    if (!entry.intended_delivery) continue;
-    const intended = nonProduction.find((resource) => resource.uuid === entry.intended_production_uuid);
     const cutover = entry.cutover;
-    if (!cutover || !CUTOVER_STATES.has(cutover.status)) throw new Error(`${entry.id}: missing cutover state`);
+    if (!cutover) continue;
+    if (!CUTOVER_STATES.has(cutover.status)) throw new Error(`${entry.id}: missing cutover state`);
 
-    if (entry.delivery === 'image') {
-      if (entry.production_uuid === entry.intended_production_uuid) {
-        throw new Error(`${entry.id}: image delivery must not use the Git candidate`);
+    if (entry.delivery === 'git') {
+      if (!['VERIFIED', 'VERIFIED_PARTIAL'].includes(cutover.status)) {
+        throw new Error(`${entry.id}: git delivery requires a verified cutover`);
       }
-      if (!intended) throw new Error(`${entry.id}: intended UUID is not a declared candidate`);
-      if (intended.watch_manifest !== entry.intended_watch_manifest) {
-        throw new Error(`${entry.id}: candidate watch manifest mismatch`);
+      if (entry.production_uuid !== cutover.application_uuid) {
+        throw new Error(`${entry.id}: git delivery must bind the verified application`);
       }
-      if (cutover.status === 'VERIFIED') throw new Error(`${entry.id}: verified cutover must switch delivery to git`);
-      if (cutover.main_sha || cutover.deployed_sha) {
-        throw new Error(`${entry.id}: unverified cutover must not record deployment SHAs`);
-      }
-    } else if (entry.delivery === 'git') {
-      if (intended) throw new Error(`${entry.id}: cut-over candidate must not remain non-production`);
-      if (cutover.status !== 'VERIFIED') throw new Error(`${entry.id}: git delivery requires a verified cutover`);
-      if (entry.production_uuid !== entry.intended_production_uuid) {
-        throw new Error(`${entry.id}: git delivery must bind the verified candidate`);
-      }
-      if (entry.watch_manifest !== entry.intended_watch_manifest) {
-        throw new Error(`${entry.id}: git delivery watch manifest mismatch`);
+      if (!entry.watch_manifest) throw new Error(`${entry.id}: git delivery requires a watch manifest`);
+      const watchManifest = JSON.parse(readFileSync(resolve(repo, entry.watch_manifest), 'utf8'));
+      if (watchManifest.application_uuid !== entry.production_uuid) {
+        throw new Error(`${entry.id}: watch manifest targets another application`);
       }
       if (cutover.authority !== 'COO') throw new Error(`${entry.id}: cutover requires COO authority`);
       if (!/^[0-9a-f]{40}$/.test(cutover.main_sha ?? '') || cutover.main_sha !== cutover.deployed_sha) {
         throw new Error(`${entry.id}: deployed SHA must equal exact main SHA`);
       }
       if (cutover.consumer_readback_verified !== true) throw new Error(`${entry.id}: cutover requires consumer readback`);
-      if (cutover.authenticated_e2e_verified !== true) throw new Error(`${entry.id}: cutover requires authenticated E2E`);
       if (!cutover.rollback_identity) throw new Error(`${entry.id}: cutover requires rollback identity`);
+
+      if (cutover.status === 'VERIFIED') {
+        if (cutover.authenticated_e2e_verified !== true) throw new Error(`${entry.id}: verified cutover requires authenticated E2E`);
+      } else {
+        if (cutover.authenticated_e2e_verified !== false) throw new Error(`${entry.id}: partial cutover must not claim authenticated E2E`);
+        if (cutover.authenticated_e2e_status !== 'NOT_VERIFIED') throw new Error(`${entry.id}: partial cutover must record NOT_VERIFIED`);
+        if ((cutover.authenticated_e2e_detail ?? '').length < 30) throw new Error(`${entry.id}: partial cutover must record why E2E is not verified`);
+        if (!Array.isArray(cutover.open_gaps) || cutover.open_gaps.length === 0) throw new Error(`${entry.id}: partial cutover must list open gaps`);
+      }
+    } else if (entry.delivery === 'image') {
+      if (!entry.post_merge_image_workflow) throw new Error(`${entry.id}: image delivery requires a publisher`);
+      if (['VERIFIED', 'VERIFIED_PARTIAL'].includes(cutover.status)) {
+        throw new Error(`${entry.id}: verified cutover must switch delivery to git`);
+      }
+      if (cutover.main_sha || cutover.deployed_sha) {
+        throw new Error(`${entry.id}: unverified cutover must not record deployment SHAs`);
+      }
     } else {
       throw new Error(`${entry.id}: unsupported delivery`);
     }
@@ -229,98 +236,88 @@ function validateDelivery(state) {
   return true;
 }
 
-test('current MCP Host state stays on the image path until an authorized cutover', () => {
+test('current MCP Host state records the completed cutover without overstating verified scope', () => {
   assert.equal(validateDelivery(delivery), true);
+  assert.equal(service.cutover.status, 'VERIFIED_PARTIAL');
   assert.equal(service.cutover.authority, 'COO');
   assert.equal(service.cutover.application_uuid, watch.application_uuid);
-  assert.equal(service.cutover.consumer_readback_verified, false);
+  assert.equal(service.cutover.main_sha, '164c8c67644731ee78578dd973b20add10773d6a');
+  assert.equal(service.cutover.deployed_sha, service.cutover.main_sha);
+  assert.equal(service.cutover.consumer_readback_verified, true);
   assert.equal(service.cutover.authenticated_e2e_verified, false);
-  assert.ok(service.cutover.required_before_cutover.length >= 5);
-  assert.match(service.cutover.failure_policy, /leaves z4ikllc2j5zvhjr2tyloovmg serving its previous image/);
+  assert.equal(service.cutover.authenticated_e2e_status, 'NOT_VERIFIED');
+  assert.match(service.cutover.authenticated_e2e_detail, /No legitimate Supabase Auth session/);
+  assert.ok(service.cutover.open_gaps.length >= 3);
+  assert.match(service.cutover.evidence.attested_only, /operator\/COO-attested/);
+  assert.match(service.cutover.evidence.attested_only, /returns 404 for both application UUIDs/);
+  assert.match(service.cutover.evidence.authorization, /HOLD is superseded only for this migration/);
+  assert.match(service.cutover.failure_policy, /restores the saved Caddy route/);
 });
 
 test('failed, partial or unauthorized cutover claims fail closed', () => {
   const clone = () => structuredClone(delivery);
-  const verifiedReceipt = {
+  const host = (state) => state.services.find((entry) => entry.id === 'product-mcp-host');
+
+  // A future complete receipt may upgrade the record to VERIFIED.
+  const complete = clone();
+  Object.assign(host(complete).cutover, {
     status: 'VERIFIED',
-    authority: 'COO',
-    application_uuid: watch.application_uuid,
-    main_sha: 'a'.repeat(40),
-    deployed_sha: 'a'.repeat(40),
-    consumer_readback_verified: true,
     authenticated_e2e_verified: true,
-    rollback_identity: 'previous image digest and previous Git deployment',
-  };
-  const cutoverTo = (mutate) => {
-    const state = clone();
-    const entry = state.services.find((item) => item.id === 'product-mcp-host');
-    Object.assign(entry, {
-      delivery: 'git',
-      production_uuid: entry.intended_production_uuid,
-      watch_manifest: entry.intended_watch_manifest,
-      cutover: { ...verifiedReceipt },
-    });
-    // A cut-over resource has exactly one role: the candidate entry moves
-    // from non-production to production, it is never both.
-    state.non_production_resources = state.non_production_resources.filter(
-      (item) => item.uuid !== entry.intended_production_uuid,
-    );
-    mutate?.(state, entry);
-    return state;
-  };
+    authenticated_e2e_status: 'VERIFIED',
+  });
+  assert.equal(validateDelivery(complete), true, 'complete COO receipt is accepted');
 
-  assert.equal(validateDelivery(cutoverTo()), true, 'complete COO receipt is accepted');
-  assert.throws(() => validateDelivery(cutoverTo((state, entry) => { entry.cutover.authority = 'Engineer'; })), /COO authority/);
-  assert.throws(() => validateDelivery(cutoverTo((state, entry) => { entry.cutover.deployed_sha = 'b'.repeat(40); })), /exact main SHA/);
-  assert.throws(() => validateDelivery(cutoverTo((state, entry) => { entry.cutover.rollback_identity = ''; })), /rollback identity/);
-  assert.throws(() => validateDelivery(cutoverTo((state, entry) => { entry.cutover.consumer_readback_verified = false; })), /consumer readback/);
-  assert.throws(() => validateDelivery(cutoverTo((state, entry) => { entry.cutover.authenticated_e2e_verified = false; })), /authenticated E2E/);
-  assert.throws(() => validateDelivery(cutoverTo((state, entry) => { entry.watch_manifest = 'ops/coolify/product-web-watch-paths.json'; })), /watch manifest mismatch/);
-  assert.throws(() => validateDelivery(cutoverTo((state, entry) => { entry.production_uuid = 'aaaaaaaaaaaaaaaaaaaaaaaa'; })), /bind the verified candidate/);
+  assert.throws(() => validateDelivery((() => { const s = clone(); host(s).cutover.authority = 'Engineer'; return s; })()), /COO authority/);
+  assert.throws(() => validateDelivery((() => { const s = clone(); host(s).cutover.deployed_sha = 'b'.repeat(40); return s; })()), /exact main SHA/);
+  assert.throws(() => validateDelivery((() => { const s = clone(); host(s).cutover.rollback_identity = ''; return s; })()), /rollback identity/);
+  assert.throws(() => validateDelivery((() => { const s = clone(); host(s).cutover.consumer_readback_verified = false; return s; })()), /consumer readback/);
+  assert.throws(() => validateDelivery((() => { const s = clone(); host(s).cutover.status = 'VERIFIED'; return s; })()), /authenticated E2E/);
+  assert.throws(() => validateDelivery((() => { const s = clone(); host(s).cutover.authenticated_e2e_verified = true; return s; })()), /must not claim authenticated E2E/);
+  assert.throws(() => validateDelivery((() => { const s = clone(); host(s).cutover.authenticated_e2e_status = 'PASS'; return s; })()), /must record NOT_VERIFIED/);
+  assert.throws(() => validateDelivery((() => { const s = clone(); host(s).cutover.authenticated_e2e_detail = ''; return s; })()), /why E2E is not verified/);
+  assert.throws(() => validateDelivery((() => { const s = clone(); host(s).cutover.open_gaps = []; return s; })()), /must list open gaps/);
+  assert.throws(() => validateDelivery((() => { const s = clone(); host(s).watch_manifest = 'ops/coolify/product-web-watch-paths.json'; return s; })()), /watch manifest targets another application/);
+  assert.throws(() => validateDelivery((() => { const s = clone(); host(s).production_uuid = 'aaaaaaaaaaaaaaaaaaaaaaaa'; return s; })()), /bind the verified application/);
 
-  // Pre-cutover: a swapped candidate UUID or watch manifest is rejected.
-  const swapped = clone();
-  swapped.non_production_resources.find((item) => item.id === 'zar-i-szlif-mcp-host').uuid = 'k0vwdsjazxguvgmh4qixjgxn';
-  assert.throws(() => validateDelivery(swapped), /duplicate Coolify UUID/);
-  const wrongWatch = clone();
-  wrongWatch.non_production_resources.find((item) => item.id === 'zar-i-szlif-mcp-host').watch_manifest = 'ops/coolify/product-web-watch-paths.json';
-  assert.throws(() => validateDelivery(wrongWatch), /candidate watch manifest mismatch/);
+  // One Coolify resource cannot be both production and rollback.
+  const doubleRole = clone();
+  doubleRole.non_production_resources.find((item) => item.uuid === 'z4ikllc2j5zvhjr2tyloovmg').uuid = watch.application_uuid;
+  assert.throws(() => validateDelivery(doubleRole), /duplicate Coolify UUID/);
 
-  // Partial state: production UUID moved but delivery/cutover not recorded.
-  const partial = clone();
-  const partialEntry = partial.services.find((item) => item.id === 'product-mcp-host');
-  partialEntry.production_uuid = partialEntry.intended_production_uuid;
-  partial.non_production_resources = partial.non_production_resources.filter(
-    (item) => item.uuid !== partialEntry.intended_production_uuid,
+  // An image-delivery record is still fail-closed: a verified receipt must
+  // have switched delivery to git, and an unverified one records no SHA.
+  const imagePath = clone();
+  const imageEntry = host(imagePath);
+  imageEntry.delivery = 'image';
+  imageEntry.watch_manifest = null;
+  imageEntry.production_uuid = 'z4ikllc2j5zvhjr2tyloovmg';
+  imageEntry.post_merge_image_workflow = ociWorkflowPath;
+  imagePath.non_production_resources = imagePath.non_production_resources.filter(
+    (item) => item.uuid !== 'z4ikllc2j5zvhjr2tyloovmg',
   );
-  assert.throws(() => validateDelivery(partial), /must not use the Git candidate/);
-
-  // A verified receipt while delivery still claims the image path is inconsistent.
-  const stale = clone();
-  stale.services.find((item) => item.id === 'product-mcp-host').cutover = { ...verifiedReceipt };
-  assert.throws(() => validateDelivery(stale), /switch delivery to git/);
-
-  // A failed cutover may be recorded, but must not move production or SHAs.
-  const failed = clone();
-  const failedEntry = failed.services.find((item) => item.id === 'product-mcp-host');
-  failedEntry.cutover = { ...failedEntry.cutover, status: 'FAILED' };
-  assert.equal(validateDelivery(failed), true);
-  failedEntry.cutover.main_sha = 'a'.repeat(40);
-  assert.throws(() => validateDelivery(failed), /must not record deployment SHAs/);
+  assert.throws(() => validateDelivery(imagePath), /verified cutover must switch delivery to git/);
+  Object.assign(imageEntry.cutover, { status: 'NOT_PERFORMED', main_sha: null, deployed_sha: null });
+  assert.equal(validateDelivery(imagePath), true, 'unperformed image cutover is representable');
+  imageEntry.post_merge_image_workflow = null;
+  assert.throws(() => validateDelivery(imagePath), /image delivery requires a publisher/);
+  imageEntry.post_merge_image_workflow = ociWorkflowPath;
+  imageEntry.cutover.main_sha = 'a'.repeat(40);
+  assert.throws(() => validateDelivery(imagePath), /must not record deployment SHAs/);
 });
 
-test('redundant OCI publisher is retained until the Git cutover and readback are verified', () => {
+test('redundant OCI publisher is retained while the image is the rollback consumer', () => {
   const retirement = service.redundant_oci_publisher;
   assert.equal(retirement.workflow, ociWorkflowPath);
+  assert.equal(retirement.published_image, 'ghcr.io/jtrtdhrst/zar-i-szlif-product-host');
   assert.equal(retirement.status, 'RETAINED');
   assert.equal(retirement.owner, 'COO');
   assert.ok(retirement.retire_only_after.length >= 3);
+  assert.equal(service.cutover.authenticated_e2e_verified, false, 'retention is required while E2E is unverified');
+  assert.equal(service.production_promotion, undefined, 'the superseded image promotion path is not a second delivery path');
 
-  if (service.cutover.status !== 'VERIFIED') {
-    assert.ok(existsSync(resolve(repo, ociWorkflowPath)), 'do not remove a possible rollback source');
-    const workflow = read(ociWorkflowPath);
-    assert.match(workflow, /^  push:\n    branches: \[main\]/m);
-    assert.match(workflow, /DIGEST: \$\{\{ steps\.image\.outputs\.digest \}\}/);
-    assert.match(workflow, /\[\[ "\$DIGEST" =~ \^sha256:\[0-9a-f\]\{64\}\$ \]\]/);
-  }
+  assert.ok(existsSync(resolve(repo, ociWorkflowPath)), 'do not remove a possible rollback source');
+  const workflow = read(ociWorkflowPath);
+  assert.match(workflow, /^  push:\n    branches: \[main\]/m);
+  assert.match(workflow, /DIGEST: \$\{\{ steps\.image\.outputs\.digest \}\}/);
+  assert.match(workflow, /\[\[ "\$DIGEST" =~ \^sha256:\[0-9a-f\]\{64\}\$ \]\]/);
 });

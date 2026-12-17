@@ -26,8 +26,8 @@ test('delivery manifest accounts for every Coolify resource exactly once', () =>
   assert.equal(manifest.services.length, 3);
   assert.equal(service('product-web').production_uuid, 'k0vwdsjazxguvgmh4qixjgxn');
   assert.equal(service('product-mascot-worker').production_uuid, 'e8rnh91jkim7cladg7lqdmfu');
-  assert.equal(service('product-mcp-host').production_uuid, 'z4ikllc2j5zvhjr2tyloovmg');
-  assert.equal(manifest.non_production_resources.find((entry) => entry.id === 'zar-i-szlif-mcp-host').uuid, 'xevk2uwgf7lgbnflyvwkaoqp');
+  assert.equal(service('product-mcp-host').production_uuid, 'xevk2uwgf7lgbnflyvwkaoqp');
+  assert.equal(manifest.non_production_resources.find((entry) => entry.id === 'zar-i-szlif-mcp-host-image-rollback').uuid, 'z4ikllc2j5zvhjr2tyloovmg');
   assert.equal(manifest.non_production_resources.find((entry) => entry.id === 'zar-i-szlif-image-canary').uuid, 'cs847jiwtuq5rlm8ntjeohgf');
 });
 
@@ -37,13 +37,12 @@ test('each service has one declared production resource and no second delivery p
     [
       ['product-web', 'git'],
       ['product-mascot-worker', 'git'],
-      ['product-mcp-host', 'image'],
+      ['product-mcp-host', 'git'],
     ],
   );
 
   const imageServices = manifest.services.filter((entry) => entry.delivery === 'image');
-  assert.equal(imageServices.length, 1);
-  assert.equal(imageServices[0].id, 'product-mcp-host');
+  assert.equal(imageServices.length, 0);
 
   for (const entry of manifest.services) {
     if (entry.delivery === 'git') {
@@ -58,24 +57,40 @@ test('each service has one declared production resource and no second delivery p
   const watch = JSON.parse(readFileSync(resolve(repo, web.watch_manifest), 'utf8'));
   assert.equal(watch.application_uuid, web.production_uuid);
   assert.equal(watch.branch, manifest.source_branch);
+
+  const host = service('product-mcp-host');
+  assert.ok(existsSync(resolve(repo, host.watch_manifest)), host.watch_manifest);
+  const hostWatch = JSON.parse(readFileSync(resolve(repo, host.watch_manifest), 'utf8'));
+  assert.equal(hostWatch.application_uuid, host.production_uuid);
+  assert.equal(hostWatch.branch, manifest.source_branch);
 });
 
-test('consumer evidence is separated from owner-declared topology', () => {
+test('consumer evidence is separated from owner-declared or attested topology', () => {
   const web = service('product-web');
   assert.equal(web.consumer_evidence.status, 'VERIFIED_PUBLIC_RELEASE');
   assert.equal(web.consumer_evidence.uuid_status, 'OWNER_DECLARED');
   assert.match(web.consumer_evidence.readback, /^https:\/\/panel\.zariszlif\.pl\/__release\.json$/);
 
-  for (const id of ['product-mascot-worker', 'product-mcp-host']) {
-    const evidence = service(id).consumer_evidence;
-    assert.equal(evidence.status, 'UNVERIFIED', id);
-    assert.equal(evidence.uuid_status, 'OWNER_DECLARED', id);
-    assert.ok(evidence.blocker.length > 30, `${id} must record the readback blocker`);
-    assert.equal(evidence.owner, 'COO', id);
-    assert.ok(evidence.rollback_consequence.length > 30, `${id} must record the rollback consequence`);
-  }
+  const mascot = service('product-mascot-worker');
+  assert.equal(mascot.consumer_evidence.status, 'UNVERIFIED');
+  assert.equal(mascot.consumer_evidence.uuid_status, 'OWNER_DECLARED');
+  assert.ok(mascot.consumer_evidence.blocker.length > 30);
+  assert.equal(mascot.consumer_evidence.owner, 'COO');
+  assert.ok(mascot.consumer_evidence.rollback_consequence.length > 30);
+
+  // The MCP Host public consumer is verified, but its UUID binding and
+  // internal runtime facts are attested, and authenticated E2E is NOT_VERIFIED.
+  const host = service('product-mcp-host');
+  assert.equal(host.consumer_evidence.status, 'VERIFIED_PUBLIC_RELEASE');
+  assert.equal(host.consumer_evidence.uuid_status, 'ATTESTED');
+  assert.match(host.consumer_evidence.readback, /^https:\/\/mcp\.zariszlif\.pl\/__release\.json$/);
+  assert.match(host.consumer_evidence.blocker, /NOT_VERIFIED/);
+  assert.match(host.consumer_evidence.blocker, /attested/);
+  assert.equal(host.consumer_evidence.owner, 'COO');
+  assert.ok(host.consumer_evidence.rollback_consequence.length > 30);
+
   for (const entry of manifest.services) {
-    if (entry.delivery_status !== 'VERIFIED_PUBLIC_RELEASE') {
+    if (entry.consumer_evidence.status !== 'VERIFIED_PUBLIC_RELEASE') {
       assert.ok(entry.consumer_evidence.blocker, `${entry.id} cannot claim verified delivery without readback`);
     }
   }
@@ -94,13 +109,19 @@ test('MCP publisher is immutable but is not presented as a production promotion'
   assert.match(host, /\[\[ "\$DIGEST" =~ \^sha256:\[0-9a-f\]\{64\}\$ \]\]/);
   assert.doesNotMatch(host, /:latest\b/, 'the publisher must not use a mutable tag');
 
-  const promotion = service('product-mcp-host').production_promotion;
-  assert.equal(promotion.status, 'BLOCKED');
-  assert.equal(promotion.artifact_only, true);
-  assert.equal(promotion.owner, 'COO');
-  assert.equal(promotion.publisher, '.github/workflows/product-host-oci.yml');
-  assert.ok(promotion.blocker.length > 30);
-  assert.ok(promotion.reentry.length > 30);
+  // The Git cutover superseded the image promotion path, but the publisher
+  // and its image remain the rollback source and are retained.
+  const hostService = service('product-mcp-host');
+  assert.equal(hostService.production_promotion, undefined);
+  const retention = hostService.redundant_oci_publisher;
+  assert.equal(retention.workflow, '.github/workflows/product-host-oci.yml');
+  assert.equal(retention.status, 'RETAINED');
+  assert.equal(retention.owner, 'COO');
+  assert.ok(retention.retire_only_after.length >= 3);
+  assert.equal(
+    manifest.non_production_resources.find((entry) => entry.id === 'zar-i-szlif-mcp-host-image-rollback').uuid,
+    'z4ikllc2j5zvhjr2tyloovmg',
+  );
 
   for (const file of readdirSync(workflows).filter((entry) => entry.endsWith('.yml'))) {
     const text = workflow(file);
@@ -142,18 +163,17 @@ test('negative delivery fixtures fail closed', () => {
   function validate(candidate) {
     const production = candidate.services.map((entry) => entry.production_uuid);
     if (new Set(production).size !== production.length) throw new Error('duplicate production UUID');
-    if (candidate.services.filter((entry) => entry.delivery === 'image').length !== 1) {
-      throw new Error('expected exactly one image service');
-    }
+    const all = [...production, ...candidate.non_production_resources.map((entry) => entry.uuid)];
+    if (new Set(all).size !== all.length) throw new Error('duplicate Coolify UUID');
     for (const entry of candidate.services) {
       if (entry.delivery === 'git' && entry.post_merge_image_workflow) throw new Error('git service has image publisher');
       if (entry.delivery === 'image' && !entry.post_merge_image_workflow) throw new Error('image service lacks publisher');
+      if (entry.cutover?.status === 'VERIFIED_PARTIAL' && entry.cutover.authenticated_e2e_verified) {
+        throw new Error('partial cutover must not claim authenticated PASS');
+      }
       if (entry.consumer_evidence.status !== 'VERIFIED_PUBLIC_RELEASE' &&
         (!entry.consumer_evidence.blocker || !entry.consumer_evidence.owner)) {
         throw new Error('unverified consumer lacks blocker or owner');
-      }
-      if (entry.production_promotion?.artifact_only && entry.production_promotion.status !== 'BLOCKED') {
-        throw new Error('artifact-only path must be blocked, not claimed as promotion');
       }
     }
     return true;
@@ -166,13 +186,18 @@ test('negative delivery fixtures fail closed', () => {
 
   assert.equal(validate(manifest), true);
   assert.throws(() => validate({ ...manifest, services: [...manifest.services, { ...manifest.services[0], id: 'duplicate' }] }), /duplicate production UUID/);
+  assert.throws(() => validate({
+    ...manifest,
+    non_production_resources: manifest.non_production_resources.map((entry) => (
+      entry.id === 'zar-i-szlif-mcp-host-image-rollback' ? { ...entry, uuid: 'xevk2uwgf7lgbnflyvwkaoqp' } : entry
+    )),
+  }), /duplicate Coolify UUID/);
   assert.throws(() => validate(replace('product-web', { post_merge_image_workflow: '.github/workflows/product-host-oci.yml' })), /git service has image publisher/);
-  assert.throws(() => validate(replace('product-mcp-host', { delivery: 'git' })), /expected exactly one image service/);
-  assert.throws(() => validate(replace('product-mcp-host', { post_merge_image_workflow: null })), /image service lacks publisher/);
+  assert.throws(() => validate(replace('product-mcp-host', { delivery: 'image' })), /image service lacks publisher/);
   assert.throws(() => validate(replace('product-mcp-host', {
-    consumer_evidence: { ...service('product-mcp-host').consumer_evidence, blocker: null },
+    cutover: { ...service('product-mcp-host').cutover, authenticated_e2e_verified: true },
+  })), /partial cutover must not claim authenticated PASS/);
+  assert.throws(() => validate(replace('product-mascot-worker', {
+    consumer_evidence: { ...service('product-mascot-worker').consumer_evidence, blocker: null },
   })), /unverified consumer lacks blocker or owner/);
-  assert.throws(() => validate(replace('product-mcp-host', {
-    production_promotion: { ...service('product-mcp-host').production_promotion, status: 'READY' },
-  })), /artifact-only path must be blocked/);
 });

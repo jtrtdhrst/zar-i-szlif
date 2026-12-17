@@ -2,34 +2,35 @@
 
 Date: 2026-12-17. Scope: `jtrtdhrst/zar-i-szlif` Product services.
 
-The machine-readable contract is `ops/coolify/product-service-delivery.json`; build contexts remain in `ops/service-build-roots.json`. Each Coolify resource has one role: production delivery, a non-production candidate/canary, or no role. An image publish is not a production promotion.
+The machine-readable contract is `ops/coolify/product-service-delivery.json`; build contexts remain in `ops/service-build-roots.json`. Each Coolify resource has one role: production delivery, a non-production candidate/canary/retained rollback, or no role. An image publish is not a production promotion.
 
 | Service | Production resource | Declared delivery | Evidence status |
 | --- | --- | --- | --- |
 | Product Web | `k0vwdsjazxguvgmh4qixjgxn` | Coolify Git watch paths (`ops/coolify/product-web-watch-paths.json`) | Public release readback verified; UUID owner-declared |
 | Product Mascot Worker | `e8rnh91jkim7cladg7lqdmfu` | Coolify Git watch paths | **UNVERIFIED**; private resource |
-| Product MCP Host | `z4ikllc2j5zvhjr2tyloovmg` (current image) | OCI image **BLOCKED**; native Git candidate `xevk2uwgf7lgbnflyvwkaoqp` is the intended path, cutover not performed | Public health only; SHA/digest/consumer unverified |
+| Product MCP Host | `xevk2uwgf7lgbnflyvwkaoqp` | Coolify Git watch paths (`ops/coolify/product-mcp-host-watch-paths.json`) | Public release and negative auth verified; UUID/image attested; authenticated E2E **NOT_VERIFIED** |
 
-`xevk2uwgf7lgbnflyvwkaoqp` is the private native Git main-push candidate for Product MCP Host and the intended production delivery path after a COO-verified cutover; it is not production before that receipt. `cs847jiwtuq5rlm8ntjeohgf` is the Product Web image canary and is never a production delivery path.
+`xevk2uwgf7lgbnflyvwkaoqp` is the Git-backed production delivery path for Product MCP Host after the owner-authorized 2026-12-17 cutover. `z4ikllc2j5zvhjr2tyloovmg` is the retained image-backed rollback consumer and is no longer a production delivery path. `cs847jiwtuq5rlm8ntjeohgf` is the Product Web image canary and is never a production delivery path.
 
-## MCP Host promotion blocker
+## MCP Host retained image and rollback
 
-`.github/workflows/product-host-oci.yml` builds the owned Dockerfile and publishes `ghcr.io/jtrtdhrst/zar-i-szlif-product-host:sha-<main SHA>` with a verified immutable digest. It does not update the image-backed Coolify resource `z4ikllc2j5zvhjr2tyloovmg`, and this repository has no authorized exact-target promotion mechanism.
+`.github/workflows/product-host-oci.yml` still builds the owned Dockerfile and publishes `ghcr.io/jtrtdhrst/zar-i-szlif-product-host:sha-<main SHA>` with a verified immutable digest. The image promotion path it fed is superseded by the Git cutover, but the workflow and the image-backed resource `z4ikllc2j5zvhjr2tyloovmg` are retained because that resource is the rollback consumer of the image.
 
 - **Owner:** COO.
-- **Re-entry:** COO verifies `z4ikllc2j5zvhjr2tyloovmg` is the production consumer and provides a supported exact-digest promotion with rollback through the existing release controls, **or** COO verifies the native Git candidate and completes the cutover receipt below. Do not add a second publisher, scheduler or token.
-- **Rollback consequence:** if the UUID is wrong, promotion, cutover or rollback would affect the wrong target. Keep the current production revision untouched until verified.
+- **Retire only after:** COO readback proves no active or rollback consumer of the GHCR image or its digests, authenticated MCP E2E is verified with a legitimate authorized session, and COO closes the rollback window for the saved Caddy route and the image deployment. Do not add a second publisher, scheduler or token.
+- **Rollback consequence:** removing the publisher or the image before readback could delete the only tested rollback source. The saved route is `/root/coolify-release-backups/product-host-caddy-before-20261217T172539Z.conf` and the old image is `sha256:04090dc2…` (operator-attested).
 
-## MCP Host native Git cutover contract
+## MCP Host native Git delivery contract
 
 `xevk2uwgf7lgbnflyvwkaoqp` is the owner-declared Coolify GitHub App application for Product MCP Host: branch `main`, base directory `/mcp/product-host`, Dockerfile `/Dockerfile`, auto-deploy on. The repository-side watch contract is `ops/coolify/product-mcp-host-watch-paths.json`; it watches only the isolated build inputs (`src/**`, `package.json`, `package-lock.json`, `tsconfig.json`, `Dockerfile`, `.dockerignore`) and excludes tests, migrations, docs, other services and shared repository files that this context never copies. `tests/product-host-delivery.test.mjs` proves relevant/unrelated selection, renames and deletions, Dockerfile-input coverage and the cutover state machine.
 
-The contract stays fail-closed:
+The contract records the 2026-12-17 cutover receipt:
 
-- `ops/coolify/product-service-delivery.json` still declares `z4ikllc2j5zvhjr2tyloovmg` as the image-backed production resource with `delivery: image`. The Git application is recorded only as `intended_production_uuid` with `cutover.status: NOT_PERFORMED`.
-- A cutover is accepted only with COO authority, consumer readback, exact main SHA equal to the deployed SHA, authenticated MCP E2E, equivalent runtime secrets/configuration, and recorded rollback identity for both the image and Git deployments. The resource moves from non-production to production exactly once; it is never both.
+- `ops/coolify/product-service-delivery.json` declares `xevk2uwgf7lgbnflyvwkaoqp` as the production resource with `delivery: git`, `watch_manifest: ops/coolify/product-mcp-host-watch-paths.json` and `cutover.status: VERIFIED_PARTIAL`. `main_sha` equals `deployed_sha` (`164c8c67644731ee78578dd973b20add10773d6a`, current main at observation).
+- `VERIFIED_PARTIAL` means the route cutover and the public readback were verified, but the authenticated MCP E2E was not: `authenticated_e2e_verified` is false with `authenticated_e2e_status: NOT_VERIFIED` and a recorded reason. It is never a live authenticated PASS and must not be promoted to `VERIFIED` without a real authorized session.
+- A full `VERIFIED` receipt additionally requires authenticated MCP initialize/tools/list/read, independent readback of the running image digest, runtime environment equivalence, UUID/alias ownership and HOLD state, and an exercised rollback. Those remain open gaps.
+- The target-specific HOLD is superseded only for this migration; no other HOLD is cleared.
 - A failed or unauthorized cutover leaves the image resource serving its previous deployment and records no deployment SHA. Do not partially rewrite the Git application, DNS or watch paths.
-- `.github/workflows/product-host-oci.yml` is retained until COO readback proves no active or rollback consumer of its GHCR image or digests. A Git cutover alone is not that proof.
 
 ## Mascot artifact lane
 
@@ -38,9 +39,11 @@ The contract stays fail-closed:
 ## Evidence boundary
 
 - Product Web production readback served `ed32d97be5bde8fcb324ee893839d3b7de63ac4d` from `https://panel.zariszlif.pl/__release.json`, matching `main` when observed. `/healthz` returned `ok`. This proves the public Web consumer, not that UUID `k0vwdsjazxguvgmh4qixjgxn` is the resource behind it.
-- Product MCP Host `https://mcp.zariszlif.pl/health` returned `{"ok":true,"name":"zar-i-szlif-product-host-mcp","version":"0.1.1","environment":"production"}`. It exposes no source SHA or digest.
+- Product MCP Host `https://mcp.zariszlif.pl/health` returned `{"ok":true,"name":"zar-i-szlif-product-host-mcp","version":"0.1.1","environment":"production"}`, and `https://mcp.zariszlif.pl/__release.json` returned `{"commit":"164c8c67644731ee78578dd973b20add10773d6a","source":"jtrtdhrst/zar-i-szlif"}`, matching `main` at observation. Anonymous and invalid-bearer MCP `initialize` returned 401, `GET /mcp` returned 405 and protected-resource metadata returned 200. Authenticated MCP E2E is **NOT_VERIFIED**: no legitimate Supabase session was available, so no live authenticated PASS is recorded.
+- The running image digest `sha256:46af07cb…`, the seven runtime environment values, UUID/alias ownership and the HOLD readback are operator/COO-attested only: the scoped COO Coolify credential returns 404 for both application UUIDs. The retained old image `sha256:04090dc2…` and the saved Caddy route are likewise operator-attested, not independently verified.
 - Product Mascot Worker is private and has no public readback.
-- Coolify configuration is intentionally unavailable to coding agents. The production UUIDs and Git/image delivery modes are owner-declared in ZARI-559; only the public Web release is independently verified.
+- Coolify configuration is intentionally unavailable to coding agents. The production UUIDs and Git/image delivery modes are owner-declared in ZARI-559; the public Web and MCP release readbacks are independently verified, and the MCP UUID binding is attested.
+- `panel.zariszlif.pl` was unchanged by the MCP Host cutover.
 
 ## Current Web branch contract
 
