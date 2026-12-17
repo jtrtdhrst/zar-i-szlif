@@ -289,16 +289,32 @@ jobs:
           name="$CI_CANARY_NAME"
           trap 'docker rm -f "$name" >/dev/null 2>&1 || true' EXIT
           docker run -d --name "$name" --network none --memory 384m --memory-swap 384m --cpus 1 -e SOURCE_COMMIT="${GITHUB_SHA}" "$CI_VERIFIED_TAG"
-          docker exec "$name" cat /usr/share/nginx/html/__release.json | python3 -c 'import json,os,sys; x=json.load(sys.stdin); assert x["commit"]==os.environ["GITHUB_SHA"], "wrong image source SHA"; assert x["source"]=="jtrtdhrst/zar-i-szlif"'
           # Preserved from the retired Web OCI publisher: the real nginx
           # entrypoint must answer its health endpoint, not only emit a file.
-          docker exec "$name" sh -ec '
-            for n in $(seq 1 30); do
-              if test "$(wget -q -O - http://127.0.0.1/healthz 2>/dev/null)" = ok; then break; fi
-              sleep 1
-            done
-            test "$(wget -q -O - http://127.0.0.1/healthz)" = ok
-          '
+          # The entrypoint writes __release.json before nginx listens, so probe
+          # real HTTP readiness in a bounded loop before asserting the exact
+          # SHA and source: reading the file right after `docker run -d` races
+          # the entrypoint (ZARI-571). /healthz is served by nginx itself, so an
+          # ok answer proves the entrypoint completed.
+          ready=0
+          for attempt in $(seq 1 30); do
+            if ! docker inspect --format '{{.State.Running}}' "$name" | grep -qx true; then
+              echo "FAIL: release canary exited before becoming ready (attempt ${attempt})" >&2
+              docker logs "$name" >&2 || true
+              exit 1
+            fi
+            if docker exec "$name" sh -ec 'test "$(wget -q -O - http://127.0.0.1/healthz 2>/dev/null)" = ok'; then
+              ready=1
+              break
+            fi
+            sleep 1
+          done
+          if [ "$ready" -ne 1 ]; then
+            echo "FAIL: release canary did not answer /healthz within 30s" >&2
+            docker logs "$name" >&2 || true
+            exit 1
+          fi
+          docker exec "$name" cat /usr/share/nginx/html/__release.json | python3 -c 'import json,os,sys; x=json.load(sys.stdin); assert x["commit"]==os.environ["GITHUB_SHA"], "wrong image source SHA"; assert x["source"]=="jtrtdhrst/zar-i-szlif"'
       - name: Reject versionless container starts
         if: steps.web_source.outputs.web == 'true'
         run: |

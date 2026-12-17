@@ -3,20 +3,36 @@ name: Product Web native production E2E
 on:
   push:
     branches: [main]
+    # Keep in exact sync with the reviewed Coolify artifact boundary in
+    # ops/coolify/product-web-watch-paths.json: an exact-SHA E2E may only run
+    # when the push can actually deploy Product Web. Unrelated merges leave the
+    # live release at an older SHA and would fail here falsely (ZARI-571).
+    # GitHub evaluates both the old and the new name of a renamed file, so
+    # added, deleted and renamed paths follow the same boundary.
     paths:
-      - 'app/**'
-      - 'registry/**'
-      - 'content/**'
-      - 'ops/coolify/**'
-      - 'scripts/**'
-      # CI contract code alone does not change the deployed Product Web image.
-      - '!scripts/ci-path-coverage.mjs'
-      - 'product/**'
-      - 'www/**'
+      - 'app/web/**'
+      - 'app/plugin/**'
+      - 'app/package.json'
+      - 'app/package-lock.json'
       - 'package.json'
       - 'package-lock.json'
+      - 'scripts/install-git-hooks.mjs'
+      - 'scripts/lint.mjs'
+      - 'scripts/coolify-healthz-smoke.mjs'
+      - 'registry/kompas/ui/kompas-button.js'
+      - 'registry/kompas/components/brand-header.js'
+      - 'registry/kompas/blocks/stage-checklist.js'
+      - 'registry/kompas/shells/app-shell.js'
+      - 'ops/coolify/Dockerfile'
+      - 'ops/coolify/nginx.conf'
+      - 'ops/coolify/40-release-provenance.sh'
       - '.dockerignore'
   workflow_dispatch:
+    inputs:
+      expected_sha:
+        description: 'Deployed Product Web source SHA (40-hex); defaults to the dispatched main revision'
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -35,7 +51,10 @@ jobs:
       - name: Poll native Coolify deployment and verify immutable release
         shell: bash
         env:
-          EXPECTED_SHA: ${{ github.sha }}
+          # A watched push can only have deployed its own SHA; a manual
+          # dispatch may target the actually deployed source even when main
+          # has since advanced with unrelated merges.
+          EXPECTED_SHA: ${{ inputs.expected_sha || github.sha }}
           EXPECTED_REPO: jtrtdhrst/zar-i-szlif
           BASE_URL: https://panel.zariszlif.pl
         run: |
@@ -56,7 +75,7 @@ jobs:
               release=json.load(file)
           with open(sys.argv[2]) as file:
               marker=json.load(file)
-          assert release.get("commit")==os.environ["EXPECTED_SHA"], "released SHA differs from main"
+          assert release.get("commit")==os.environ["EXPECTED_SHA"], "released SHA differs from expected"
           assert release.get("source")==os.environ["EXPECTED_REPO"], "unexpected release source"
           assert marker.get("schema")==1
           assert marker.get("check")=="native-github-coolify-delivery"
@@ -68,14 +87,14 @@ jobs:
               fi
             fi
             if (( valid == 1 )); then
-              printf 'Verified Product Web exact main: %s (attempt %s)\n' "$EXPECTED_SHA" "$attempt"
+              printf 'Verified Product Web exact source: %s (attempt %s)\n' "$EXPECTED_SHA" "$attempt"
               printf '### Production SHA verified\n\n%s\n\n%s\n' "$EXPECTED_SHA" "$BASE_URL/__release.json" >> "$GITHUB_STEP_SUMMARY"
               exit 0
             fi
             if (( attempt % 5 == 0 )); then
-              echo "Production not yet at exact main SHA ($EXPECTED_SHA), attempt $attempt/60"
+              echo "Production not yet at expected SHA ($EXPECTED_SHA), attempt $attempt/60"
             fi
             sleep 15
           done
-          echo "FAIL: Coolify Web production did not serve the verified exact main SHA and marker" >&2
+          echo "FAIL: Coolify Web production did not serve the verified expected SHA and marker" >&2
           exit 1

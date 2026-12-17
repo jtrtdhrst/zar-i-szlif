@@ -61,18 +61,24 @@ test("Product Web E2E validates canonical release source and rejects stale/forei
   }
 });
 
-test("live Web exact-SHA E2E is scoped to runtime paths, not CI-only source", () => {
+test("live Web exact-SHA E2E is scoped to the deployed artifact boundary, not CI-only or foreign source", () => {
   const e2e = readFileSync(
     new URL("../.github/workflows/product-web-production-e2e.yml", import.meta.url),
     "utf8",
   );
+  const manifest = JSON.parse(
+    readFileSync(new URL("../ops/coolify/product-web-watch-paths.json", import.meta.url), "utf8"),
+  );
   const push = e2e.split("  workflow_dispatch:")[0];
-  assert.match(push, /^      - 'app\/\*\*'$/m);
-  assert.match(push, /^      - 'scripts\/\*\*'$/m);
-  assert.match(push, /^      - '!scripts\/ci-path-coverage\.mjs'$/m);
-  assert.doesNotMatch(push, /^      - 'tests\/\*\*'$/m);
-  assert.doesNotMatch(push, /^      - '\.github\/workflows\/product-ci\.yml'$/m);
+  const e2ePaths = [...push.matchAll(/^      - '([^']+)'$/gm)].map(([, entry]) => entry);
+  assert.deepEqual(
+    e2ePaths,
+    manifest.watch_paths,
+    "production E2E push paths must equal the reviewed Coolify watch-path boundary",
+  );
+  assert.doesNotMatch(push, /^      - '!/m, "negations would hide watched paths");
   assert.match(e2e, /release\.get\("commit"\)==os\.environ\["EXPECTED_SHA"\]/);
+  assert.match(e2e, /EXPECTED_SHA: \$\{\{ inputs\.expected_sha \|\| github\.sha \}\}/);
 });
 
 test("every tracked path has an explicit CI lane (no silent gap)", () => {
