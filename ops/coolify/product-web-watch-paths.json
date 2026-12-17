@@ -7,10 +7,11 @@
     "source_sha": "f8d24d1938cc50f250fed6851f4dbf6b32fd6ccf",
     "base_directory": "/",
     "dockerfile_location": "/ops/coolify/Dockerfile",
-    "note": "Observed live build uses the repository-root context and this Dockerfile; it is not yet migrated to app/web with named contexts. Watch paths list only inputs that change the served Web artifact, its runtime image or the build that produces it; repository-wide lint and test sources stay in protected Product CI."
+    "note": "Observed live build uses the repository-root context and this Dockerfile; it is not yet migrated to app/web with named contexts. Watch paths cover inputs that change the served Web artifact or runtime image and the artifact-producing build steps (npm ci, the app workspace build, the plugin it compiles, and the runtime smoke); repository-wide validation sources and other Product service roots stay in protected Product CI."
   },
   "watch_paths": [
     "app/web/**",
+    "app/plugin/**",
     "app/package.json",
     "app/package-lock.json",
     "package.json",
