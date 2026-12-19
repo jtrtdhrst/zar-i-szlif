@@ -16,6 +16,11 @@ const imageRollback = delivery.non_production_resources.find((entry) => entry.uu
 const ociWorkflowPath = '.github/workflows/product-host-oci.yml';
 const ociWorkflow = read(ociWorkflowPath);
 
+// The real Coolify Web build runs `npm test` in a node:24-bookworm-slim stage
+// without a git binary, so the Git behavior fixture must skip there instead of
+// spawning a missing executable.
+const gitAvailable = spawnSync('git', ['--version'], { stdio: 'ignore' }).status === 0;
+
 // Minimal reader for the flat workflow `on:` block: top-level events at two
 // spaces, their settings and list entries below.
 function onEvents(workflow) {
@@ -387,7 +392,9 @@ test('OCI workflow verifies PRs and publishes only from explicit trusted-main di
   assert.equal(gateResult(gate, 'workflow_dispatch', 'refs/tags/v1'), false);
 });
 
-test('manual dispatch source identity accepts only an exact main SHA', () => {
+test('manual dispatch source identity accepts only an exact main SHA', {
+  skip: gitAvailable ? false : 'git binary is not installed in this build environment',
+}, () => {
   const script = stepRun(ociWorkflow, 'Validate exact trusted-main source identity');
   const dir = mkdtempSync(join(tmpdir(), 'product-host-oci-'));
   const commit = (message) => {
