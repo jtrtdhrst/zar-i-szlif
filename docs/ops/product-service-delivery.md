@@ -14,7 +14,7 @@ The machine-readable contract is `ops/coolify/product-service-delivery.json`; bu
 
 ## MCP Host retained image and rollback
 
-`.github/workflows/product-host-oci.yml` still builds the owned Dockerfile and publishes `ghcr.io/jtrtdhrst/zar-i-szlif-product-host:sha-<main SHA>` with a verified immutable digest. The image promotion path it fed is superseded by the Git cutover, but the workflow and the image-backed resource `z4ikllc2j5zvhjr2tyloovmg` are retained because that resource is the rollback consumer of the image.
+`.github/workflows/product-host-oci.yml` keeps the required PR verification (`Product MCP host tests and Docker build`) and builds the owned Dockerfile, but it no longer publishes automatically on main pushes. The GHCR tag has no automatic consumer: production is Git-backed, and the retained image-backed resource `z4ikllc2j5zvhjr2tyloovmg` is pinned to local registry tag `127.0.0.1:5000/zar-i-szlif-mcp-host:11a3ebbb8a0a034316eeb31deb7367b38571f0f8-04090dc2e20f`, not a GHCR tag. Publication is now an explicit `workflow_dispatch` on trusted main for manual rollback reproduction; it validates the exact 40-hex main-commit source, refuses to overwrite an existing retained tag, and verifies the immutable digest.
 
 - **Owner:** COO.
 - **Retire only after:** COO readback proves no active or rollback consumer of the GHCR image or its digests, authenticated MCP E2E is verified with a legitimate authorized session, and COO closes the rollback window for the saved Caddy route and the image deployment. Do not add a second publisher, scheduler or token.

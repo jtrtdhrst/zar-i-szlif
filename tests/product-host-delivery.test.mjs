@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync, statSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { execFileSync, spawnSync } from 'node:child_process';
 
 const repo = resolve(import.meta.dirname, '..');
 const read = (path) => readFileSync(resolve(repo, path), 'utf8');
@@ -12,6 +14,69 @@ const delivery = readJson('ops/coolify/product-service-delivery.json');
 const service = delivery.services.find((entry) => entry.id === 'product-mcp-host');
 const imageRollback = delivery.non_production_resources.find((entry) => entry.uuid === 'z4ikllc2j5zvhjr2tyloovmg');
 const ociWorkflowPath = '.github/workflows/product-host-oci.yml';
+const ociWorkflow = read(ociWorkflowPath);
+
+// The real Coolify Web build runs `npm test` in a node:24-bookworm-slim stage
+// without a git binary, so the Git behavior fixture must skip there instead of
+// spawning a missing executable.
+const gitAvailable = spawnSync('git', ['--version'], { stdio: 'ignore' }).status === 0;
+
+// Minimal reader for the flat workflow `on:` block: top-level events at two
+// spaces, their settings and list entries below.
+function onEvents(workflow) {
+  const block = workflow.match(/^on:\n([\s\S]*?)^permissions:/m)?.[1] ?? '';
+  const events = new Map();
+  let current = null;
+  for (const line of block.split('\n')) {
+    const event = line.match(/^  ([a-z_]+):\s*$/);
+    if (event) {
+      current = event[1];
+      events.set(current, []);
+    } else if (current && line.trim()) {
+      events.get(current).push(line);
+    }
+  }
+  return events;
+}
+
+function eventPaths(workflow, event) {
+  return (onEvents(workflow).get(event) ?? [])
+    .map((line) => line.match(/^\s+- '([^']+)'$/)?.[1])
+    .filter(Boolean);
+}
+
+// The indented script of one named step, without the YAML block indentation.
+function stepRun(workflow, name) {
+  const lines = workflow.split('\n');
+  const start = lines.findIndex((line) => line.trim() === `- name: ${name}`);
+  assert.notEqual(start, -1, `missing step: ${name}`);
+  let index = start + 1;
+  while (index < lines.length && !/^        run: \|$/.test(lines[index])) {
+    assert.ok(!/^      - name: /.test(lines[index]), `step has no run block: ${name}`);
+    index += 1;
+  }
+  assert.ok(index < lines.length, `step has no run block: ${name}`);
+  const script = [];
+  for (index += 1; index < lines.length; index += 1) {
+    const line = lines[index];
+    if (line.trim() === '') {
+      script.push('');
+      continue;
+    }
+    if (!line.startsWith('          ')) break;
+    script.push(line.slice(10));
+  }
+  return script.join('\n').replace(/\n+$/, '');
+}
+
+// Evaluate the workflow's simple `if:` expression for an event fixture.
+function gateResult(expression, eventName, ref) {
+  const source = expression
+    .replaceAll('github.event_name', JSON.stringify(eventName))
+    .replaceAll('github.ref', JSON.stringify(ref));
+  assert.doesNotMatch(source, /github\./, 'gate uses a context this harness does not model');
+  return Function(`"use strict"; return (${source});`)();
+}
 
 // Same gitignore-style subset as the Product Web watch contract: ordered
 // entries, exact files or directory prefix globs, no negation.
@@ -305,19 +370,113 @@ test('failed, partial or unauthorized cutover claims fail closed', () => {
   assert.throws(() => validateDelivery(imagePath), /must not record deployment SHAs/);
 });
 
-test('redundant OCI publisher is retained while the image is the rollback consumer', () => {
+test('OCI workflow verifies PRs and publishes only from explicit trusted-main dispatch', () => {
+  const events = onEvents(ociWorkflow);
+  assert.deepEqual([...events.keys()], ['pull_request', 'workflow_dispatch']);
+  assert.equal(events.has('push'), false, 'main pushes must not publish automatically');
+
+  const prPaths = eventPaths(ociWorkflow, 'pull_request');
+  assert.ok(prPaths.includes('mcp/product-host/**'));
+  assert.ok(prPaths.includes(ociWorkflowPath));
+  assert.equal(matches(prPaths, 'mcp/product-host/src/index.ts'), true, 'runtime input must verify');
+  assert.equal(matches(prPaths, 'mcp/product-host/Dockerfile'), true);
+  assert.equal(matches(prPaths, 'docs/ops/product-service-delivery.md'), false, 'unrelated docs must not verify');
+  assert.equal(matches(prPaths, 'app/web/src/page.js'), false, 'another Product lane must not verify');
+
+  const gate = ociWorkflow.match(/^    if: (.+)$/m)?.[1];
+  assert.equal(gate, "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'");
+  assert.equal(gateResult(gate, 'push', 'refs/heads/main'), false);
+  assert.equal(gateResult(gate, 'pull_request', 'refs/pull/1/merge'), false);
+  assert.equal(gateResult(gate, 'workflow_dispatch', 'refs/heads/main'), true);
+  assert.equal(gateResult(gate, 'workflow_dispatch', 'refs/heads/feature'), false);
+  assert.equal(gateResult(gate, 'workflow_dispatch', 'refs/tags/v1'), false);
+});
+
+test('manual dispatch source identity accepts only an exact main SHA', {
+  skip: gitAvailable ? false : 'git binary is not installed in this build environment',
+}, () => {
+  const script = stepRun(ociWorkflow, 'Validate exact trusted-main source identity');
+  const dir = mkdtempSync(join(tmpdir(), 'product-host-oci-'));
+  const commit = (message) => {
+    execFileSync('git', ['-c', 'user.name=test', '-c', 'user.email=test@example.invalid',
+      'commit', '--allow-empty', '-qm', message], { cwd: dir });
+    return execFileSync('git', ['rev-parse', 'HEAD'], { cwd: dir, encoding: 'utf8' }).trim();
+  };
+  try {
+    execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: dir });
+    const ancestor = commit('ancestor');
+    const mainTip = commit('main tip');
+    execFileSync('git', ['update-ref', 'refs/remotes/origin/main', mainTip], { cwd: dir });
+
+    const run = (env) => spawnSync('bash', ['-c', script], {
+      cwd: dir,
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        GITHUB_REPOSITORY: 'jtrtdhrst/zar-i-szlif',
+        GITHUB_REF: 'refs/heads/main',
+        ...env,
+      },
+    });
+
+    assert.equal(run({ EXPECTED_SHA: mainTip }).status, 0, 'current main SHA is accepted');
+    execFileSync('git', ['checkout', '-q', ancestor], { cwd: dir });
+    assert.equal(run({ EXPECTED_SHA: ancestor }).status, 0, 'older main history is accepted');
+
+    execFileSync('git', ['checkout', '-q', '-b', 'side', mainTip], { cwd: dir });
+    const side = commit('not on main');
+    assert.notEqual(run({ EXPECTED_SHA: side }).status, 0, 'off-main source is denied');
+
+    for (const denied of [
+      { GITHUB_REPOSITORY: 'other/repo', EXPECTED_SHA: side },
+      { GITHUB_REF: 'refs/heads/feature', EXPECTED_SHA: side },
+      { EXPECTED_SHA: 'a'.repeat(40) },
+      { EXPECTED_SHA: 'not-a-sha' },
+    ]) {
+      assert.notEqual(run(denied).status, 0, `denied fixture must fail: ${JSON.stringify(denied)}`);
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('publish receipt accepts only an immutable sha256 digest', () => {
+  const check = ociWorkflow.match(/\[\[ "\$DIGEST" =~ (\^sha256:\[0-9a-f\]\{64\}\$) \]\]/)?.[1];
+  assert.ok(check, 'digest validation is missing');
+  const accepts = (digest) => spawnSync('bash', ['-c', `[[ "$DIGEST" =~ ${check} ]]`], {
+    env: { ...process.env, DIGEST: digest },
+  }).status === 0;
+  assert.equal(accepts(`sha256:${'a'.repeat(64)}`), true);
+  for (const denied of [
+    `sha256:${'A'.repeat(64)}`,
+    `sha256:${'a'.repeat(63)}`,
+    `sha256:${'a'.repeat(65)}`,
+    `md5:${'a'.repeat(32)}`,
+    'sha256:',
+  ]) assert.equal(accepts(denied), false, denied);
+});
+
+test('retained OCI publisher is dispatch-only and never overwrites or promotes rollback', () => {
   const retirement = service.redundant_oci_publisher;
   assert.equal(retirement.workflow, ociWorkflowPath);
   assert.equal(retirement.published_image, 'ghcr.io/jtrtdhrst/zar-i-szlif-product-host');
-  assert.equal(retirement.status, 'RETAINED');
+  assert.equal(retirement.status, 'RETAINED_DISPATCH_ONLY');
+  assert.equal(retirement.automatic_publication, false);
+  assert.match(retirement.trigger, /workflow_dispatch on trusted main only/);
   assert.equal(retirement.owner, 'COO');
   assert.ok(retirement.retire_only_after.length >= 3);
+  assert.match(retirement.audit, /local registry tag 127\.0\.0\.1:5000\/zar-i-szlif-mcp-host:/);
+  assert.match(retirement.audit, /not a GHCR tag/);
   assert.equal(service.cutover.authenticated_e2e_verified, false, 'retention is required while E2E is unverified');
   assert.equal(service.production_promotion, undefined, 'the superseded image promotion path is not a second delivery path');
 
   assert.ok(existsSync(resolve(repo, ociWorkflowPath)), 'do not remove a possible rollback source');
-  const workflow = read(ociWorkflowPath);
-  assert.match(workflow, /^  push:\n    branches: \[main\]/m);
-  assert.match(workflow, /DIGEST: \$\{\{ steps\.image\.outputs\.digest \}\}/);
-  assert.match(workflow, /\[\[ "\$DIGEST" =~ \^sha256:\[0-9a-f\]\{64\}\$ \]\]/);
+  assert.equal(imageRollback.uuid, 'z4ikllc2j5zvhjr2tyloovmg');
+  assert.equal(imageRollback.watch_manifest, null);
+  assert.equal(delivery.non_production_resources.some((entry) => entry.uuid === watch.application_uuid), false);
+  assert.match(ociWorkflow, /docker buildx imagetools inspect "\$IMAGE"/);
+  assert.match(ociWorkflow, /git merge-base --is-ancestor "\$EXPECTED_SHA" origin\/main/);
+  assert.match(ociWorkflow, /DIGEST: \$\{\{ steps\.image\.outputs\.digest \}\}/);
+  assert.match(ociWorkflow, /\[\[ "\$DIGEST" =~ \^sha256:\[0-9a-f\]\{64\}\$ \]\]/);
+  assert.doesNotMatch(ociWorkflow, /:latest\b/, 'the publisher must not use a mutable tag');
 });

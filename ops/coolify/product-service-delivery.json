@@ -95,16 +95,19 @@
       "redundant_oci_publisher": {
         "workflow": ".github/workflows/product-host-oci.yml",
         "published_image": "ghcr.io/jtrtdhrst/zar-i-szlif-product-host",
-        "status": "RETAINED",
+        "status": "RETAINED_DISPATCH_ONLY",
+        "automatic_publication": false,
+        "trigger": "workflow_dispatch on trusted main only; the required PR verification check is unchanged",
         "owner": "COO",
-        "reason": "The image-backed resource z4ikllc2j5zvhjr2tyloovmg is the rollback consumer of the retained GHCR image; the rollback window is not closed, so the publisher remains a possible rollback source.",
+        "audit": "No active automatic consumer reads the GHCR tag: Product MCP Host production is the Git-backed application xevk2uwgf7lgbnflyvwkaoqp built from source, and the retained image-backed rollback resource z4ikllc2j5zvhjr2tyloovmg is pinned to local registry tag 127.0.0.1:5000/zar-i-szlif-mcp-host:11a3ebbb8a0a034316eeb31deb7367b38571f0f8-04090dc2e20f, not a GHCR tag. Existing GHCR digests and the workflow are retained for manual rollback reproduction.",
+        "reason": "Automatic publication on main pushes was redundant with the Git-backed production build and had no automatic consumer. The workflow is retained for an explicit trusted-main dispatch that validates the exact main SHA, refuses to overwrite an existing retained tag, and verifies the immutable digest.",
         "retire_only_after": [
           "COO readback proves no active or rollback consumer of the GHCR image or its digests",
           "Authenticated MCP E2E is verified with a legitimate authorized session",
           "COO closes the rollback window and records the final disposition of the saved Caddy route and the image deployment"
         ]
       },
-      "rollback": "Restore the saved Caddy route to z4ikllc2j5zvhjr2tyloovmg and its image sha256:04090dc2e20f80773fbbfec63cdd8c62ee7ad5e9eb9f304d9d6698eac409bf1e (operator-attested); the retained OCI publisher can reproduce the image artifact."
+      "rollback": "Restore the saved Caddy route to z4ikllc2j5zvhjr2tyloovmg and its image sha256:04090dc2e20f80773fbbfec63cdd8c62ee7ad5e9eb9f304d9d6698eac409bf1e (operator-attested); the retained OCI publisher can reproduce a missing artifact only by explicit trusted-main dispatch, never by overwriting an existing digest."
     }
   ],
   "non_production_resources": [

@@ -96,26 +96,32 @@ test('consumer evidence is separated from owner-declared or attested topology', 
   }
 });
 
-test('MCP publisher is immutable but is not presented as a production promotion', () => {
+test('MCP publisher is immutable, manual-only and is not presented as a production promotion', () => {
   const host = workflow('product-host-oci.yml');
-  assert.match(host, /^  push:\n    branches: \[main\]/m);
+  assert.doesNotMatch(host, /^  push:/m, 'main pushes must not publish automatically');
+  assert.match(host, /^  pull_request:$/m);
+  assert.match(host, /^  workflow_dispatch:$/m);
   assert.match(host, /needs: verify/);
-  assert.match(host, /if: github\.event_name == 'push' && github\.ref == 'refs\/heads\/main'/);
+  assert.match(host, /if: github\.event_name == 'workflow_dispatch' && github\.ref == 'refs\/heads\/main'/);
+  assert.match(host, /git merge-base --is-ancestor "\$EXPECTED_SHA" origin\/main/);
+  assert.match(host, /docker buildx imagetools inspect "\$IMAGE"/);
   assert.match(host, /docker\/build-push-action@v6/);
   assert.match(host, /push: true/);
-  assert.match(host, /zar-i-szlif-product-host:sha-\$\{\{ github\.sha \}\}/);
-  assert.match(host, /org\.opencontainers\.image\.revision=\$\{\{ github\.sha \}\}/);
+  assert.match(host, /zar-i-szlif-product-host:sha-\$\{\{ github\.event\.inputs\.source_sha \|\| github\.sha \}\}/);
+  assert.match(host, /org\.opencontainers\.image\.revision=\$\{\{ github\.event\.inputs\.source_sha \|\| github\.sha \}\}/);
   assert.match(host, /DIGEST: \$\{\{ steps\.image\.outputs\.digest \}\}/);
   assert.match(host, /\[\[ "\$DIGEST" =~ \^sha256:\[0-9a-f\]\{64\}\$ \]\]/);
   assert.doesNotMatch(host, /:latest\b/, 'the publisher must not use a mutable tag');
 
-  // The Git cutover superseded the image promotion path, but the publisher
-  // and its image remain the rollback source and are retained.
+  // The Git cutover superseded the image promotion path, and the retained
+  // rollback resource reads a local registry tag, not this GHCR tag. The
+  // workflow is kept for explicit dispatch only.
   const hostService = service('product-mcp-host');
   assert.equal(hostService.production_promotion, undefined);
   const retention = hostService.redundant_oci_publisher;
   assert.equal(retention.workflow, '.github/workflows/product-host-oci.yml');
-  assert.equal(retention.status, 'RETAINED');
+  assert.equal(retention.status, 'RETAINED_DISPATCH_ONLY');
+  assert.equal(retention.automatic_publication, false);
   assert.equal(retention.owner, 'COO');
   assert.ok(retention.retire_only_after.length >= 3);
   assert.equal(

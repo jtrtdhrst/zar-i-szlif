@@ -124,7 +124,7 @@ class ReleaseContractTests(unittest.TestCase):
         for workflow in sorted((ROOT / ".github" / "workflows").glob("*.yml")):
             self.assertNotIn("ghcr.io/jtrtdhrst/product-web:", workflow.read_text(encoding="utf-8"), workflow.name)
 
-    def test_product_host_has_one_trusted_main_publisher_and_pr_only_verification(self):
+    def test_product_host_has_one_manual_trusted_main_publisher_and_pr_only_verification(self):
         # The legacy Product MCP publisher failed GHCR authorization; never
         # let it coexist with the canonical owned OCI workflow again.
         legacy = ROOT / ".github/workflows/product-host-owned-image.yml"
@@ -133,18 +133,21 @@ class ReleaseContractTests(unittest.TestCase):
         for required in (
             "runs-on: ubuntu-latest",
             "  pull_request:\n",
-            "  push:\n",
-            "    branches: [main]",
-            "    if: github.event_name == 'push' && github.ref == 'refs/heads/main'",
+            "  workflow_dispatch:\n",
+            "      source_sha:\n",
+            "    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'",
             "  contents: read",
             "      packages: write",
             "persist-credentials: false",
             "test \"$GITHUB_REPOSITORY\" = 'jtrtdhrst/zar-i-szlif'",
+            "test \"$GITHUB_REF\" = 'refs/heads/main'",
             "test \"$(git rev-parse HEAD)\" = \"$EXPECTED_SHA\"",
+            "git merge-base --is-ancestor \"$EXPECTED_SHA\" origin/main",
+            "docker buildx imagetools inspect \"$IMAGE\"",
             "docker/build-push-action@v6",
             "          push: true",
-            "ghcr.io/${{ github.repository_owner }}/zar-i-szlif-product-host:sha-${{ github.sha }}",
-            "org.opencontainers.image.revision=${{ github.sha }}",
+            "ghcr.io/${{ github.repository_owner }}/zar-i-szlif-product-host:sha-${{ github.event.inputs.source_sha || github.sha }}",
+            "org.opencontainers.image.revision=${{ github.event.inputs.source_sha || github.sha }}",
             "DIGEST: ${{ steps.image.outputs.digest }}",
             "Positive health and negative unauthorized MCP E2E inside isolated container",
             "unauth.status!==401",
@@ -155,6 +158,7 @@ class ReleaseContractTests(unittest.TestCase):
         for forbidden in (
             "runs-on: [self-hosted",
             "DOCKER_HOST:",
+            "  push:\n",
             "  pull_request_target:\n",
             "ghcr.io/jtrtdhrst/product-mcp-host:",
         ):

@@ -202,8 +202,11 @@ psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 \
 - Coolify production delivery is the Git-backed application `xevk2uwgf7lgbnflyvwkaoqp`
   (cutover 2026-12-17; its public `/__release.json` is the deployed-revision readback).
   The image-backed resource `z4ikllc2j5zvhjr2tyloovmg` and its image are retained as the
-  rollback consumer, and `.github/workflows/product-host-oci.yml` stays until COO closes
-  that rollback window. The repository-side watch contract is
+  rollback consumer. Its image is a local registry tag, not the GHCR tag, so
+  `.github/workflows/product-host-oci.yml` no longer publishes automatically on main:
+  it keeps PR verification and is available only as an explicit trusted-main
+  `workflow_dispatch` for manual rollback reproduction, until COO closes that rollback
+  window. The repository-side watch contract is
   `ops/coolify/product-mcp-host-watch-paths.json`; see
   `docs/ops/product-service-delivery.md`.
 - Coolify application built **from GitHub**, base/build context `mcp/product-host`,

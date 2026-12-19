@@ -16,4 +16,4 @@ This is a source-root trigger fixture, not a new deployment controller or a chan
 
 ## Live native Coolify source webhook regression (2026-11-28)
 
-This source-root documentation change accompanies Product Web's public delivery marker in the same reviewed PR. It triggers the Product MCP Host build/deploy selector without changing the MCP HTTP protocol, auth logic, or Supabase environment. After merge, verify the protected main SHA, OCI digest, Coolify deployment and health separately.
+This source-root documentation change accompanies Product Web's public delivery marker in the same reviewed PR. It triggers the Product MCP Host build/deploy selector without changing the MCP HTTP protocol, auth logic, or Supabase environment. After merge, verify the protected main SHA, Coolify deployment and health separately; verify an OCI digest only if an artifact was published by explicit dispatch.

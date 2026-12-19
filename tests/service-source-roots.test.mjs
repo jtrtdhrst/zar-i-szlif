@@ -109,23 +109,26 @@ test('source-owned OCI lanes verify the published SHA and digest', () => {
   }
 
   // Product MCP uses only the canonical Buildx publisher. PRs verify source,
-  // image and auth negatives; only trusted exact-main pushes may publish.
+  // image and auth negatives; publication is an explicit trusted-main dispatch.
   assert.equal(existsSync(resolve(repo, '.github/workflows/product-host-owned-image.yml')), false);
   const host = readFileSync(resolve(repo, '.github/workflows/product-host-oci.yml'), 'utf8');
   for (const required of [
     'mcp/product-host/Dockerfile',
     'docker/build-push-action@v6',
-    'github.event_name == \'push\' && github.ref == \'refs/heads/main\'',
+    "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'",
     'push: true',
-    'org.opencontainers.image.revision=${{ github.sha }}',
+    'org.opencontainers.image.revision=${{ github.event.inputs.source_sha || github.sha }}',
     'DIGEST: ${{ steps.image.outputs.digest }}',
     '[[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]',
+    'git merge-base --is-ancestor "$EXPECTED_SHA" origin/main',
+    'docker buildx imagetools inspect "$IMAGE"',
     'Positive health and negative unauthorized MCP E2E inside isolated container',
     'unauth.status!==401',
     'get.status!==405'
   ]) {
     assert.ok(host.includes(required), 'canonical Product MCP contract missing: ' + required);
   }
+  assert.doesNotMatch(host, /^  push:/m, 'main pushes must not publish automatically');
   assert.doesNotMatch(host, /docker build[^\n]*\s\.(?:\s|$)/m);
   assert.doesNotMatch(host, /ghcr\.io\/jtrtdhrst\/product-mcp-host:/);
 });

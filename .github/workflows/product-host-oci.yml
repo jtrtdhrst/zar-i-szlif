@@ -1,17 +1,22 @@
 name: Product MCP Host OCI
 
+# No automatic OCI publication on main pushes: Product MCP Host is delivered
+# from Git, and the retained image-backed rollback resource consumes a local
+# registry tag, not this GHCR tag. The required PR verification stays here; an
+# operator may reproduce a missing artifact with an explicit trusted-main
+# workflow_dispatch.
 on:
   pull_request:
     branches: [main]
     paths:
       - 'mcp/product-host/**'
       - '.github/workflows/product-host-oci.yml'
-  push:
-    branches: [main]
-    paths:
-      - 'mcp/product-host/**'
-      - '.github/workflows/product-host-oci.yml'
   workflow_dispatch:
+    inputs:
+      source_sha:
+        description: 'Exact 40-hex main commit SHA to publish; defaults to the dispatched main HEAD'
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -22,9 +27,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - name: Checkout untrusted source without persisted credentials
+      - name: Checkout source without persisted credentials
         uses: actions/checkout@v4
         with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && (github.event.inputs.source_sha || github.sha) || '' }}
           persist-credentials: false
       - name: Set up Node 24
         uses: actions/setup-node@v4
@@ -74,28 +80,33 @@ jobs:
             '
 
   publish:
-    name: Publish exact-main Product MCP image and digest
+    name: Publish exact-main Product MCP image and digest on manual dispatch
     needs: verify
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
       contents: read
       packages: write
     steps:
-      - name: Checkout trusted main without persisted credentials
+      - name: Checkout trusted main source without persisted credentials
         uses: actions/checkout@v4
         with:
+          ref: ${{ github.event.inputs.source_sha || github.sha }}
+          fetch-depth: 0
           persist-credentials: false
-      - name: Validate exact source identity
+      - name: Validate exact trusted-main source identity
         shell: bash
         env:
-          EXPECTED_SHA: ${{ github.sha }}
+          EXPECTED_SHA: ${{ github.event.inputs.source_sha || github.sha }}
         run: |
           set -euo pipefail
           test "$GITHUB_REPOSITORY" = 'jtrtdhrst/zar-i-szlif'
           test "$GITHUB_REF" = 'refs/heads/main'
+          [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]]
           test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          git rev-parse --verify origin/main >/dev/null
+          git merge-base --is-ancestor "$EXPECTED_SHA" origin/main
       - name: Prepare Docker Buildx
         uses: docker/setup-buildx-action@v3
       - name: Authenticate GHCR with scoped GitHub Actions token
@@ -104,6 +115,17 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Refuse to overwrite a retained published image
+        shell: bash
+        env:
+          IMAGE: ghcr.io/${{ github.repository_owner }}/zar-i-szlif-product-host:sha-${{ github.event.inputs.source_sha || github.sha }}
+        run: |
+          set -euo pipefail
+          if docker buildx imagetools inspect "$IMAGE" >/dev/null 2>&1; then
+            echo "::error::Retained image already exists: $IMAGE. Use its immutable digest for rollback; a manual dispatch never overwrites it."
+            exit 1
+          fi
+          echo "No retained image at $IMAGE; this dispatch may publish it."
       - name: Build and publish exact source SHA
         id: image
         uses: docker/build-push-action@v6
@@ -111,15 +133,15 @@ jobs:
           context: mcp/product-host
           file: mcp/product-host/Dockerfile
           push: true
-          tags: ghcr.io/${{ github.repository_owner }}/zar-i-szlif-product-host:sha-${{ github.sha }}
+          tags: ghcr.io/${{ github.repository_owner }}/zar-i-szlif-product-host:sha-${{ github.event.inputs.source_sha || github.sha }}
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
-            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.revision=${{ github.event.inputs.source_sha || github.sha }}
       - name: Verify immutable OCI digest in publish receipt
         shell: bash
         env:
           DIGEST: ${{ steps.image.outputs.digest }}
-          SOURCE_SHA: ${{ github.sha }}
+          SOURCE_SHA: ${{ github.event.inputs.source_sha || github.sha }}
         run: |
           set -euo pipefail
           [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
