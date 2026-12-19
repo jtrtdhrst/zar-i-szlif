@@ -34,7 +34,19 @@
       "id": "product-mascot-worker",
       "production_uuid": "e8rnh91jkim7cladg7lqdmfu",
       "delivery": "git",
-      "watch_manifest": null,
+      "watch_manifest": "ops/coolify/product-mascot-worker-watch-paths.json",
+      "watch_application": {
+        "status": "PENDING_COO_RELEASE",
+        "declared_current_watch_paths": [
+          "ops/mascot-worker/**"
+        ],
+        "current_evidence": "Declared in ZARI-597; a coding agent cannot read the Coolify application, so this is not an independent readback.",
+        "rollback_watch_paths": [
+          "ops/mascot-worker/**"
+        ],
+        "owner": "COO",
+        "requirement": "After protected merge, apply the reviewed manifest through the existing scoped native Coolify mechanism only where authorized, read back the exact watch paths, preserve the prior value for rollback and verify no unrelated production deployment."
+      },
       "post_merge_image_workflow": null,
       "artifact_workflow": ".github/workflows/product-mascot-owned-image.yml",
       "artifact_workflow_automatic": true,

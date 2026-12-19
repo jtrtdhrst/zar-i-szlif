@@ -89,7 +89,7 @@ node scripts/mascot-factory.mjs verify --dir ./out/mascots/zar/<prompt_id> \
 
 ## Executable service (`ops/mascot-worker/`)
 
-`scripts/mascot-factory.mjs` alone is a one-shot CLI, and the only deployed image (`ops/coolify/Dockerfile`) serves the static panel through nginx — that combination can never run the factory in production. `scripts/mascot-factory-service.mjs` wraps the merged runner in a long-lived HTTP service, and `ops/mascot-worker/Dockerfile` ships it as a separate, non-root, dependency-free image (build context: repository root; Dockerfile location `/ops/mascot-worker/Dockerfile`).
+`scripts/mascot-factory.mjs` alone is a one-shot CLI, and the only deployed image (`ops/coolify/Dockerfile`) serves the static panel through nginx — that combination can never run the factory in production. `scripts/mascot-factory-service.mjs` wraps the merged runner in a long-lived HTTP service, and `ops/mascot-worker/Dockerfile` ships it as a separate, non-root, dependency-free image (build context: `ops/mascot-worker`; Dockerfile location `/Dockerfile`).
 
 | Endpoint | Contract |
 | --- | --- |

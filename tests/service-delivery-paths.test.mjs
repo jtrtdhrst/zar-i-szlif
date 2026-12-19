@@ -52,17 +52,15 @@ test('each service has one declared production resource and no second delivery p
     }
   }
 
-  const web = service('product-web');
-  assert.ok(existsSync(resolve(repo, web.watch_manifest)), web.watch_manifest);
-  const watch = JSON.parse(readFileSync(resolve(repo, web.watch_manifest), 'utf8'));
-  assert.equal(watch.application_uuid, web.production_uuid);
-  assert.equal(watch.branch, manifest.source_branch);
-
-  const host = service('product-mcp-host');
-  assert.ok(existsSync(resolve(repo, host.watch_manifest)), host.watch_manifest);
-  const hostWatch = JSON.parse(readFileSync(resolve(repo, host.watch_manifest), 'utf8'));
-  assert.equal(hostWatch.application_uuid, host.production_uuid);
-  assert.equal(hostWatch.branch, manifest.source_branch);
+  const gitServices = manifest.services.filter((entry) => entry.delivery === 'git');
+  assert.ok(gitServices.length > 0);
+  for (const entry of gitServices) {
+    assert.ok(entry.watch_manifest, `${entry.id} must declare its watch contract`);
+    assert.ok(existsSync(resolve(repo, entry.watch_manifest)), entry.watch_manifest);
+    const watch = JSON.parse(readFileSync(resolve(repo, entry.watch_manifest), 'utf8'));
+    assert.equal(watch.application_uuid, entry.production_uuid, entry.id);
+    assert.equal(watch.branch, manifest.source_branch, entry.id);
+  }
 });
 
 test('consumer evidence is separated from owner-declared or attested topology', () => {
