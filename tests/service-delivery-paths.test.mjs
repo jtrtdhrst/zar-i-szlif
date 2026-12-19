@@ -133,16 +133,30 @@ test('MCP publisher is immutable, manual-only and is not presented as a producti
   }
 });
 
-test('unverified Mascot consumer retains the existing automatic artifact lane', () => {
+test('Mascot OCI lane is dispatch-only after the no-consumer audit', () => {
   const mascot = service('product-mascot-worker');
   assert.equal(mascot.consumer_evidence.status, 'UNVERIFIED');
-  assert.equal(mascot.artifact_workflow_automatic, true);
+  assert.equal(mascot.consumer_evidence.owner, 'COO');
+  assert.match(mascot.consumer_evidence.detail, /found no active or rollback consumer/);
+  assert.match(mascot.consumer_evidence.blocker, /operator-declared/);
+  assert.equal(mascot.artifact_workflow_automatic, false);
   assert.equal(mascot.artifact_workflow, '.github/workflows/product-mascot-owned-image.yml');
+  assert.match(mascot.artifact_workflow_role, /dispatch-only/);
+  assert.match(mascot.rollback, /local Coolify image/);
+
+  // Production remains the native Coolify Git build; no second delivery path.
+  assert.equal(mascot.delivery, 'git');
+  assert.equal(mascot.post_merge_image_workflow, null);
 
   const source = workflow('product-mascot-owned-image.yml');
-  assert.match(source, /^  push:\n    branches: \[main\]/m, 'do not remove an unverified rollback source');
+  assert.doesNotMatch(source, /^  push:/m, 'affected and unrelated main pushes must not publish');
   assert.match(source, /^  workflow_dispatch:$/m);
+  assert.match(source, /if: github\.event_name == 'workflow_dispatch' && github\.ref == 'refs\/heads\/main'/);
+  assert.match(source, /test "\$GITHUB_REPOSITORY" = "jtrtdhrst\/zar-i-szlif"/);
+  assert.match(source, /test "\$GITHUB_REF" = refs\/heads\/main/);
+  assert.match(source, /test "\$\(git rev-parse HEAD\)" = "\$GITHUB_SHA"/);
   assert.match(source, /docker manifest inspect "\$ref"/);
+  assert.match(source, /Missing immutable registry digest/);
 
   assert.equal(existsSync(resolve(workflows, 'product-web-owned-image.yml')), false);
   for (const file of readdirSync(workflows).filter((entry) => entry.endsWith('.yml'))) {

@@ -1,11 +1,11 @@
 name: Product mascot worker - source-owned OCI image
 # Artifact-only; no paid render and no automatic promotion.
+# No automatic OCI publication on main pushes: Mascot Worker production is the
+# native Coolify Git application, and the operator audit found no active or
+# rollback consumer of this GHCR image. Existing registry artifacts are
+# retained; an operator may reproduce a missing artifact with an explicit
+# trusted-main workflow_dispatch.
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'ops/mascot-worker/**'
-      - '.github/workflows/product-mascot-owned-image.yml'
   workflow_dispatch:
 
 permissions:
@@ -13,7 +13,7 @@ permissions:
 
 jobs:
   build:
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 35
     permissions:

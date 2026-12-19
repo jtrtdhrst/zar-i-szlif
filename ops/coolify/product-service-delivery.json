@@ -49,18 +49,19 @@
       },
       "post_merge_image_workflow": null,
       "artifact_workflow": ".github/workflows/product-mascot-owned-image.yml",
-      "artifact_workflow_automatic": true,
+      "artifact_workflow_automatic": false,
+      "artifact_workflow_role": "Retained dispatch-only OCI reproduction lane; not a production delivery path.",
       "delivery_status": "UNVERIFIED",
       "consumer_evidence": {
         "status": "UNVERIFIED",
         "readback": null,
-        "detail": "Private Coolify resource; no public release endpoint. Active and rollback consumers of the GHCR artifact are unknown.",
+        "detail": "Private Coolify resource; no public release endpoint. An operator audit of all registered Coolify applications/services and repository release/ops/workflow references found no active or rollback consumer of ghcr.io/jtrtdhrst/product-mascot-worker. Production is the native Coolify Git application e8rnh91jkim7cladg7lqdmfu: webhook deployment 6vymupl5w7u3grt8mtqr0mmj built main 328a03f14f4f41dd7cc6e4f568949ef4471f3a80, with healthy running image sha256:4d1b747968a29dd9082afeafae2bd6b31e4725bf52d3cd60c7d8aaa4fdf92949. The rollback is the prior local Coolify image sha256:31e8019f2eba9f7cdcd75275350ceff47db1afda3fa6a1b0aa51edd38a63e9ed, not a GHCR artifact. The audit is operator-attested; no coding agent can read the Coolify application.",
         "uuid_status": "OWNER_DECLARED",
-        "blocker": "No Coolify readback credential is available to coding agents; the production UUID and any active or rollback consumer of the automatic OCI artifact cannot be read back.",
+        "blocker": "No Coolify readback credential is available to coding agents; the production UUID, running image digest and the GHCR consumer audit are operator-declared, not independently verified from this checkout.",
         "owner": "COO",
-        "rollback_consequence": "Removing the automatic OCI artifact before readback could delete an existing rollback source. Retain it until COO verifies the consumer."
+        "rollback_consequence": "Removing a GHCR artifact would not remove the rollback source: rollback is the prior local Coolify image. Retained registry artifacts stay available for manual reproduction."
       },
-      "rollback": "Previous Coolify deployment; automatic OCI artifact retained until consumer readback."
+      "rollback": "Previous local Coolify image sha256:31e8019f2eba9f7cdcd75275350ceff47db1afda3fa6a1b0aa51edd38a63e9ed; retained OCI artifacts are not a rollback source and are never published automatically."
     },
     {
       "id": "product-mcp-host",
