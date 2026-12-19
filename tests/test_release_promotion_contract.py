@@ -91,9 +91,10 @@ class ReleaseContractTests(unittest.TestCase):
         self.assertIn("permissions:\n  contents: read\n", self.source)
 
     def test_owned_image_workflows_use_ephemeral_hosted_main_only(self):
-        # Mascot retains its dedicated trusted-main hosted publisher. The Web
-        # OCI publisher was retired as redundant with the Git-backed Coolify
-        # build; its unique health smoke now lives in product-ci.yml.
+        # Mascot retains its dedicated trusted-main hosted publisher for
+        # explicit dispatch only. The Web OCI publisher was retired as
+        # redundant with the Git-backed Coolify build; its unique health smoke
+        # now lives in product-ci.yml.
         paths = (
             ".github/workflows/product-mascot-owned-image.yml",
         )
@@ -108,6 +109,8 @@ class ReleaseContractTests(unittest.TestCase):
                 self.assertNotIn("DOCKER_HOST:", content)
                 self.assertNotIn("/run/zis-rootless-docker/docker.sock", content)
                 self.assertIn("github.ref == 'refs/heads/main'", content)
+                self.assertIn("github.event_name == 'workflow_dispatch'", content)
+                self.assertNotIn("  push:\n", content, "main pushes must not publish automatically")
                 self.assertIn("persist-credentials: false", content)
                 self.assertIn("node-version: '24'", content)
                 self.assertIn("packages: write", content)

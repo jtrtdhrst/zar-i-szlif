@@ -125,11 +125,13 @@ test('Mascot Worker watch contract targets the declared Git application on main'
   assert.equal(buildRoot.source_root, watch.observed_build.context);
   assert.equal(buildRoot.build_dockerfile, `${CONTEXT}/Dockerfile`);
 
-  // The OCI artifact lane and its rollback role are unchanged while the
-  // active and rollback consumers of that image are unknown.
+  // The retained OCI artifacts stay available for explicit dispatch, but the
+  // operator audit found no active or rollback consumer, so main pushes must
+  // not publish automatically.
   assert.equal(service.artifact_workflow, '.github/workflows/product-mascot-owned-image.yml');
-  assert.equal(service.artifact_workflow_automatic, true);
-  assert.match(service.rollback, /automatic OCI artifact retained/);
+  assert.equal(service.artifact_workflow_automatic, false);
+  assert.match(service.artifact_workflow_role, /dispatch-only/);
+  assert.match(service.rollback, /local Coolify image/);
   assert.ok(existsSync(resolve(repo, service.artifact_workflow)));
 
   // Applying the reviewed list to the live application is COO's release
