@@ -7,7 +7,7 @@ The machine-readable contract is `ops/coolify/product-service-delivery.json`; bu
 | Service | Production resource | Declared delivery | Evidence status |
 | --- | --- | --- | --- |
 | Product Web | `k0vwdsjazxguvgmh4qixjgxn` | Coolify Git watch paths (`ops/coolify/product-web-watch-paths.json`) | Public release readback verified; UUID owner-declared |
-| Product Mascot Worker | `e8rnh91jkim7cladg7lqdmfu` | Coolify Git watch paths | **UNVERIFIED**; private resource |
+| Product Mascot Worker | `e8rnh91jkim7cladg7lqdmfu` | Coolify Git watch paths (`ops/coolify/product-mascot-worker-watch-paths.json`; apply pending COO) | **UNVERIFIED**; private resource |
 | Product MCP Host | `xevk2uwgf7lgbnflyvwkaoqp` | Coolify Git watch paths (`ops/coolify/product-mcp-host-watch-paths.json`) | Public release and negative auth verified; UUID/image attested; authenticated E2E **NOT_VERIFIED** |
 
 `xevk2uwgf7lgbnflyvwkaoqp` is the Git-backed production delivery path for Product MCP Host after the owner-authorized 2026-12-17 cutover. `z4ikllc2j5zvhjr2tyloovmg` is the retained image-backed rollback consumer and is no longer a production delivery path. `cs847jiwtuq5rlm8ntjeohgf` is the Product Web image canary and is never a production delivery path.
@@ -34,14 +34,26 @@ The contract records the 2026-12-17 cutover receipt:
 
 ## Mascot artifact lane
 
-`product-mascot-owned-image.yml` remains an automatic artifact-only lane because its active and rollback consumers are not readable by coding agents. Removing it without COO readback could delete an existing rollback source. Mascot production remains Git-backed by owner declaration, but the OCI lane is not thereby proven unused.
+`product-mascot-owned-image.yml` remains an automatic artifact-only lane because its active and rollback consumers are not readable by coding agents. Removing it without COO readback could delete an existing rollback source. Mascot production remains Git-backed by owner declaration, but the OCI lane is not thereby proven unused. The watch-path contract below does not change that lane or the rollback role.
+
+## Mascot Worker watch-path scope
+
+`e8rnh91jkim7cladg7lqdmfu` is the owner-declared Git-backed Coolify application for Product Mascot Worker: branch `main`, base directory `/ops/mascot-worker`, Dockerfile `/Dockerfile`. The repository-side watch contract is `ops/coolify/product-mascot-worker-watch-paths.json`:
+
+- `ops/mascot-worker/Dockerfile`;
+- `ops/mascot-worker/mascot-factory.mjs` and `ops/mascot-worker/mascot-factory-service.mjs`, the two runtime scripts the image `COPY`s (the service imports the runner from the same context);
+- `ops/mascot-worker/reference-pins.json`, the brand-lock pin file the image `COPY`s.
+
+No source outside `ops/mascot-worker` is a build input: the Dockerfile copies only those three files, both scripts use Node's standard library only, and the `scripts/` paths are compatibility shims that import from `ops/mascot-worker`, never the reverse. The context has no `.dockerignore`; the repository-root `.dockerignore` is not read for a build whose context is the base directory `ops/mascot-worker`. `README.md`, docs, tests, the OCI artifact workflow and delivery metadata never change the image: under the previously declared `ops/mascot-worker/**` watch, the native matcher (`*` does not cross `/`, `**` does) selected `ops/mascot-worker/README.md`, so a docs-only commit rebuilt and redeployed production. Additions, deletions and both sides of a rename are evaluated, so a rename into or out of the watched set triggers on the watched side. `tests/mascot-worker-delivery.test.mjs` proves the exact input closure, the native matcher semantics and relevant/unrelated selection.
+
+The currently declared live value is `ops/mascot-worker/**`; no coding agent has read it back. Applying the manifest is COO's authorized release step: read back the exact current value, apply only the reviewed list through the existing scoped native Coolify mechanism where authorized, preserve `ops/mascot-worker/**` for rollback, and verify the next genuine affected push plus no unrelated production deployment. The reviewed settings are recorded in `ops/coolify/product-service-delivery.json` as `watch_application` with status `PENDING_COO_RELEASE`.
 
 ## Evidence boundary
 
 - Product Web production readback served `ed32d97be5bde8fcb324ee893839d3b7de63ac4d` from `https://panel.zariszlif.pl/__release.json`, matching `main` when observed. `/healthz` returned `ok`. This proves the public Web consumer, not that UUID `k0vwdsjazxguvgmh4qixjgxn` is the resource behind it.
 - Product MCP Host `https://mcp.zariszlif.pl/health` returned `{"ok":true,"name":"zar-i-szlif-product-host-mcp","version":"0.1.1","environment":"production"}`, and `https://mcp.zariszlif.pl/__release.json` returned `{"commit":"164c8c67644731ee78578dd973b20add10773d6a","source":"jtrtdhrst/zar-i-szlif"}`, matching `main` at observation. Anonymous and invalid-bearer MCP `initialize` returned 401, `GET /mcp` returned 405 and protected-resource metadata returned 200. Authenticated MCP E2E is **NOT_VERIFIED**: no legitimate Supabase session was available, so no live authenticated PASS is recorded.
 - The running image digest `sha256:46af07cb…`, the seven runtime environment values, UUID/alias ownership and the HOLD readback are operator/COO-attested only: the scoped COO Coolify credential returns 404 for both application UUIDs. The retained old image `sha256:04090dc2…` and the saved Caddy route are likewise operator-attested, not independently verified.
-- Product Mascot Worker is private and has no public readback.
+- Product Mascot Worker is private and has no public readback. Its Coolify watch-path value is declared in ZARI-597, not independently read back: no Coolify readback credential is available to coding agents.
 - Coolify configuration is intentionally unavailable to coding agents. The production UUIDs and Git/image delivery modes are owner-declared in ZARI-559; the public Web and MCP release readbacks are independently verified, and the MCP UUID binding is attested.
 - `panel.zariszlif.pl` was unchanged by the MCP Host cutover.
 

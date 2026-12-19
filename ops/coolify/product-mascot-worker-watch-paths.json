@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "application_uuid": "e8rnh91jkim7cladg7lqdmfu",
+  "repository": "jtrtdhrst/zar-i-szlif",
+  "branch": "main",
+  "role": "native-git-main-watch-candidate",
+  "observed_build": {
+    "base_directory": "/ops/mascot-worker",
+    "dockerfile_location": "/Dockerfile",
+    "context": "ops/mascot-worker",
+    "note": "Owner-declared Coolify GitHub App application: branch main, base directory /ops/mascot-worker, Dockerfile /Dockerfile. The Dockerfile copies only mascot-factory.mjs, mascot-factory-service.mjs and reference-pins.json from that context, and both scripts use Node's standard library only, so no source outside ops/mascot-worker is a build input. Watch paths are repository-root relative. This manifest records a candidate watch contract for the live application; it does not prove the application, its consumers or the applied value."
+  },
+  "watch_paths": [
+    "ops/mascot-worker/Dockerfile",
+    "ops/mascot-worker/mascot-factory.mjs",
+    "ops/mascot-worker/mascot-factory-service.mjs",
+    "ops/mascot-worker/reference-pins.json"
+  ]
+}
