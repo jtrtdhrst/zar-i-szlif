@@ -6,15 +6,17 @@ const runtimeParts = [
   "../registry/kompas/blocks/stage-checklist.js",
   "../registry/kompas/shells/app-shell.js"
 ];
-const [baseCss, extraCss, app, ...runtime] = await Promise.all([
+const [baseCss, extraCss, personalTasks, app, ...runtime] = await Promise.all([
   readFile("web/src/styles.css", "utf8"),
   readFile("web/src/extended.css", "utf8"),
+  readFile("web/src/personal-tasks.js", "utf8"),
   readFile("web/src/static-app-v2.js", "utf8"),
   ...runtimeParts.map((path) => readFile(path, "utf8"))
 ]);
 const css = baseCss + extraCss;
 const registryRuntime = runtime.join("\n").replace(/^export /gm, "");
-const applicationRuntime = app.replace("__SKILL_ICON_ASSETS__", "{}");
+const personalTasksRuntime = personalTasks.replace(/^export /gm, "");
+const applicationRuntime = personalTasksRuntime + "\n" + app.replace("__SKILL_ICON_ASSETS__", "{}");
 await writeFile("web/dist/index.html", `<!doctype html><html lang="pl"><head><meta charset="UTF-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/><title>Kompas Zbiórek</title><style>${css}</style></head><body><div id="root"></div><script>${registryRuntime}\n${applicationRuntime}</script></body></html>`);
 // Ship every declared public asset, not just the logo. Reject symlinks and
 // special files so a PR cannot copy outside the tracked public tree.
