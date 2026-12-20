@@ -1,0 +1,51 @@
+# Product Web sign-in (`/auth/`)
+
+First-party sign-in / sign-out page for the Product Supabase project, plus
+the shared session adapter other Product Web modules import.
+
+## Route
+
+- `/auth/` serves `index.html` (static, no build step, copied to `dist/auth/`).
+- `config.json` next to it holds the deployment configuration:
+  `{ "supabaseUrl": "https://…", "supabaseAnonKey": "sb_publishable_…" }`.
+  Empty values mean "not configured": the page fails closed and shows
+  `Strona logowania nie jest skonfigurowana.` Nothing else is rendered.
+- Only an HTTPS origin (HTTP for loopback development) and a **publishable**
+  key are accepted. Secret keys (`sb_secret_…`, `service_role` JWTs) are
+  rejected.
+- `window.supabase` comes from the vendored official SDK
+  (`vendor/supabase-js-2.120.1.js`).
+
+## Shared session contract (`session.js`)
+
+The official SDK persists the Product session in `localStorage` under
+`sb-r2gnunvpkqwmuew1tupbf7lx-auth-token` (`SUPABASE_SESSION_KEY`) as JSON with
+`access_token`, `refresh_token`, `expires_at` (Unix **seconds**) and `user`.
+That key is the integration point for the rest of Product Web: read it
+through `readProductSession(storage, now)`, never by naming the key yourself.
+
+ES module exports:
+
+| Export | Purpose |
+| --- | --- |
+| `PRODUCT_SUPABASE_PROJECT_REF` | Canonical Product Supabase project ref |
+| `SUPABASE_SESSION_KEY` | Exact localStorage key of the Product session |
+| `SESSION_REFRESH_SKEW_MS` | 30 s refresh window before expiry |
+| `parseSupabaseOrigin(value)` | HTTPS origin (loopback may be HTTP) or `null` |
+| `isSecretKey(value)` / `parsePublishableKey(value)` | Publishable-key guard |
+| `parseAuthConfig(raw)` | `{ supabaseUrl, supabaseAnonKey }` or `null` |
+| `parseStoredSession(raw)` | SDK session JSON (or legacy array) or `null` |
+| `isProductProjectToken(accessToken)` | Rejects a JWT that names another project |
+| `readProductSession(storage, now)` | Validated Product session or `null` |
+| `clearProductSession(storage)` | Removes only the Product key |
+| `createProductAuthClient({ sdk, config, storage, fetchImpl })` | Official SDK client pinned to the Product key |
+| `ensureProductSession(client, { storage, now, skewMs })` | Existing session, refreshed near expiry, cleared on failure |
+| `signOutProduct(client, storage)` | SDK sign-out, then always clears the Product key |
+
+`expires_at` is in seconds. A stored session is validated against the Product
+project *before* the SDK can adopt it, so a token copied from another project
+under the Product key is rejected and removed. Sign-out touches only the
+Product key, never another project's or the panel OAuth session.
+
+Draft uploads, passwords and tokens are never rendered; the page shows the
+signed-in e-mail only.
