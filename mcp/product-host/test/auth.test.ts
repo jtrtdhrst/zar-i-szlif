@@ -173,3 +173,110 @@ test("the authenticator maps a header to an actor and never echoes the token", (
   assert.ok(!failure.message.includes(token), "auth error leaked the token");
   assert.ok(!failure.stack?.includes(token), "auth error stack leaked the token");
 });
+
+const oauth = {
+  resourceAudience: "https://mcp.zariszlif.pl/mcp",
+  approvedClientIds: ["approved-client"],
+};
+
+test("an approved OAuth client bound to this MCP resource is accepted", () => {
+  const token = signToken(
+    validClaims({ client_id: "approved-client", aud: ["authenticated", oauth.resourceAudience] }),
+  );
+  const actor = verifyAccessToken(token, { ...options, oauth });
+  assert.equal(actor.sub, TEST_USER_ID);
+  assert.equal(actor.clientId, "approved-client");
+});
+
+test("OAuth audience accepts the string and array JWT forms", () => {
+  for (const aud of [
+    `authenticated ${oauth.resourceAudience}`,
+    ["authenticated", oauth.resourceAudience],
+  ]) {
+    const token = signToken(validClaims({ client_id: "approved-client", aud }));
+    assert.equal(verifyAccessToken(token, { ...options, oauth }).clientId, "approved-client");
+  }
+});
+
+test("an OAuth token without this resource in aud is rejected", () => {
+  for (const aud of ["authenticated", ["authenticated", "https://mcp.zariszlif.pl/other"]]) {
+    const token = signToken(validClaims({ client_id: "approved-client", aud }));
+    assert.throws(
+      () => verifyAccessToken(token, { ...options, oauth }),
+      (error: unknown) => error instanceof AuthError && error.reason === "wrong_audience",
+    );
+  }
+});
+
+test("a bare resource claim does not satisfy the audience binding", () => {
+  // RFC 8707 `resource` is a request parameter, not proof: only `aud` counts.
+  const token = signToken(
+    validClaims({
+      client_id: "approved-client",
+      aud: "authenticated",
+      resource: oauth.resourceAudience,
+    }),
+  );
+  assert.throws(
+    () => verifyAccessToken(token, { ...options, oauth }),
+    (error: unknown) => error instanceof AuthError && error.reason === "wrong_audience",
+  );
+});
+
+test("an OAuth token from a foreign client is rejected", () => {
+  const token = signToken(
+    validClaims({ client_id: "another-client", aud: ["authenticated", oauth.resourceAudience] }),
+  );
+  assert.throws(
+    () => verifyAccessToken(token, { ...options, oauth }),
+    (error: unknown) => error instanceof AuthError && error.reason === "foreign_client",
+  );
+});
+
+test("OAuth tokens are rejected when no client is approved or binding is unset", () => {
+  const token = signToken(
+    validClaims({ client_id: "approved-client", aud: ["authenticated", oauth.resourceAudience] }),
+  );
+  for (const oauthOverride of [{ ...oauth, approvedClientIds: [] }, undefined]) {
+    assert.throws(
+      () => verifyAccessToken(token, { ...options, oauth: oauthOverride }),
+      (error: unknown) => error instanceof AuthError && error.reason === "foreign_client",
+    );
+  }
+});
+
+test("a non-string client_id is malformed, not trusted", () => {
+  for (const client_id of [42, null, "", ["approved-client"]]) {
+    const token = signToken(
+      validClaims({ client_id, aud: ["authenticated", oauth.resourceAudience] }),
+    );
+    assert.throws(
+      () => verifyAccessToken(token, { ...options, oauth }),
+      (error: unknown) => error instanceof AuthError && error.reason === "malformed_token",
+    );
+  }
+});
+
+test("first-party sessions without client_id keep working and carry no clientId", () => {
+  for (const oauthOverride of [undefined, oauth]) {
+    const actor = verifyAccessToken(validToken(), { ...options, oauth: oauthOverride });
+    assert.equal(actor.sub, TEST_USER_ID);
+    assert.equal(actor.clientId, undefined);
+  }
+});
+
+test("an expired OAuth token is rejected before binding is considered", () => {
+  const now = Math.floor(Date.now() / 1000);
+  const token = signToken(
+    validClaims({
+      client_id: "approved-client",
+      aud: ["authenticated", oauth.resourceAudience],
+      iat: now - 7200,
+      exp: now - 60,
+    }),
+  );
+  assert.throws(
+    () => verifyAccessToken(token, { ...options, oauth }),
+    (error: unknown) => error instanceof AuthError && error.reason === "expired",
+  );
+});

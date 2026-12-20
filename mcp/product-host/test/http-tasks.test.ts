@@ -21,6 +21,8 @@ const config: Config = {
   supabaseAnonKey: "anon-key-for-tests",
   jwtSecret: TEST_SECRET,
   jwtIssuer: undefined,
+  resourceAudience: "https://mcp.zariszlif.pl/mcp",
+  oauthClientIds: [],
   environment: "unit-test",
   logLevel: "debug",
   sourceCommit: "0123456789abcdef0123456789abcdef01234567",
