@@ -46,6 +46,12 @@ export interface Config {
   /** Optional expected `iss` claim. */
   jwtIssuer: string | undefined;
   /**
+   * Trusted Supabase JWKS endpoint used to verify ES256 access tokens during
+   * the HS256 → ES256 overlap. Defaults to the standard Supabase Auth location
+   * on the client-visible origin; it is never derived from a token.
+   */
+  jwksUrl: string;
+  /**
    * Exact resource identifier OAuth tokens must be audience-bound to.
    * Defaults to `${publicOrigin}/mcp`, the resource published by the RFC 9728
    * metadata. First-party sessions (no `client_id`) are not required to carry it.
@@ -237,6 +243,17 @@ function parseResourceAudience(env: NodeJS.ProcessEnv, publicOrigin: string): st
   return parseHttpUrl("MCP_RESOURCE_AUDIENCE", stripTrailingSlash(raw));
 }
 
+/**
+ * Trusted JWKS endpoint for ES256 tokens. Defaults to the standard Supabase
+ * Auth location on the client-visible origin; a deployment may override it.
+ * The value is configuration only: a token's `jku`/`jwk` header is never used.
+ */
+function parseJwksUrl(env: NodeJS.ProcessEnv, supabasePublicUrl: string): string {
+  const raw = env.SUPABASE_JWKS_URL?.trim();
+  if (!raw) return `${supabasePublicUrl}/auth/v1/.well-known/jwks.json`;
+  return parseHttpUrl("SUPABASE_JWKS_URL", stripTrailingSlash(raw));
+}
+
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const port = parsePort(env);
   const publicOrigin = parseHttpUrl(
@@ -261,6 +278,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     supabaseAnonKey: required(env, "SUPABASE_ANON_KEY"),
     jwtSecret: required(env, "SUPABASE_JWT_SECRET"),
     jwtIssuer: jwtIssuer ? stripTrailingSlash(jwtIssuer) : undefined,
+    jwksUrl: parseJwksUrl(env, publicSupabase.url),
     resourceAudience: parseResourceAudience(env, publicOrigin),
     oauthClientIds: parseOAuthClientIds(env.MCP_OAUTH_CLIENT_IDS),
     environment: parseEnvironment(env),

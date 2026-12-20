@@ -1,6 +1,15 @@
-// Local HS256 JWT fixtures. No live Supabase and no real secret is ever needed.
+// Local JWT fixtures. No live Supabase and no real secret is ever needed.
 
 import { createHmac } from "node:crypto";
+import {
+  SignJWT,
+  createLocalJWKSet,
+  exportJWK,
+  generateKeyPair,
+  type CryptoKey,
+  type JWTVerifyGetKey,
+  type JWK,
+} from "jose";
 
 export const TEST_SECRET = "local-test-jwt-secret-do-not-use";
 export const TEST_USER_ID = "8f1c2b3a-4d5e-4f60-9a7b-1c2d3e4f5a6b";
@@ -28,6 +37,33 @@ export function signToken(claims: Record<string, unknown>, options: SignOptions 
     .update(`${encodedHeader}.${encodedPayload}`)
     .digest();
   return `${encodedHeader}.${encodedPayload}.${b64url(signature)}`;
+}
+
+/** Isolated ES256 key pair plus the public JWKS entry Supabase would publish. */
+export interface Es256Key {
+  privateKey: CryptoKey;
+  jwk: JWK;
+}
+
+export async function generateEs256Key(kid: string): Promise<Es256Key> {
+  const { privateKey, publicKey } = await generateKeyPair("ES256");
+  const jwk: JWK = { ...(await exportJWK(publicKey)), kid, alg: "ES256", use: "sig" };
+  return { privateKey, jwk };
+}
+
+export async function signEs256(
+  claims: Record<string, unknown>,
+  key: Es256Key,
+  kid: string = key.jwk.kid ?? "test-key",
+): Promise<string> {
+  return new SignJWT(claims)
+    .setProtectedHeader({ alg: "ES256", typ: "JWT", kid })
+    .sign(key.privateKey);
+}
+
+/** A local trusted key set, the in-memory equivalent of Supabase's JWKS. */
+export function localJwks(...keys: JWK[]): JWTVerifyGetKey {
+  return createLocalJWKSet({ keys });
 }
 
 export function validClaims(overrides: Record<string, unknown> = {}): Record<string, unknown> {

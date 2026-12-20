@@ -8,8 +8,8 @@ provider, no separate MCP token exchange, no service-role credentials.
 
 ```
 MCP client ──Authorization: Bearer <Supabase access token>──▶ mcp/product-host
-                                                                 │ verifies HS256 locally
-                                                                 │ (SUPABASE_JWT_SECRET)
+                                                                 │ verifies HS256 (shared secret)
+                                                                 │ or ES256 (trusted Supabase JWKS)
                                                                  ▼
                                                Supabase PostgREST /rest/v1/sprawnosci
                                                Supabase PostgREST /rest/v1/personal_tasks
@@ -126,8 +126,8 @@ authentication and before any database access; requests without an `Origin` head
 (server-to-server, MCP clients, curl) are unaffected. CORS applies only to `/api/tasks`
 and `/api/tasks/<uuid>`; `/mcp` and the public routes are unchanged.
 
-Missing, malformed, expired, forged, `alg:none`, non-HS256, wrong-`aud` or unapproved
-OAuth-`client_id` token on `POST /mcp` ⇒ `401` with
+Missing, malformed, expired, forged, `alg:none`, unsupported-algorithm, wrong-`aud` or
+unapproved OAuth-`client_id` token on `POST /mcp` ⇒ `401` with
 
 ```
 WWW-Authenticate: Bearer resource_metadata="<MCP_PUBLIC_ORIGIN>/.well-known/oauth-protected-resource"
@@ -203,6 +203,26 @@ idempotency and untouched first-party sessions. A genuine OAuth exchange with PK
 the installed Auth version and live positive/negative MCP calls with real OAuth clients are
 **not** covered by these tests and remain required before OAuth is production-ready.
 
+### Asymmetric Supabase signing (ES256) during the Auth overlap
+
+Supabase's OAuth activation plan adds an EC P-256 signing key while keeping the legacy
+HS256 secret, so Auth may issue either kind of access token during the overlap. This
+service accepts both:
+
+- **HS256** keeps verifying against `SUPABASE_JWT_SECRET` exactly as before, with no
+  network dependency.
+- **ES256** is verified with `jose` against the configured trusted JWKS
+  (`SUPABASE_JWKS_URL`, default `<SUPABASE_PUBLIC_URL>/auth/v1/.well-known/jwks.json`).
+  The key set is cached for at most 10 minutes, refreshed on an unknown `kid` with a 30s
+  cooldown between fetches, and a fetch is aborted after 5s. A key URL supplied by the
+  token (`jku`, `jwk`) is never followed.
+
+Both paths run the same claim checks (issuer pin, `aud` including `authenticated`,
+`exp`/`nbf`, subject, OAuth client/resource binding), so a switch of signing algorithm
+cannot weaken authorization. `alg` is restricted to HS256/ES256; `none`, RS256 and
+relabelled tokens are rejected. If the JWKS is unreachable, ES256 tokens are rejected
+(fail closed) while HS256 sessions keep working.
+
 `GET /__release.json` is the runtime provenance readback, with the same canonical schema
 as Product Web:
 
@@ -230,6 +250,7 @@ no `SOURCE_COMMIT`, so provenance being unavailable must not take liveness down.
 | `SUPABASE_ANON_KEY`   | yes      | —                           | anon/publishable key (never the service-role key)           |
 | `SUPABASE_JWT_SECRET` | yes      | —                           | HS256 secret Supabase signs access tokens with              |
 | `SUPABASE_JWT_ISSUER` | no       | unset                       | when set, `iss` is pinned to this value                     |
+| `SUPABASE_JWKS_URL`  | no       | `<SUPABASE_PUBLIC_URL>/auth/v1/.well-known/jwks.json` | trusted JWKS used to verify ES256 access tokens; never taken from the token |
 | `MCP_RESOURCE_AUDIENCE` | no     | `<MCP_PUBLIC_ORIGIN>/mcp`    | exact `aud` entry an OAuth token must carry; also the metadata `resource` |
 | `MCP_OAUTH_CLIENT_IDS` | no      | unset (none trusted)        | comma/whitespace separated OAuth client ids allowed to call this MCP |
 | `LOG_LEVEL`           | no       | `info`                      | `debug` \| `info` \| `warn` \| `error`                      |
@@ -240,7 +261,9 @@ The process refuses to start without `SUPABASE_URL`, `SUPABASE_ANON_KEY` and
 `SUPABASE_JWT_SECRET`, and — when `NODE_ENV=production` — without a client-visible
 `SUPABASE_PUBLIC_URL` (or `API_EXTERNAL_URL`). Advertising an internal Docker alias as the
 auth server is a client-visible lie, so that case fails startup instead of serving bad
-metadata. Logs are redacted: bearer tokens and JWT-shaped strings never reach the log
+metadata. ES256 verification uses the trusted JWKS at `SUPABASE_JWKS_URL` (default
+derived from the public Supabase origin); an unreachable JWKS rejects only ES256 tokens
+and never falls back to unverified claims. Logs are redacted: bearer tokens and JWT-shaped strings never reach the log
 stream, and the token is never included in an error message.
 
 ## Local run
@@ -259,7 +282,7 @@ Checks:
 ```bash
 npm run typecheck   # tsc over src + test
 npm run build       # tsc src -> dist
-npm test            # node:test, no live Supabase, generates its own HS256 tokens
+npm test            # node:test, no live Supabase, generates its own HS256/ES256 fixtures
 ```
 
 Tests mock `fetch`, so they need no network, no database and no real secrets. One optional
@@ -399,9 +422,10 @@ database and `psql` is installed.
   running container to a merged `main` SHA; it is the evidence a native push deploy is
   verified with, not a substitute for the Coolify deployment record.
 - Runtime secrets (`SUPABASE_URL`, `SUPABASE_PUBLIC_URL` — or `API_EXTERNAL_URL` —
-  `SUPABASE_ANON_KEY`, `SUPABASE_JWT_SECRET`, optionally `SUPABASE_JWT_ISSUER`) are
-  injected by Coolify. Optional OAuth binding settings `MCP_RESOURCE_AUDIENCE` and
-  `MCP_OAUTH_CLIENT_IDS` are environment configuration, not secrets. None of them are
+  `SUPABASE_ANON_KEY`, `SUPABASE_JWT_SECRET`, optionally `SUPABASE_JWT_ISSUER` and
+  `SUPABASE_JWKS_URL`) are injected by Coolify. Optional OAuth binding settings
+  `MCP_RESOURCE_AUDIENCE` and `MCP_OAUTH_CLIENT_IDS` are environment configuration, not
+  secrets. None of them are
   baked into the image. Staging example:
   `SUPABASE_URL=http://api-gw-…:8000` (internal) plus
   `SUPABASE_PUBLIC_URL=https://supabase-staging.51.89.174.58.sslip.io` (what clients must

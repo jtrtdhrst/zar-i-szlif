@@ -3,7 +3,7 @@
 
 import { ConfigError, loadConfig } from "./config.ts";
 import { createLogger, type Logger } from "./logger.ts";
-import { createAuthenticator } from "./auth.ts";
+import { createAuthenticator, createJwksKeySet } from "./auth.ts";
 import { createSprawnoscRepository } from "./supabase.ts";
 import { createPersonalTaskRepository, createTaskService } from "./tasks.ts";
 import { createApp } from "./http.ts";
@@ -48,6 +48,10 @@ function start(): void {
   const authenticate = createAuthenticator({
     secret: config.jwtSecret,
     issuer: config.jwtIssuer,
+    // Legacy HS256 and Supabase's asymmetric ES256 keys are both accepted
+    // during the documented overlap; the JWKS endpoint is configuration, never
+    // a URL taken from the token.
+    jwks: createJwksKeySet(config.jwksUrl),
     oauth: {
       resourceAudience: config.resourceAudience,
       approvedClientIds: config.oauthClientIds,

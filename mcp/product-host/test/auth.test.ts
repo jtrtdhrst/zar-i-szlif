@@ -1,18 +1,45 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { AuthError, createAuthenticator, extractBearerToken, verifyAccessToken } from "../src/auth.ts";
-import { TEST_SECRET, TEST_USER_ID, signToken, validClaims, validToken } from "./helpers/jwt.ts";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { SignJWT, type JWTVerifyGetKey, type JWK } from "jose";
+import {
+  AuthError,
+  createAuthenticator,
+  createJwksKeySet,
+  extractBearerToken,
+  verifyAccessToken,
+  type AuthFailureReason,
+} from "../src/auth.ts";
+import {
+  TEST_SECRET,
+  TEST_USER_ID,
+  generateEs256Key,
+  localJwks,
+  signEs256,
+  signToken,
+  validClaims,
+  validToken,
+} from "./helpers/jwt.ts";
 
 const options = { secret: TEST_SECRET };
 
-test("a valid Supabase access token yields the actor subject", () => {
-  const actor = verifyAccessToken(validToken(), options);
+async function expectRejected(promise: Promise<unknown>, reason: AuthFailureReason): Promise<void> {
+  await assert.rejects(
+    promise,
+    (error: unknown) => error instanceof AuthError && error.reason === reason,
+    `expected AuthError(${reason})`,
+  );
+}
+
+test("a valid Supabase access token yields the actor subject", async () => {
+  const actor = await verifyAccessToken(validToken(), options);
   assert.equal(actor.sub, TEST_USER_ID);
 });
 
-test("accepts a token whose aud is an array containing authenticated", () => {
+test("accepts a token whose aud is an array containing authenticated", async () => {
   const token = signToken(validClaims({ aud: ["authenticated", "other"] }));
-  assert.equal(verifyAccessToken(token, options).sub, TEST_USER_ID);
+  assert.equal((await verifyAccessToken(token, options)).sub, TEST_USER_ID);
 });
 
 test("missing Authorization header is rejected as missing_token", () => {
@@ -26,152 +53,105 @@ test("missing Authorization header is rejected as missing_token", () => {
   );
 });
 
-test("expired token is rejected", () => {
+test("expired token is rejected", async () => {
   const now = Math.floor(Date.now() / 1000);
   const token = signToken(validClaims({ iat: now - 7200, exp: now - 60 }));
-  assert.throws(
-    () => verifyAccessToken(token, options),
-    (error: unknown) => error instanceof AuthError && error.reason === "expired",
-  );
+  await expectRejected(verifyAccessToken(token, options), "expired");
 });
 
-test("token without exp is rejected", () => {
+test("token without exp is rejected", async () => {
   const claims = validClaims();
   delete claims.exp;
-  assert.throws(
-    () => verifyAccessToken(signToken(claims), options),
-    (error: unknown) => error instanceof AuthError && error.reason === "malformed_token",
-  );
+  await expectRejected(verifyAccessToken(signToken(claims), options), "malformed_token");
 });
 
-test("bad signature is rejected", () => {
+test("bad signature is rejected", async () => {
   const token = signToken(validClaims(), { secret: "a-different-secret" });
-  assert.throws(
-    () => verifyAccessToken(token, options),
-    (error: unknown) => error instanceof AuthError && error.reason === "bad_signature",
-  );
+  await expectRejected(verifyAccessToken(token, options), "bad_signature");
 });
 
-test("tampered payload is rejected", () => {
+test("tampered payload is rejected", async () => {
   const [header, , signature] = validToken().split(".") as [string, string, string];
   const forgedPayload = Buffer.from(
     JSON.stringify(validClaims({ sub: "attacker-controlled-subject" })),
     "utf8",
   ).toString("base64url");
   const token = `${header}.${forgedPayload}.${signature}`;
-  assert.throws(
-    () => verifyAccessToken(token, options),
-    (error: unknown) => error instanceof AuthError && error.reason === "bad_signature",
-  );
+  await expectRejected(verifyAccessToken(token, options), "bad_signature");
 });
 
-test("alg:none is rejected before signature handling", () => {
+test("alg:none is rejected before signature handling", async () => {
   const header = Buffer.from(JSON.stringify({ alg: "none", typ: "JWT" })).toString("base64url");
   const payload = Buffer.from(JSON.stringify(validClaims())).toString("base64url");
   for (const token of [`${header}.${payload}.`, `${header}.${payload}.anything`]) {
-    assert.throws(
-      () => verifyAccessToken(token, options),
-      (error: unknown) => error instanceof AuthError && error.reason === "unsupported_algorithm",
-    );
+    await expectRejected(verifyAccessToken(token, options), "unsupported_algorithm");
   }
 });
 
-test("RS256 header is rejected", () => {
+test("RS256 header is rejected", async () => {
   const token = signToken(validClaims(), { alg: "RS256" });
-  assert.throws(
-    () => verifyAccessToken(token, options),
-    (error: unknown) => error instanceof AuthError && error.reason === "unsupported_algorithm",
-  );
+  await expectRejected(verifyAccessToken(token, options), "unsupported_algorithm");
 });
 
-test("wrong audience is rejected", () => {
+test("wrong audience is rejected", async () => {
   const token = signToken(validClaims({ aud: "anon" }));
-  assert.throws(
-    () => verifyAccessToken(token, options),
-    (error: unknown) => error instanceof AuthError && error.reason === "wrong_audience",
-  );
+  await expectRejected(verifyAccessToken(token, options), "wrong_audience");
 });
 
-test("token without a subject is rejected", () => {
+test("token without a subject is rejected", async () => {
   const token = signToken(validClaims({ sub: "" }));
-  assert.throws(
-    () => verifyAccessToken(token, options),
-    (error: unknown) => error instanceof AuthError && error.reason === "missing_subject",
-  );
+  await expectRejected(verifyAccessToken(token, options), "missing_subject");
 });
 
-test("not-yet-valid token is rejected", () => {
+test("not-yet-valid token is rejected", async () => {
   const now = Math.floor(Date.now() / 1000);
   const token = signToken(validClaims({ nbf: now + 600 }));
-  assert.throws(
-    () => verifyAccessToken(token, options),
-    (error: unknown) => error instanceof AuthError && error.reason === "not_yet_valid",
-  );
+  await expectRejected(verifyAccessToken(token, options), "not_yet_valid");
 });
 
-test("pinned issuer is enforced when configured", () => {
+test("pinned issuer is enforced when configured", async () => {
   const strict = { secret: TEST_SECRET, issuer: "https://project.supabase.co/auth/v1" };
-  assert.throws(
-    () => verifyAccessToken(validToken(), strict),
-    (error: unknown) => error instanceof AuthError && error.reason === "wrong_issuer",
-  );
-  const token = signToken(
-    validClaims({ iss: "https://project.supabase.co/auth/v1" }),
-  );
-  assert.equal(verifyAccessToken(token, strict).sub, TEST_USER_ID);
+  await expectRejected(verifyAccessToken(validToken(), strict), "wrong_issuer");
+  const token = signToken(validClaims({ iss: "https://project.supabase.co/auth/v1" }));
+  assert.equal((await verifyAccessToken(token, strict)).sub, TEST_USER_ID);
 });
 
-test("a Supabase OAuth user token is accepted only with the exact issuer pin", () => {
+test("a Supabase OAuth user token is accepted only with the exact issuer pin", async () => {
   // Shape of a GoTrue OAuth 2.1 session token: the Supabase issuer with the
   // /auth/v1 path, the authenticated audience and the user subject.
   const issuer = "https://supabase-staging.example.test/auth/v1";
   const token = signToken(validClaims({ iss: issuer, scope: "openid email profile" }));
-  assert.equal(verifyAccessToken(token, { secret: TEST_SECRET, issuer }).sub, TEST_USER_ID);
+  assert.equal((await verifyAccessToken(token, { secret: TEST_SECRET, issuer })).sub, TEST_USER_ID);
 
   // A trailing slash on the token's iss is normalized before comparison.
   const withSlash = signToken(validClaims({ iss: `${issuer}/` }));
-  assert.equal(verifyAccessToken(withSlash, { secret: TEST_SECRET, issuer }).sub, TEST_USER_ID);
+  assert.equal((await verifyAccessToken(withSlash, { secret: TEST_SECRET, issuer })).sub, TEST_USER_ID);
 
   // The deployment readback shape (http, no /auth/v1) is not a Supabase token
   // issuer: pinning it would reject every genuine session.
-  assert.throws(
-    () =>
-      verifyAccessToken(token, {
-        secret: TEST_SECRET,
-        issuer: "http://supabase-staging.example.test",
-      }),
-    (error: unknown) => error instanceof AuthError && error.reason === "wrong_issuer",
+  await expectRejected(
+    verifyAccessToken(token, { secret: TEST_SECRET, issuer: "http://supabase-staging.example.test" }),
+    "wrong_issuer",
   );
 });
 
-test("malformed tokens are rejected without throwing anything else", () => {
+test("malformed tokens are rejected without throwing anything else", async () => {
   for (const token of ["", "abc", "a.b", "a.b.c.d", "!!!.???.###"]) {
-    assert.throws(
-      () => verifyAccessToken(token, options),
-      (error: unknown) => error instanceof AuthError,
-      token,
-    );
+    await assert.rejects(verifyAccessToken(token, options), (error: unknown) => error instanceof AuthError, token);
   }
 });
 
-test("the authenticator maps a header to an actor and never echoes the token", () => {
+test("the authenticator maps a header to an actor and never echoes the token", async () => {
   const authenticate = createAuthenticator(options);
   const token = validToken();
-  assert.equal(authenticate(`Bearer ${token}`).sub, TEST_USER_ID);
+  assert.equal((await authenticate(`Bearer ${token}`)).sub, TEST_USER_ID);
 
-  let failure: AuthError | undefined;
-  try {
-    authenticate(`Bearer ${signToken(validClaims({ exp: 1 }))}`);
-  } catch (error) {
-    if (!(error instanceof AuthError)) throw error;
-    failure = error;
-  }
-  if (failure === undefined) {
-    assert.fail("expected an AuthError for an expired token");
-    return;
-  }
-  assert.ok(!failure.message.includes(token), "auth error leaked the token");
-  assert.ok(!failure.stack?.includes(token), "auth error stack leaked the token");
+  await assert.rejects(authenticate(`Bearer ${signToken(validClaims({ exp: 1 }))}`), (error: unknown) => {
+    assert.ok(error instanceof AuthError);
+    assert.ok(!error.message.includes(token), "auth error leaked the token");
+    assert.ok(!error.stack?.includes(token), "auth error stack leaked the token");
+    return true;
+  });
 });
 
 const oauth = {
@@ -179,93 +159,69 @@ const oauth = {
   approvedClientIds: ["approved-client"],
 };
 
-test("an approved OAuth client bound to this MCP resource is accepted", () => {
+test("an approved OAuth client bound to this MCP resource is accepted", async () => {
   const token = signToken(
     validClaims({ client_id: "approved-client", aud: ["authenticated", oauth.resourceAudience] }),
   );
-  const actor = verifyAccessToken(token, { ...options, oauth });
+  const actor = await verifyAccessToken(token, { ...options, oauth });
   assert.equal(actor.sub, TEST_USER_ID);
   assert.equal(actor.clientId, "approved-client");
 });
 
-test("OAuth audience accepts the string and array JWT forms", () => {
-  for (const aud of [
-    `authenticated ${oauth.resourceAudience}`,
-    ["authenticated", oauth.resourceAudience],
-  ]) {
+test("OAuth audience accepts the string and array JWT forms", async () => {
+  for (const aud of [`authenticated ${oauth.resourceAudience}`, ["authenticated", oauth.resourceAudience]]) {
     const token = signToken(validClaims({ client_id: "approved-client", aud }));
-    assert.equal(verifyAccessToken(token, { ...options, oauth }).clientId, "approved-client");
+    assert.equal((await verifyAccessToken(token, { ...options, oauth })).clientId, "approved-client");
   }
 });
 
-test("an OAuth token without this resource in aud is rejected", () => {
+test("an OAuth token without this resource in aud is rejected", async () => {
   for (const aud of ["authenticated", ["authenticated", "https://mcp.zariszlif.pl/other"]]) {
     const token = signToken(validClaims({ client_id: "approved-client", aud }));
-    assert.throws(
-      () => verifyAccessToken(token, { ...options, oauth }),
-      (error: unknown) => error instanceof AuthError && error.reason === "wrong_audience",
-    );
+    await expectRejected(verifyAccessToken(token, { ...options, oauth }), "wrong_audience");
   }
 });
 
-test("a bare resource claim does not satisfy the audience binding", () => {
+test("a bare resource claim does not satisfy the audience binding", async () => {
   // RFC 8707 `resource` is a request parameter, not proof: only `aud` counts.
   const token = signToken(
-    validClaims({
-      client_id: "approved-client",
-      aud: "authenticated",
-      resource: oauth.resourceAudience,
-    }),
+    validClaims({ client_id: "approved-client", aud: "authenticated", resource: oauth.resourceAudience }),
   );
-  assert.throws(
-    () => verifyAccessToken(token, { ...options, oauth }),
-    (error: unknown) => error instanceof AuthError && error.reason === "wrong_audience",
-  );
+  await expectRejected(verifyAccessToken(token, { ...options, oauth }), "wrong_audience");
 });
 
-test("an OAuth token from a foreign client is rejected", () => {
+test("an OAuth token from a foreign client is rejected", async () => {
   const token = signToken(
     validClaims({ client_id: "another-client", aud: ["authenticated", oauth.resourceAudience] }),
   );
-  assert.throws(
-    () => verifyAccessToken(token, { ...options, oauth }),
-    (error: unknown) => error instanceof AuthError && error.reason === "foreign_client",
-  );
+  await expectRejected(verifyAccessToken(token, { ...options, oauth }), "foreign_client");
 });
 
-test("OAuth tokens are rejected when no client is approved or binding is unset", () => {
+test("OAuth tokens are rejected when no client is approved or binding is unset", async () => {
   const token = signToken(
     validClaims({ client_id: "approved-client", aud: ["authenticated", oauth.resourceAudience] }),
   );
   for (const oauthOverride of [{ ...oauth, approvedClientIds: [] }, undefined]) {
-    assert.throws(
-      () => verifyAccessToken(token, { ...options, oauth: oauthOverride }),
-      (error: unknown) => error instanceof AuthError && error.reason === "foreign_client",
-    );
+    await expectRejected(verifyAccessToken(token, { ...options, oauth: oauthOverride }), "foreign_client");
   }
 });
 
-test("a non-string client_id is malformed, not trusted", () => {
+test("a non-string client_id is malformed, not trusted", async () => {
   for (const client_id of [42, null, "", ["approved-client"]]) {
-    const token = signToken(
-      validClaims({ client_id, aud: ["authenticated", oauth.resourceAudience] }),
-    );
-    assert.throws(
-      () => verifyAccessToken(token, { ...options, oauth }),
-      (error: unknown) => error instanceof AuthError && error.reason === "malformed_token",
-    );
+    const token = signToken(validClaims({ client_id, aud: ["authenticated", oauth.resourceAudience] }));
+    await expectRejected(verifyAccessToken(token, { ...options, oauth }), "malformed_token");
   }
 });
 
-test("first-party sessions without client_id keep working and carry no clientId", () => {
+test("first-party sessions without client_id keep working and carry no clientId", async () => {
   for (const oauthOverride of [undefined, oauth]) {
-    const actor = verifyAccessToken(validToken(), { ...options, oauth: oauthOverride });
+    const actor = await verifyAccessToken(validToken(), { ...options, oauth: oauthOverride });
     assert.equal(actor.sub, TEST_USER_ID);
     assert.equal(actor.clientId, undefined);
   }
 });
 
-test("an expired OAuth token is rejected before binding is considered", () => {
+test("an expired OAuth token is rejected before binding is considered", async () => {
   const now = Math.floor(Date.now() / 1000);
   const token = signToken(
     validClaims({
@@ -275,8 +231,204 @@ test("an expired OAuth token is rejected before binding is considered", () => {
       exp: now - 60,
     }),
   );
-  assert.throws(
-    () => verifyAccessToken(token, { ...options, oauth }),
-    (error: unknown) => error instanceof AuthError && error.reason === "expired",
+  await expectRejected(verifyAccessToken(token, { ...options, oauth }), "expired");
+});
+
+// --- ES256 (Supabase asymmetric signing) -----------------------------------
+
+const esIssuer = "https://supabase.example.test/auth/v1";
+
+test("an ES256 token signed by a trusted Supabase key is accepted", async () => {
+  const key = await generateEs256Key("supabase-es256-a");
+  const token = await signEs256(validClaims({ iss: esIssuer }), key);
+  const actor = await verifyAccessToken(token, {
+    secret: TEST_SECRET,
+    issuer: esIssuer,
+    jwks: localJwks(key.jwk),
+  });
+  assert.equal(actor.sub, TEST_USER_ID);
+});
+
+test("ES256 enforces the same OAuth client and resource binding as HS256", async () => {
+  const key = await generateEs256Key("supabase-es256-a");
+  const trusted = { secret: TEST_SECRET, jwks: localJwks(key.jwk) };
+
+  const good = await signEs256(
+    validClaims({ client_id: "approved-client", aud: ["authenticated", oauth.resourceAudience] }),
+    key,
   );
+  assert.equal((await verifyAccessToken(good, { ...trusted, oauth })).clientId, "approved-client");
+
+  const foreign = await signEs256(
+    validClaims({ client_id: "another-client", aud: ["authenticated", oauth.resourceAudience] }),
+    key,
+  );
+  await expectRejected(verifyAccessToken(foreign, { ...trusted, oauth }), "foreign_client");
+
+  const wrongResource = await signEs256(validClaims({ client_id: "approved-client" }), key);
+  await expectRejected(verifyAccessToken(wrongResource, { ...trusted, oauth }), "wrong_audience");
+});
+
+test("ES256 signed by an untrusted key is rejected", async () => {
+  const trusted = await generateEs256Key("supabase-es256-a");
+
+  // Same kid as the trusted key but a different private key.
+  const impostor = await generateEs256Key(trusted.jwk.kid ?? "supabase-es256-a");
+  await expectRejected(
+    verifyAccessToken(await signEs256(validClaims(), impostor), {
+      secret: TEST_SECRET,
+      jwks: localJwks(trusted.jwk),
+    }),
+    "bad_signature",
+  );
+
+  // A kid that is not published at all.
+  const unknown = await generateEs256Key("not-published");
+  await expectRejected(
+    verifyAccessToken(await signEs256(validClaims(), unknown), {
+      secret: TEST_SECRET,
+      jwks: localJwks(trusted.jwk),
+    }),
+    "bad_signature",
+  );
+});
+
+test("ES256 is rejected when no JWKS is configured", async () => {
+  const key = await generateEs256Key("supabase-es256-a");
+  await expectRejected(verifyAccessToken(await signEs256(validClaims(), key), options), "unsupported_algorithm");
+});
+
+test("algorithm confusion between HS256 and ES256 is rejected", async () => {
+  const key = await generateEs256Key("supabase-es256-a");
+
+  // ES256 signature relabelled as HS256: only the HMAC secret is used.
+  const esToken = await signEs256(validClaims(), key);
+  const [, esPayload, esSignature] = esToken.split(".") as [string, string, string];
+  const hsHeader = Buffer.from(JSON.stringify({ alg: "HS256", typ: "JWT" })).toString("base64url");
+  await expectRejected(
+    verifyAccessToken(`${hsHeader}.${esPayload}.${esSignature}`, {
+      secret: TEST_SECRET,
+      jwks: localJwks(key.jwk),
+    }),
+    "bad_signature",
+  );
+
+  // HS256 signature relabelled as ES256: jose verifies it as ECDSA against the JWKS.
+  const [, hsPayload, hsSignature] = signToken(validClaims()).split(".") as [string, string, string];
+  const esHeader = Buffer.from(
+    JSON.stringify({ alg: "ES256", typ: "JWT", kid: key.jwk.kid }),
+  ).toString("base64url");
+  await expectRejected(
+    verifyAccessToken(`${esHeader}.${hsPayload}.${hsSignature}`, {
+      secret: TEST_SECRET,
+      jwks: localJwks(key.jwk),
+    }),
+    "bad_signature",
+  );
+});
+
+test("an ES256 token with bad claims is rejected like an HS256 token", async () => {
+  const key = await generateEs256Key("supabase-es256-a");
+  const trusted = { secret: TEST_SECRET, jwks: localJwks(key.jwk) };
+  const now = Math.floor(Date.now() / 1000);
+
+  const claims = validClaims();
+  delete claims.exp;
+  await expectRejected(verifyAccessToken(await signEs256(claims, key), trusted), "malformed_token");
+  await expectRejected(
+    verifyAccessToken(await signEs256(validClaims({ iat: now - 7200, exp: now - 60 }), key), trusted),
+    "expired",
+  );
+  await expectRejected(
+    verifyAccessToken(await signEs256(validClaims({ nbf: now + 600 }), key), trusted),
+    "not_yet_valid",
+  );
+  await expectRejected(
+    verifyAccessToken(await signEs256(validClaims({ aud: "anon" }), key), trusted),
+    "wrong_audience",
+  );
+  await expectRejected(
+    verifyAccessToken(await signEs256(validClaims({ sub: "" }), key), trusted),
+    "missing_subject",
+  );
+  await expectRejected(
+    verifyAccessToken(await signEs256(validClaims({ iss: esIssuer }), key), { ...trusted, issuer: "https://other.test/auth/v1" }),
+    "wrong_issuer",
+  );
+});
+
+test("an unavailable JWKS fails closed for ES256 while HS256 keeps working", async () => {
+  const key = await generateEs256Key("supabase-es256-a");
+  const unavailable: JWTVerifyGetKey = async () => {
+    throw new Error("fetch failed");
+  };
+  await expectRejected(
+    verifyAccessToken(await signEs256(validClaims(), key), { secret: TEST_SECRET, jwks: unavailable }),
+    "jwks_unavailable",
+  );
+  assert.equal(
+    (await verifyAccessToken(validToken(), { secret: TEST_SECRET, jwks: unavailable })).sub,
+    TEST_USER_ID,
+    "the legacy HS256 path must not depend on the JWKS",
+  );
+});
+
+test("key rotation: a key published later is accepted without a restart", async () => {
+  const first = await generateEs256Key("supabase-es256-a");
+  const rotated = await generateEs256Key("supabase-es256-b");
+  let published: JWK[] = [first.jwk];
+  const rotatingJwks: JWTVerifyGetKey = (header, token) => localJwks(...published)(header, token);
+
+  const token = await signEs256(validClaims(), rotated);
+  await expectRejected(verifyAccessToken(token, { secret: TEST_SECRET, jwks: rotatingJwks }), "bad_signature");
+
+  published = [first.jwk, rotated.jwk];
+  assert.equal((await verifyAccessToken(token, { secret: TEST_SECRET, jwks: rotatingJwks })).sub, TEST_USER_ID);
+});
+
+test("a token-supplied key URL is never followed", async () => {
+  const trusted = await generateEs256Key("supabase-es256-a");
+  const attacker = await generateEs256Key("attacker-key");
+  const token = await new SignJWT(validClaims())
+    .setProtectedHeader({
+      alg: "ES256",
+      typ: "JWT",
+      kid: attacker.jwk.kid,
+      jku: "http://127.0.0.1:9/attacker-jwks.json",
+    })
+    .sign(attacker.privateKey);
+
+  await expectRejected(verifyAccessToken(token, { secret: TEST_SECRET, jwks: localJwks(trusted.jwk) }), "bad_signature");
+});
+
+test("the remote JWKS is cached and an unknown kid does not cause a fetch storm", async () => {
+  const first = await generateEs256Key("supabase-es256-a");
+  const second = await generateEs256Key("supabase-es256-b");
+  let requests = 0;
+  const published: JWK[] = [first.jwk];
+  const server = createServer((_req, res) => {
+    requests += 1;
+    res.setHeader("content-type", "application/json");
+    res.end(JSON.stringify({ keys: published }));
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address() as AddressInfo;
+  try {
+    const jwks = createJwksKeySet(`http://127.0.0.1:${port}/auth/v1/.well-known/jwks.json`);
+    const trusted = { secret: TEST_SECRET, jwks };
+
+    const tokenA = await signEs256(validClaims(), first);
+    await verifyAccessToken(tokenA, trusted);
+    assert.equal(requests, 1);
+    await verifyAccessToken(tokenA, trusted);
+    assert.equal(requests, 1, "a known kid is served from the bounded cache");
+
+    const tokenB = await signEs256(validClaims(), second);
+    await expectRejected(verifyAccessToken(tokenB, trusted), "bad_signature");
+    assert.equal(requests, 1, "an unknown kid does not refetch inside the 30s cooldown");
+  } finally {
+    await new Promise<void>((resolve, reject) =>
+      server.close((error) => (error ? reject(error) : resolve())),
+    );
+  }
 });
