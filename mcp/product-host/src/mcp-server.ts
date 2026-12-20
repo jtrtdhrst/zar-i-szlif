@@ -1,6 +1,7 @@
-// MCP surface: exactly two read-only tools over the `sprawnosci` catalog.
-// There is no write tool, no SQL executor, no arbitrary URL fetch and no admin
-// surface in this service.
+// MCP surface: two read-only tools over the `sprawnosci` catalog plus two
+// owner-scoped personal task tools. There is no SQL executor, no arbitrary URL
+// fetch, no admin surface and no way to address another user's rows: every
+// task request runs under the caller's Supabase session through RLS.
 
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
@@ -16,9 +17,19 @@ import {
   SprawnoscNotFoundError,
   type SprawnoscRepository,
 } from "./supabase.ts";
+import {
+  MUTABLE_TASK_STATUSES,
+  TASK_STATUSES,
+  TASKS_LIMIT_DEFAULT,
+  TASKS_LIMIT_MAX,
+  TaskNotFoundError,
+  TaskVersionConflictError,
+  type TaskService,
+} from "./tasks.ts";
 
 export interface McpServerDeps {
   repository: SprawnoscRepository;
+  tasks: TaskService;
   /** Bearer token of the calling user; PostgREST/RLS runs as that user. */
   accessToken: string;
   logger: Logger;
@@ -42,6 +53,8 @@ function toolError(message: string): CallToolResult {
 
 function describeFailure(error: unknown, tool: string, logger: Logger): string {
   if (error instanceof SprawnoscNotFoundError) return error.message;
+  if (error instanceof TaskNotFoundError) return error.message;
+  if (error instanceof TaskVersionConflictError) return error.message;
   if (error instanceof InvalidArgumentError) return `invalid arguments: ${error.message}`;
   if (error instanceof CountUnavailableError) {
     logger.warn("postgrest total count unavailable", { tool });
@@ -55,15 +68,20 @@ function describeFailure(error: unknown, tool: string, logger: Logger): string {
     tool,
     reason: error instanceof Error ? error.name : typeof error,
   });
-  return "internal error while reading the sprawnosci catalog";
+  return "internal error while handling the tool request";
 }
 
 export function createProductMcpServer(deps: McpServerDeps): McpServer {
-  const { repository, accessToken, logger, environment } = deps;
+  const { repository, tasks, accessToken, logger, environment } = deps;
 
   const server = new McpServer(
     { name: SERVICE_NAME, version: SERVICE_VERSION },
-    { instructions: "Read-only catalog of Żar i Szlif sprawności for the signed-in user." },
+    {
+      instructions:
+        "Żar i Szlif product tools for the signed-in user. list_sprawnosci/get_sprawnosc " +
+        "read the sprawności catalog. list_tasks/manage_task read and change only the " +
+        "caller's own personal tasks; manage_task writes to the product database.",
+    },
   );
 
   server.registerTool(
@@ -125,6 +143,111 @@ export function createProductMcpServer(deps: McpServerDeps): McpServer {
         return jsonResult({ environment, ...(await repository.get(accessToken, args.id)) });
       } catch (error) {
         return toolError(describeFailure(error, "get_sprawnosc", logger));
+      }
+    },
+  );
+
+  server.registerTool(
+    "list_tasks",
+    {
+      title: "List personal tasks",
+      description:
+        "Read the signed-in user's own personal tasks. Archived tasks are excluded unless " +
+        "status=archived is requested. Paginated with limit/offset; `count` is the exact " +
+        "total number of matching rows.",
+      inputSchema: {
+        status: z
+          .enum(TASK_STATUSES)
+          .optional()
+          .describe("Filter by status; archived tasks are excluded by default."),
+        limit: z
+          .number()
+          .int()
+          .min(1)
+          .max(TASKS_LIMIT_MAX)
+          .optional()
+          .describe(`Page size, 1-${TASKS_LIMIT_MAX} (default ${TASKS_LIMIT_DEFAULT}).`),
+        offset: z.number().int().min(0).optional().describe("Rows to skip (default 0)."),
+      },
+      annotations: { readOnlyHint: true, openWorldHint: false },
+    },
+    async (args) => {
+      try {
+        const result = await tasks.list(accessToken, {
+          status: args.status,
+          limit: args.limit ?? TASKS_LIMIT_DEFAULT,
+          offset: args.offset ?? 0,
+        });
+        return jsonResult({ environment, ...result });
+      } catch (error) {
+        return toolError(describeFailure(error, "list_tasks", logger));
+      }
+    },
+  );
+
+  server.registerTool(
+    "manage_task",
+    {
+      title: "Manage personal task",
+      description:
+        "Create, update, archive or reopen one of the signed-in user's own personal tasks. " +
+        "update/archive/reopen require task_id and expected_version (from a previous read) and " +
+        "fail on a version conflict instead of overwriting a concurrent change. create may " +
+        "carry idempotency_key so a retry returns the task created by the first attempt.",
+      inputSchema: {
+        action: z.enum(["create", "update", "archive", "reopen"]).describe("Operation to perform."),
+        task_id: z.string().uuid().optional().describe("Task id; required except for create."),
+        expected_version: z
+          .number()
+          .int()
+          .min(1)
+          .optional()
+          .describe("Version read earlier; required except for create."),
+        idempotency_key: z
+          .string()
+          .min(8)
+          .max(128)
+          .optional()
+          .describe("create only: retry-safe key."),
+        title: z.string().min(1).max(200).optional().describe("update: new title."),
+        description: z
+          .string()
+          .max(4000)
+          .nullable()
+          .optional()
+          .describe("update: new description, or null to clear."),
+        due_at: z
+          .string()
+          .nullable()
+          .optional()
+          .describe("update: ISO 8601 due date-time, or null to clear."),
+        status: z
+          .enum(MUTABLE_TASK_STATUSES)
+          .optional()
+          .describe("update: new status (use the archive/reopen actions for archived)."),
+      },
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: true,
+        idempotentHint: false,
+        openWorldHint: false,
+      },
+    },
+    async (args) => {
+      try {
+        const task = await tasks.manage(accessToken, {
+          action: args.action,
+          taskId: args.task_id,
+          expectedVersion: args.expected_version,
+          idempotencyKey: args.idempotency_key,
+          title: args.title,
+          description: args.description,
+          dueAt: args.due_at,
+          status: args.status,
+        });
+        return jsonResult({ environment, task });
+      } catch (error) {
+        return toolError(describeFailure(error, "manage_task", logger));
       }
     },
   );

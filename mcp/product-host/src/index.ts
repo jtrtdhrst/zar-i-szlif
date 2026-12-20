@@ -5,6 +5,7 @@ import { ConfigError, loadConfig } from "./config.ts";
 import { createLogger, type Logger } from "./logger.ts";
 import { createAuthenticator } from "./auth.ts";
 import { createSprawnoscRepository } from "./supabase.ts";
+import { createPersonalTaskRepository, createTaskService } from "./tasks.ts";
 import { createApp } from "./http.ts";
 
 function start(): void {
@@ -39,11 +40,16 @@ function start(): void {
   const repository = createSprawnoscRepository({
     config: { url: config.supabaseUrl, anonKey: config.supabaseAnonKey },
   });
+  const tasks = createTaskService(
+    createPersonalTaskRepository({
+      config: { url: config.supabaseUrl, anonKey: config.supabaseAnonKey },
+    }),
+  );
   const authenticate = createAuthenticator({
     secret: config.jwtSecret,
     issuer: config.jwtIssuer,
   });
-  const app = createApp({ config, logger, authenticate, repository });
+  const app = createApp({ config, logger, authenticate, repository, tasks });
 
   app.listen(config.port, () => {
     logger.info("product host mcp listening", { port: config.port, origin: config.publicOrigin });
