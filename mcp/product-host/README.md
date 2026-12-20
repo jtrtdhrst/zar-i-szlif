@@ -337,6 +337,28 @@ psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 \
   -f mcp/product-host/migrations/20261220_personal_tasks_rollback.sql
 ```
 
+### Catalog backup access (`20261220_sprawnosci_backup_acl.sql`)
+
+ZARI-650 removes direct API access to the catalog snapshot
+`public.sprawnosci_backup_20261112`: the migration enables RLS with no policy and
+revokes every table privilege from `anon` and `authenticated`. `service_role`
+(BYPASSRLS) and the table owner keep administrative access; no other table, role or
+global default privilege is touched. **It is prepared, not applied** — the operator
+applies it only after owner authorization, and external runtime consumers must be
+checked first. Apply the rollback as `postgres` so it replays the captured ACL
+(`arwdDxtm` for both roles, no grant option) and the prior RLS state exactly:
+
+```bash
+psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 \
+  -f mcp/product-host/migrations/20261220_sprawnosci_backup_acl.sql
+psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 \
+  -f mcp/product-host/migrations/20261220_sprawnosci_backup_acl_rollback.sql
+```
+
+`test/migrations.test.ts` pins both SQL files statement by statement. Its live ACL
+positive/negative test runs only when `MIGRATION_ACL_TEST_URL` points at a disposable
+database and `psql` is installed.
+
 ## Deployment contract
 
 - Source: `jtrtdhrst/zar-i-szlif`, branch `main` after reviewed merge.
