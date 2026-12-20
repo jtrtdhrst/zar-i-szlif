@@ -5,6 +5,12 @@ export const SERVICE_NAME = "zar-i-szlif-product-host-mcp";
 export const SERVICE_VERSION = "0.2.0";
 
 /**
+ * Product Web origin allowed to call `/api/tasks` from a browser. A single
+ * exact origin, never a wildcard or pattern; the deployment can override it.
+ */
+export const DEFAULT_PRODUCT_WEB_ORIGIN = "https://panel.zariszlif.pl";
+
+/**
  * Canonical repository identity published by `/__release.json`, matching
  * Product Web. It names the repository, never a branch: the deployed ref can
  * be `ci-approved` or a migration branch while `main` points elsewhere.
@@ -21,6 +27,8 @@ export interface Config {
   port: number;
   /** Public origin of this service, without a trailing slash. */
   publicOrigin: string;
+  /** Exact Product Web origin allowed to call `/api/tasks` cross-origin. */
+  productWebOrigin: string;
   /** Supabase project URL used for server-side PostgREST calls. */
   supabaseUrl: string;
   /**
@@ -95,6 +103,33 @@ function parseHttpUrl(name: string, value: string): string {
     throw new ConfigError(`${name} must use http or https, got ${parsed.protocol}`);
   }
   return stripTrailingSlash(value);
+}
+
+/**
+ * Parse an exact origin (`scheme://host[:port]`). Paths, queries, fragments and
+ * embedded credentials are rejected: CORS compares the whole Origin header, so
+ * a value with a path could never match and would silently disable the API.
+ */
+function parseOrigin(name: string, value: string): string {
+  let parsed: URL;
+  try {
+    parsed = new URL(value);
+  } catch {
+    throw new ConfigError(`${name} must be an absolute origin, got ${value}`);
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new ConfigError(`${name} must use http or https, got ${parsed.protocol}`);
+  }
+  if (
+    parsed.pathname !== "/" ||
+    parsed.search ||
+    parsed.hash ||
+    parsed.username ||
+    parsed.password
+  ) {
+    throw new ConfigError(`${name} must be an origin without path, query, fragment or credentials, got ${value}`);
+  }
+  return parsed.origin;
 }
 
 function parsePort(env: NodeJS.ProcessEnv): number {
@@ -208,6 +243,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     "MCP_PUBLIC_ORIGIN",
     stripTrailingSlash(env.MCP_PUBLIC_ORIGIN?.trim() || `http://127.0.0.1:${port}`),
   );
+  const productWebOrigin = parseOrigin(
+    "PRODUCT_WEB_ORIGIN",
+    env.PRODUCT_WEB_ORIGIN?.trim() || DEFAULT_PRODUCT_WEB_ORIGIN,
+  );
   const supabaseUrl = parseHttpUrl("SUPABASE_URL", stripTrailingSlash(required(env, "SUPABASE_URL")));
   const jwtIssuer = env.SUPABASE_JWT_ISSUER?.trim() || undefined;
   const publicSupabase = resolvePublicSupabaseUrl(env, supabaseUrl);
@@ -215,6 +254,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   return {
     port,
     publicOrigin,
+    productWebOrigin,
     supabaseUrl,
     supabasePublicUrl: publicSupabase.url,
     supabasePublicUrlSource: publicSupabase.source,

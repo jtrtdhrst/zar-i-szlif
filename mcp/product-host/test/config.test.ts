@@ -86,6 +86,30 @@ test("defaults are loopback-only and documented", () => {
   assert.equal(config.environment, "unknown", "an unset MCP_ENVIRONMENT must not be blank");
 });
 
+test("PRODUCT_WEB_ORIGIN is one exact origin with the Product Web default", () => {
+  assert.equal(loadConfig({ ...baseEnv }).productWebOrigin, "https://panel.zariszlif.pl");
+  assert.equal(
+    loadConfig({ ...baseEnv, PRODUCT_WEB_ORIGIN: "  https://preview-panel.example.test/  " })
+      .productWebOrigin,
+    "https://preview-panel.example.test",
+    "surrounding whitespace and a trailing slash normalize to the origin",
+  );
+  for (const value of [
+    "https://panel.zariszlif.pl/app",
+    "https://panel.zariszlif.pl?x=1",
+    "https://panel.zariszlif.pl#top",
+    "https://user:pass@panel.zariszlif.pl",
+    "panel.zariszlif.pl",
+    "ftp://panel.zariszlif.pl",
+  ]) {
+    assert.throws(
+      () => loadConfig({ ...baseEnv, PRODUCT_WEB_ORIGIN: value }),
+      (error: unknown) => error instanceof ConfigError && /PRODUCT_WEB_ORIGIN/.test(error.message),
+      value,
+    );
+  }
+});
+
 test("MCP_ENVIRONMENT defaults to unknown when absent or blank", () => {
   assert.equal(loadConfig({ ...baseEnv }).environment, "unknown");
   for (const blank of ["", "   ", "\t\n"]) {

@@ -15,6 +15,7 @@ const TEST_COMMIT = "0123456789abcdef0123456789abcdef01234567";
 const config: Config = {
   port: 8080,
   publicOrigin: "https://mcp.zariszlif.pl",
+  productWebOrigin: "https://panel.zariszlif.pl",
   // Deliberately different from the public origin: self-hosted Supabase serves
   // PostgREST on an internal Docker alias that no MCP client can resolve.
   supabaseUrl: "http://api-gw-r2gnunvpkqwmuew1tupbf7lx:8000",
