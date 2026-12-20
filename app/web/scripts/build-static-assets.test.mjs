@@ -41,3 +41,10 @@ test("native delivery marker is a valid public JSON artifact", async () => {
   assert.equal(marker.repository, "jtrtdhrst/zar-i-szlif");
   assert.equal(marker.component, "product-web");
 });
+
+test("concatenated application bundle is one parseable classic script", async () => {
+  const html = await readFile(new URL("index.html", output), "utf8");
+  const script = /<script>([\s\S]*)<\/script>/.exec(html)?.[1];
+  assert.ok(script, "the build must inline one application script");
+  assert.doesNotThrow(() => new Function(script));
+});
