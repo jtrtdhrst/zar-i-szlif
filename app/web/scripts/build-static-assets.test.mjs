@@ -25,6 +25,7 @@ test("static builder copies all public files byte-for-byte", async () => {
   assert.ok(files.includes("kompas-logo.png"));
   assert.ok(files.includes("__delivery-e2e.json"));
   assert.ok(files.includes("oauth/consent/index.html"));
+  assert.ok(files.includes("oauth/consent/vendor/supabase.js"));
   for (const relative of files) {
     const expected = await readFile(new URL(relative, source));
     const actual = await readFile(new URL(relative, output));

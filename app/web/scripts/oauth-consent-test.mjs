@@ -1,28 +1,35 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { createRequire } from "node:module";
 import { readFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { createClient } from "@supabase/supabase-js";
 import { mountConsent } from "../public/oauth/consent/consent.js";
 import {
   describeScope,
   parseAnonKey,
   parseAuthorizationId,
-  parseStoredSession,
   parseSupabaseOrigin,
+  PRODUCT_SUPABASE_PROJECT_REF,
   safeRedirectTarget,
   scopeList,
-  serializeSession,
+  SUPABASE_SESSION_KEY,
 } from "../public/oauth/consent/consent-core.js";
 
 const NOW = 1_800_000_000_000;
+const NOW_SECONDS = NOW / 1000;
 const AUTHORIZATION_ID = "AbCdEf0123456789AbCdEf0123456789";
 const PAGE_URL = `https://panel.example.test/oauth/consent/?authorization_id=${AUTHORIZATION_ID}`;
 const SUPABASE_URL = "https://supabase.example.test";
 const ANON_KEY = "anon-publishable-key";
+// Supabase's native session shape: expires_at is seconds, never milliseconds.
 const SESSION = {
   access_token: "access-token-1",
   refresh_token: "refresh-token-1",
-  expires_at: NOW + 3_600_000,
-  user: { email: "user@example.test" },
+  expires_at: NOW_SECONDS + 3600,
+  expires_in: 3600,
+  token_type: "bearer",
+  user: { id: "user-1", email: "user@example.test" },
 };
 const DETAILS = {
   authorization_id: AUTHORIZATION_ID,
@@ -109,13 +116,10 @@ function makeFetch(routes) {
     const route = routes.find((entry) => String(url).includes(entry.match));
     if (!route) throw new Error(`Unexpected fetch: ${url}`);
     const spec = typeof route.response === "function" ? route.response(init) : route.response;
-    return {
-      ok: spec.ok ?? true,
+    return new Response(JSON.stringify(spec.body ?? null), {
       status: spec.status ?? 200,
-      async json() {
-        return spec.body;
-      },
-    };
+      headers: { "content-type": "application/json" },
+    });
   };
   fetchImpl.calls = calls;
   return fetchImpl;
@@ -127,12 +131,23 @@ const configRoute = (config = { supabaseUrl: SUPABASE_URL, supabaseAnonKey: ANON
 });
 const detailsRoute = (spec = { body: DETAILS }) => ({ match: "/oauth/authorizations/", response: spec });
 const consentRoute = (spec = { body: { redirect_url: APPROVED_REDIRECT } }) => ({ match: "/consent", response: spec });
-const tokenRoute = (spec = { body: { access_token: "access-token-2", refresh_token: "refresh-token-2", expires_in: 3600, user: { email: "user@example.test" } } }) => ({
-  match: "/token?grant_type=",
-  response: spec,
-});
+const tokenRoute = (
+  spec = {
+    body: {
+      access_token: "access-token-2",
+      refresh_token: "refresh-token-2",
+      expires_in: 3600,
+      token_type: "bearer",
+      user: { id: "user-1", email: "user@example.test" },
+    },
+  },
+) => ({ match: "/token?grant_type=", response: spec });
 
-async function runConsent({ routes, pageUrl = PAGE_URL, storage = makeStorage({ "kompas-oauth-consent-session-v1": serializeSession(SESSION) }) }) {
+async function runConsent({
+  routes,
+  pageUrl = PAGE_URL,
+  storage = makeStorage({ [SUPABASE_SESSION_KEY]: JSON.stringify(SESSION) }),
+}) {
   const document = makeDocument();
   const navigations = [];
   const fetchImpl = makeFetch(routes);
@@ -142,29 +157,35 @@ async function runConsent({ routes, pageUrl = PAGE_URL, storage = makeStorage({ 
     fetchImpl,
     storage,
     navigate: (href) => navigations.push(href),
+    createClient,
     now: () => NOW,
   });
   return { document, elements: document.elements, navigations, fetchImpl, storage };
 }
 
-test("approving a valid request posts approve and redirects to the registered callback", async () => {
+test("approving a valid request uses the SDK, keeps the shared session format and redirects", async () => {
   const { elements, navigations, fetchImpl } = await runConsent({
     routes: [configRoute(), consentRoute(), detailsRoute()],
   });
+  assert.equal(SUPABASE_SESSION_KEY, "sb-r2gnunvpkqwmuew1tupbf7lx-auth-token");
+  assert.equal(PRODUCT_SUPABASE_PROJECT_REF, "r2gnunvpkqwmuew1tupbf7lx");
   assert.equal(elements.get("consent-client-name").textContent, "Asystent AI");
   assert.equal(elements.get("consent-user-email").textContent, "user@example.test");
   assert.equal(elements.get("consent-scopes").textContent, "openid · Identyfikacja konta · email · Adres e-mail");
   assert.equal(elements.get("consent-details").hidden, false);
   assert.equal(elements.get("signin-form").hidden, true);
   assert.equal(elements.get("decision-form").hidden, false);
+  // A seconds-based expiry is in the future; a milliseconds reader would have refreshed.
+  assert.equal(fetchImpl.calls.some((call) => call.url.includes("grant_type=refresh_token")), false);
 
   await elements.get("consent-approve").dispatch("click");
 
+  const detailsCall = fetchImpl.calls.find((call) => call.url.endsWith(`/oauth/authorizations/${AUTHORIZATION_ID}`));
+  assert.equal(detailsCall.init.headers.Authorization, "Bearer access-token-1");
+  assert.equal(detailsCall.init.headers.apikey, ANON_KEY);
   const consentCall = fetchImpl.calls.find((call) => call.url.endsWith(`/oauth/authorizations/${AUTHORIZATION_ID}/consent`));
   assert.ok(consentCall);
   assert.equal(consentCall.init.method, "POST");
-  assert.equal(consentCall.init.headers.Authorization, "Bearer access-token-1");
-  assert.equal(consentCall.init.headers.apikey, ANON_KEY);
   assert.deepEqual(JSON.parse(consentCall.init.body), { action: "approve" });
   assert.deepEqual(navigations, [APPROVED_REDIRECT]);
 });
@@ -218,14 +239,28 @@ test("configuration fails closed for a non-HTTPS origin, a missing key or a serv
 
 test("an unavailable session is cleared, never rendered, and asks for sign-in", async () => {
   const { elements, storage } = await runConsent({
-    routes: [configRoute(), detailsRoute({ ok: false, status: 401, body: { error_code: "bad_jwt", message: "token access-token-1 invalid" } })],
+    routes: [
+      configRoute(),
+      detailsRoute({ status: 401, body: { message: "token access-token-1 invalid" } }),
+    ],
   });
   assert.equal(elements.get("signin-form").hidden, false);
   assert.equal(elements.get("decision-form").hidden, true);
-  assert.equal(storage.getItem("kompas-oauth-consent-session-v1"), null);
+  assert.equal(storage.getItem(SUPABASE_SESSION_KEY), null);
   const rendered = [...elements.values()].map((element) => element.textContent).join("\n");
   assert.doesNotMatch(rendered, /access-token-1/);
   assert.match(elements.get("consent-status").textContent, /Sesja wygasła/);
+});
+
+test("another project's Supabase session is never read", async () => {
+  const { elements } = await runConsent({
+    routes: [configRoute()],
+    storage: makeStorage({
+      "sb-other-project-auth-token": JSON.stringify({ ...SESSION, access_token: "other-project-token" }),
+    }),
+  });
+  assert.equal(elements.get("signin-form").hidden, false);
+  assert.equal(elements.get("consent-details").hidden, true);
 });
 
 test("an unsafe redirect target is never followed", async (t) => {
@@ -247,8 +282,8 @@ test("an unsafe redirect target is never followed", async (t) => {
   }
 });
 
-test("signing in obtains a session, clears the password field and loads the request", async () => {
-  const { elements, fetchImpl } = await runConsent({
+test("signing in through the SDK stores a seconds-based session, clears the password and loads the request", async () => {
+  const { elements, fetchImpl, storage } = await runConsent({
     routes: [configRoute(), tokenRoute(), detailsRoute()],
     storage: makeStorage(),
   });
@@ -260,15 +295,24 @@ test("signing in obtains a session, clears the password field and loads the requ
 
   const tokenCall = fetchImpl.calls.find((call) => call.url.includes("/token?grant_type=password"));
   assert.ok(tokenCall);
-  assert.deepEqual(JSON.parse(tokenCall.init.body), { email: "user@example.test", password: "correct horse battery staple" });
+  assert.deepEqual(JSON.parse(tokenCall.init.body), {
+    email: "user@example.test",
+    password: "correct horse battery staple",
+    gotrue_meta_security: {},
+  });
   assert.equal(elements.get("signin-password").value, "");
   assert.equal(elements.get("consent-details").hidden, false);
   assert.equal(elements.get("signin-form").hidden, true);
+  const stored = JSON.parse(storage.getItem(SUPABASE_SESSION_KEY));
+  assert.equal(stored.access_token, "access-token-2");
+  assert.equal(stored.expires_in, 3600);
+  assert.ok(stored.expires_at < 1e11, `expires_at must be seconds, got ${stored.expires_at}`);
+  assert.ok(Math.abs(stored.expires_at - (Math.floor(Date.now() / 1000) + 3600)) <= 10);
 });
 
 test("a failed sign-in shows one generic message and keeps the request hidden", async () => {
   const { elements } = await runConsent({
-    routes: [configRoute(), tokenRoute({ ok: false, status: 400, body: { error_code: "invalid_credentials" } })],
+    routes: [configRoute(), tokenRoute({ status: 400, body: { error_code: "invalid_credentials" } })],
     storage: makeStorage(),
   });
   elements.get("signin-email").value = "user@example.test";
@@ -286,9 +330,22 @@ test("an auto-approved consent follows only the validated server redirect", asyn
   assert.equal(elements.get("decision-form").hidden, true);
 });
 
+test("the vendored browser bundle is the pinned installed SDK", async () => {
+  const require = createRequire(import.meta.url);
+  const packageJsonPath = require.resolve("@supabase/supabase-js/package.json");
+  const packageRoot = dirname(packageJsonPath);
+  const { version } = JSON.parse(await readFile(packageJsonPath, "utf8"));
+  const installed = await readFile(join(packageRoot, "dist/umd/supabase.js"));
+  const vendored = await readFile(new URL("../public/oauth/consent/vendor/supabase.js", import.meta.url));
+  assert.deepEqual(vendored, installed);
+  const appPackage = JSON.parse(await readFile(new URL("../../package.json", import.meta.url), "utf8"));
+  assert.equal(appPackage.devDependencies["@supabase/supabase-js"], version);
+});
+
 test("shipped consent assets stay inert and same-origin", async () => {
   const html = await readFile(new URL("../public/oauth/consent/index.html", import.meta.url), "utf8");
-  assert.equal((html.match(/<script/g) ?? []).length, 1);
+  assert.equal((html.match(/<script/g) ?? []).length, 2);
+  assert.match(html, /<script src="\.\/vendor\/supabase\.js"><\/script>/);
   assert.match(html, /<script type="module" src="\.\/consent\.js"><\/script>/);
   assert.doesNotMatch(html, /https?:\/\//i);
   const config = JSON.parse(await readFile(new URL("../public/oauth/consent/config.json", import.meta.url), "utf8"));
@@ -318,10 +375,4 @@ test("core parsing and redirect rules", () => {
   assert.equal(safeRedirectTarget("http://client.example.test/callback", null), null);
   assert.equal(safeRedirectTarget("https://client.example.test/callback", "https://other.example.test/callback"), null);
   assert.equal(safeRedirectTarget("https://client.example.test/other", "https://client.example.test/callback"), null);
-
-  const restored = parseStoredSession(serializeSession(SESSION));
-  assert.deepEqual(restored, SESSION);
-  assert.equal(parseStoredSession("not json"), null);
-  assert.equal(parseStoredSession(JSON.stringify({ access_token: "", expires_at: NOW })), null);
-  assert.equal(parseStoredSession(JSON.stringify({ access_token: "token", expires_at: 0 })), null);
 });

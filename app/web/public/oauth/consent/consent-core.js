@@ -11,6 +11,12 @@ const SCOPE_LABELS = new Map([
   ["profile", "Profil"],
 ]);
 
+// Product Supabase identity, shared with Product Web (ZARI-648):
+// `sb-<project-ref>-auth-token` in localStorage, `expires_at` in seconds.
+// The SDK owns that format; this page must never invent a second one.
+export const PRODUCT_SUPABASE_PROJECT_REF = "r2gnunvpkqwmuew1tupbf7lx";
+export const SUPABASE_SESSION_KEY = `sb-${PRODUCT_SUPABASE_PROJECT_REF}-auth-token`;
+
 export function isLoopbackHost(hostname) {
   return LOOPBACK_HOSTS.has(String(hostname).toLowerCase());
 }
@@ -96,30 +102,4 @@ export function safeRedirectTarget(value, expectedRedirectUri) {
     if (url.origin !== expected.origin || url.pathname !== expected.pathname) return null;
   }
   return url.href;
-}
-
-export function parseStoredSession(raw) {
-  if (typeof raw !== "string" || raw === "") return null;
-  let value;
-  try {
-    value = JSON.parse(raw);
-  } catch {
-    return null;
-  }
-  if (!value || typeof value !== "object") return null;
-  const accessToken = typeof value.access_token === "string" ? value.access_token : "";
-  const refreshToken = typeof value.refresh_token === "string" ? value.refresh_token : "";
-  const expiresAt = Number(value.expires_at);
-  const email = typeof value.user?.email === "string" ? value.user.email : "";
-  if (accessToken === "" || !Number.isFinite(expiresAt) || expiresAt <= 0) return null;
-  return { access_token: accessToken, refresh_token: refreshToken, expires_at: expiresAt, user: { email } };
-}
-
-export function serializeSession(session) {
-  return JSON.stringify({
-    access_token: session.access_token,
-    refresh_token: session.refresh_token,
-    expires_at: session.expires_at,
-    user: { email: session.user?.email ?? "" },
-  });
 }

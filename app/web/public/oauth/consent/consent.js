@@ -2,18 +2,15 @@ import {
   describeScope,
   parseAnonKey,
   parseAuthorizationId,
-  parseStoredSession,
   parseSupabaseOrigin,
   safeRedirectTarget,
   scopeList,
-  serializeSession,
+  SUPABASE_SESSION_KEY,
 } from "./consent-core.js";
-import { createSupabaseAuthClient } from "./supabase-auth-client.js";
 
-const SESSION_KEY = "kompas-oauth-consent-session-v1";
 const REFRESH_WINDOW_MS = 30_000;
 
-export async function mountConsent({ document, pageUrl, fetchImpl = fetch, storage, navigate, now = Date.now }) {
+export async function mountConsent({ document, pageUrl, fetchImpl, storage, navigate, createClient, now = Date.now }) {
   const el = (id) => document.getElementById(id);
   const root = el("consent-root");
   const setState = (state) => {
@@ -50,7 +47,7 @@ export async function mountConsent({ document, pageUrl, fetchImpl = fetch, stora
   if (!configBase.pathname.endsWith("/")) configBase.pathname += "/";
   let config = null;
   try {
-    const response = await fetchImpl(new URL("config.json", configBase).href, {
+    const response = await (fetchImpl ?? fetch)(new URL("config.json", configBase).href, {
       cache: "no-store",
       credentials: "omit",
       redirect: "error",
@@ -65,28 +62,54 @@ export async function mountConsent({ document, pageUrl, fetchImpl = fetch, stora
     terminal("Strona autoryzacji nie jest skonfigurowana.");
     return;
   }
+  if (typeof createClient !== "function") {
+    terminal("Nie udało się wczytać biblioteki autoryzacji.");
+    return;
+  }
 
-  const client = createSupabaseAuthClient({ supabaseUrl, anonKey, fetchImpl, now });
-  let session = readSession();
+  let client;
+  try {
+    client = createClient(supabaseUrl, anonKey, {
+      auth: {
+        storage,
+        storageKey: SUPABASE_SESSION_KEY,
+        persistSession: true,
+        autoRefreshToken: false,
+        detectSessionInUrl: false,
+      },
+      ...(fetchImpl ? { global: { fetch: fetchImpl } } : {}),
+    });
+  } catch {
+    terminal("Nie udało się wczytać biblioteki autoryzacji.");
+    return;
+  }
+
+  let session = null;
   let expectedRedirectUri = null;
   let signingIn = false;
   let busy = false;
 
-  function readSession() {
+  async function clearSession() {
+    session = null;
     try {
-      return parseStoredSession(storage?.getItem(SESSION_KEY) ?? null);
+      await client.auth.signOut({ scope: "local" });
     } catch {
-      return null;
+      // Nothing else to clear: the next request still fails closed.
     }
   }
 
-  function writeSession(value) {
-    try {
-      if (value) storage?.setItem(SESSION_KEY, serializeSession(value));
-      else storage?.removeItem(SESSION_KEY);
-    } catch {
-      // Storage is optional: the consent flow still works in this tab.
+  // The SDK owns the session format: sb-<ref>-auth-token with expires_at in
+  // seconds, exactly what Product Web reads. Refresh only that session.
+  async function currentSession() {
+    const { data } = await client.auth.getSession();
+    let value = data?.session ?? null;
+    if (!value) return null;
+    if (Number(value.expires_at || 0) * 1000 <= now() + REFRESH_WINDOW_MS) {
+      const { data: refreshed, error } = await client.auth.refreshSession();
+      if (error || !refreshed?.session) return null;
+      value = refreshed.session;
     }
+    return value;
   }
 
   function showSignIn(message) {
@@ -99,17 +122,18 @@ export async function mountConsent({ document, pageUrl, fetchImpl = fetch, stora
 
   async function loadDetails() {
     text("consent-error", "");
+    if (!session) session = await currentSession();
     if (!session) {
+      await clearSession();
       showSignIn("Zaloguj się, aby zatwierdzić dostęp dla aplikacji.");
       return;
     }
     setState("loading");
     text("consent-status", "Sprawdzanie żądania autoryzacji…");
-    const { data, error } = await client.getAuthorizationDetails(authorizationId, session.access_token);
+    const { data, error } = await client.auth.oauth.getAuthorizationDetails(authorizationId);
     if (error) {
-      if (error.status === 401) {
-        session = null;
-        writeSession(null);
+      if (error.status === 401 || error.name === "AuthSessionMissingError") {
+        await clearSession();
         showSignIn("Sesja wygasła. Zaloguj się ponownie.");
         return;
       }
@@ -151,15 +175,14 @@ export async function mountConsent({ document, pageUrl, fetchImpl = fetch, stora
     disable("consent-deny", true);
     const result =
       action === "approve"
-        ? await client.approveAuthorization(authorizationId, session.access_token)
-        : await client.denyAuthorization(authorizationId, session.access_token);
+        ? await client.auth.oauth.approveAuthorization(authorizationId)
+        : await client.auth.oauth.denyAuthorization(authorizationId);
     busy = false;
     disable("consent-approve", false);
     disable("consent-deny", false);
     if (result.error) {
       if (result.error.status === 401) {
-        session = null;
-        writeSession(null);
+        await clearSession();
         showSignIn("Sesja wygasła. Zaloguj się ponownie.");
         return;
       }
@@ -188,31 +211,19 @@ export async function mountConsent({ document, pageUrl, fetchImpl = fetch, stora
     }
     signingIn = true;
     disable("signin-submit", true);
-    const { data, error } = await client.signInWithPassword(email, password);
+    const { data, error } = await client.auth.signInWithPassword({ email, password });
     signingIn = false;
     disable("signin-submit", false);
-    if (error || !data) {
+    if (error || !data.session) {
       text("signin-error", "Nie udało się zalogować. Sprawdź dane i spróbuj ponownie.");
       return;
     }
-    session = data;
-    writeSession(session);
+    session = data.session;
     await loadDetails();
   });
 
   el("consent-approve")?.addEventListener("click", () => decide("approve"));
   el("consent-deny")?.addEventListener("click", () => decide("deny"));
-
-  if (session && session.expires_at <= now() + REFRESH_WINDOW_MS) {
-    const { data, error } = await client.refreshSession(session.refresh_token);
-    if (error || !data) {
-      session = null;
-      writeSession(null);
-    } else {
-      session = data;
-      writeSession(session);
-    }
-  }
 
   await loadDetails();
 }
@@ -221,8 +232,9 @@ if (typeof document !== "undefined" && typeof window !== "undefined") {
   mountConsent({
     document,
     pageUrl: new URL(window.location.href),
-    storage: window.sessionStorage,
+    storage: window.localStorage,
     navigate: (href) => window.location.assign(href),
+    createClient: globalThis.supabase?.createClient,
   }).catch(() => {
     const status = document.getElementById("consent-status");
     if (status) status.textContent = "Nie udało się wczytać strony autoryzacji.";
