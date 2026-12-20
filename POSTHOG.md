@@ -1,6 +1,6 @@
 # PostHog integration — Żar i Szlif
 
-Status: **prepared on `main`, not yet embedded in a deployed application**.
+Status: **adapters are in the repository; no application imports them yet, so no live analytics is verified**.
 PostHog organization: Żar i Szlif. EU project ID: `265172`.
 Ingest host: `https://eu.i.posthog.com`.
 
@@ -8,14 +8,16 @@ Ingest host: `https://eu.i.posthog.com`.
 
 | Surface | Adapter | NPM dependency | Activation |
 |---|---|---|---|
-| Marketing | `www/landing/posthog.client.mjs` | `posthog-js` | Import into generated landing client |
-| MCP documentation | `www/mcp/posthog.client.mjs` | `posthog-js` | Import into generated website client |
-| Application | `product/posthog.client.mjs` | `posthog-js` | Import into generated product client |
-| Product MCP | `mcp/posthog.server.mjs` | `posthog-node` | Import into a future Node.js MCP service |
+| Marketing | `www/landing/posthog.client.mjs` | `posthog-js` | Import into the landing client |
+| MCP documentation | `www/mcp/posthog.client.mjs` | `posthog-js` | Import into the MCP documentation client |
+| Application | `product/posthog.client.mjs` | `posthog-js` | Import into the Web application client built from `app/web/` |
+| Product MCP | `mcp/posthog.server.mjs` | `posthog-node` | Import into the Product MCP Host (`mcp/product-host/`); not wired today |
 
-These directories are **currently empty Plasmic targets** (no package manifests or entrypoints).
-Adapters are ready to import, but must not be described as installed or deployed until
-Plasmic-generated applications and the product MCP are connected and built.
+These directories contain only the adapter modules: no package manifests or entrypoints,
+and nothing imports them yet. The Web application is built from `app/web/` and the
+Product MCP Host runs from `mcp/product-host/`; see `docs/ops/product-service-delivery.md`.
+Adapters are ready to import, but must not be described as installed or deployed until an
+application connects and builds them.
 
 ## Deployment variables
 
@@ -26,14 +28,15 @@ For Vite use `VITE_POSTHOG_PROJECT_TOKEN` and `VITE_POSTHOG_HOST`.
 For Node.js MCP use `POSTHOG_PROJECT_TOKEN`, `POSTHOG_HOST`, and
 `POSTHOG_SERVER_ENABLED` (default `false`).
 
-The existing Coolify `zar-i-szlif-web` production application still uses the recovery
-ref `release/panel-stable-20261027`; do not move it to `main` or redeploy it merely
-to enable PostHog. Its deployment variables are not a substitute for a future main
-deployment or for site-specific build-time variables.
+The Coolify `zar-i-szlif-web` production application is Git-backed on `main`; the
+recovery ref `release/panel-stable-20261027` and the older `ci-approved` promotion
+contract are historical and superseded (see `docs/ops/product-service-delivery.md`).
+Do not redeploy merely to enable PostHog: deployment variables do not wire an adapter
+into the build, and site-specific build-time variables belong in that environment.
 
-## Connect when a generated app exists
+## Connect when an application is ready to use it
 
-1. In each generated browser app directory: `npm install posthog-js`.
+1. In each browser application that will host an adapter: `npm install posthog-js`.
 2. Import the corresponding adapter, then call its `initialize*PostHog({ projectToken, host })`
    from the browser/client entrypoint. Pass framework-specific environment variables.
 3. Connect your consent interface to `set*AnalyticsConsent(true|false)`. Consent
@@ -44,7 +47,8 @@ deployment or for site-specific build-time variables.
 5. In product only, call `identifyConsentingUser(supabaseAuthUser.id)` after the
    user is authenticated and analytics consent is granted; call
    `resetAnalyticsOnLogout()` at logout. Reset also clears analytics consent.
-6. For MCP Node.js: `npm install posthog-node`; call `createMcpAnalytics()` with
+6. For the existing Product MCP Host (`mcp/product-host/`): `npm install posthog-node`;
+   call `createMcpAnalytics()` with
    `enabled: process.env.POSTHOG_SERVER_ENABLED === 'true'`. Call `shutdown()`
    at process shutdown. Capture only permitted outcome events with pseudonymous
    `distinctId`, category and duration, never request/response contents.

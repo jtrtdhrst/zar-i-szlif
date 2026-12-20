@@ -5,11 +5,11 @@ Katalog `app/` zawiera runtime produktu Kompas Zbiórek. Nie jest to osobny prot
 ## Struktura
 
 - `web/` — interfejs produktu.
-- `plugin/` — **Wtyczka / MCP Kompasu Zbiórek**. Te nazwy oznaczają ten sam element produktu. Lokalny entrypoint MCP to `plugin/index.ts`, endpoint: `/mcp`.
+- `plugin/` — **Wtyczka / MCP Kompasu Zbiórek** w runtime aplikacji. Te nazwy oznaczają ten sam element produktu. Lokalny entrypoint MCP to `plugin/index.ts`, endpoint: `/mcp`.
 - `cloudflare-worker/` — produkcyjna warstwa API, OAuth i integracji Cloudflare.
 - `documentation.md` — dokumentacja zachowania runtime.
 
-Nie twórz równoległego `server/`, `mcp/` ani drugiego katalogu „wtyczki”. Kanoniczną lokalizacją jest `app/plugin/`.
+Nie twórz równoległego `server/` ani drugiego katalogu „wtyczki” w `app/`. Kanoniczną lokalizacją tej powierzchni MCP jest `app/plugin/`. Samodzielnie wdrażane serwery MCP mają własne źródła i kontrakty: `mcp/product-host/` (Product MCP Host wdrażany przez Coolify) i `app/mcp-worker/` (osobny Worker MCP Cloudflare) — nie są duplikatami `app/plugin/`.
 
 ## Uruchomienie lokalne
 

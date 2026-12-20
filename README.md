@@ -6,7 +6,7 @@
 
 | Folder | Odpowiedzialność |
 | --- | --- |
-| `product/` | Aplikacja, panel i logika produktu |
+| `product/` | Opcjonalny adapter analityki PostHog (`posthog.client.mjs`); nie jest aplikacją ani panelem — interfejs Web buduje `app/web/` |
 | `www/landing/` | Publiczna strona produktu |
 | `www/mcp/` | Strona opisująca podłączenie MCP; nie jest niezależnym serwerem |
 | `mcp/` | Wyłącznie serwer, narzędzia i integracje MCP specyficzne dla Żar i Szlif |
