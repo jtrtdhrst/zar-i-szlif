@@ -23,6 +23,8 @@ const config: Config = {
   supabaseAnonKey: "anon-key-for-tests",
   jwtSecret: TEST_SECRET,
   jwtIssuer: undefined,
+  resourceAudience: "https://mcp.zariszlif.pl/mcp",
+  oauthClientIds: ["approved-oauth-client"],
   environment: "unit-test",
   logLevel: "debug",
   sourceCommit: TEST_COMMIT,
@@ -45,7 +47,13 @@ async function withApp(
   const app = createApp({
     config: appConfig,
     logger: createLogger("debug", (line) => logs.push(line)),
-    authenticate: createAuthenticator({ secret: TEST_SECRET }),
+    authenticate: createAuthenticator({
+      secret: TEST_SECRET,
+      oauth: {
+        resourceAudience: appConfig.resourceAudience,
+        approvedClientIds: appConfig.oauthClientIds,
+      },
+    }),
     repository: createSprawnoscRepository({
       config: { url: appConfig.supabaseUrl, anonKey: appConfig.supabaseAnonKey },
       fetchImpl: stub.fetchImpl,
@@ -358,6 +366,42 @@ test("expired, forged, wrong-audience and alg:none tokens are all rejected", asy
       const ok = await mcpPost(origin, initializeBody, validToken());
       assert.equal(ok.status, 200);
       assert.equal(calls.length, 0);
+    },
+  );
+});
+
+test("OAuth tokens are bound to an approved client and this exact resource", async () => {
+  await withApp(
+    () => ({ body: [], headers: { "content-range": "*/0" } }),
+    async ({ origin }) => {
+      const resource = "https://mcp.zariszlif.pl/mcp";
+      const oauthToken = (client_id: unknown, aud: unknown) =>
+        signToken(validClaims({ client_id, aud }));
+
+      const bound = oauthToken("approved-oauth-client", ["authenticated", resource]);
+      assert.equal((await mcpPost(origin, initializeBody, bound)).status, 200);
+
+      const rejected: Record<string, string> = {
+        foreignClient: oauthToken("another-client", ["authenticated", resource]),
+        missingResource: oauthToken("approved-oauth-client", "authenticated"),
+        otherResource: oauthToken("approved-oauth-client", [
+          "authenticated",
+          "https://mcp.zariszlif.pl/other",
+        ]),
+      };
+      for (const [name, token] of Object.entries(rejected)) {
+        assert.equal((await mcpPost(origin, initializeBody, token)).status, 401, name);
+        const tasks = await fetch(`${origin}/api/tasks`, {
+          headers: { authorization: `Bearer ${token}` },
+        });
+        assert.equal(tasks.status, 401, `${name} on /api/tasks`);
+      }
+
+      // First-party browser sessions carry no client_id and keep their access.
+      const firstParty = await fetch(`${origin}/api/tasks`, {
+        headers: { authorization: `Bearer ${validToken()}` },
+      });
+      assert.equal(firstParty.status, 200);
     },
   );
 });

@@ -137,3 +137,41 @@ test("an over-long MCP_ENVIRONMENT fails closed instead of being truncated", () 
       error instanceof ConfigError && /MCP_ENVIRONMENT/.test(error.message) && /64/.test(error.message),
   );
 });
+
+test("OAuth resource audience defaults to the MCP resource and is normalized", () => {
+  assert.equal(
+    loadConfig({ ...baseEnv }).resourceAudience,
+    "http://127.0.0.1:8080/mcp",
+    "the verifier and the published metadata must agree by default",
+  );
+  assert.equal(
+    loadConfig({ ...baseEnv, MCP_PUBLIC_ORIGIN: "https://mcp.example.test" }).resourceAudience,
+    "https://mcp.example.test/mcp",
+  );
+  assert.equal(
+    loadConfig({ ...baseEnv, MCP_RESOURCE_AUDIENCE: " https://mcp.example.test/other/ " })
+      .resourceAudience,
+    "https://mcp.example.test/other",
+  );
+  assert.throws(
+    () => loadConfig({ ...baseEnv, MCP_RESOURCE_AUDIENCE: "mcp.example.test/mcp" }),
+    (error: unknown) =>
+      error instanceof ConfigError && /MCP_RESOURCE_AUDIENCE/.test(error.message),
+  );
+});
+
+test("approved OAuth client ids are parsed, deduplicated and empty by default", () => {
+  assert.deepEqual(loadConfig({ ...baseEnv }).oauthClientIds, []);
+  assert.deepEqual(
+    loadConfig({ ...baseEnv, MCP_OAUTH_CLIENT_IDS: " client-a, client-b\nclient-a  " })
+      .oauthClientIds,
+    ["client-a", "client-b"],
+  );
+  for (const blank of ["", "   ", ",,"]) {
+    assert.deepEqual(
+      loadConfig({ ...baseEnv, MCP_OAUTH_CLIENT_IDS: blank }).oauthClientIds,
+      [],
+      JSON.stringify(blank),
+    );
+  }
+});

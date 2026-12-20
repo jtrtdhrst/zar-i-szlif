@@ -7,7 +7,12 @@
 //   - the HMAC-SHA256 signature is compared in constant time,
 //   - `aud` must contain `authenticated`,
 //   - `exp`/`nbf` are enforced,
-//   - `iss` is enforced only when the deployment pins SUPABASE_JWT_ISSUER.
+//   - `iss` is enforced only when the deployment pins SUPABASE_JWT_ISSUER,
+//   - a token carrying `client_id` is an OAuth token and is accepted only
+//     when that client is approved and `aud` names this exact MCP resource.
+//
+// The resource and client identity are read from the signed token only:
+// nothing the caller sends alongside it (header, query, body) is proof.
 //
 // Nothing here logs, returns or stores the raw token.
 
@@ -22,7 +27,8 @@ export type AuthFailureReason =
   | "not_yet_valid"
   | "wrong_audience"
   | "wrong_issuer"
-  | "missing_subject";
+  | "missing_subject"
+  | "foreign_client";
 
 export class AuthError extends Error {
   readonly reason: AuthFailureReason;
@@ -37,6 +43,22 @@ export class AuthError extends Error {
 export interface AuthenticatedActor {
   /** Supabase Auth `sub` — the stable user id used by the application. */
   sub: string;
+  /** OAuth client that obtained the token; absent for first-party sessions. */
+  clientId?: string;
+}
+
+/**
+ * OAuth resource binding. Supabase OAuth access tokens carry `client_id`;
+ * first-party browser sessions do not. A token with `client_id` is accepted
+ * only when the client is explicitly approved AND the audience names this
+ * exact MCP resource, so a token minted for another OAuth client or resource
+ * cannot invoke Product tools.
+ */
+export interface OAuthResourceBinding {
+  /** Exact resource identifier, e.g. `https://mcp.zariszlif.pl/mcp`. */
+  resourceAudience: string;
+  /** OAuth client ids approved to obtain tokens for this resource. */
+  approvedClientIds: readonly string[];
 }
 
 export interface VerifyOptions {
@@ -46,6 +68,11 @@ export interface VerifyOptions {
   clockToleranceSec?: number;
   /** Injectable clock (seconds since epoch) for deterministic tests. */
   now?: number;
+  /**
+   * When set, OAuth tokens (`client_id` present) must match it. When unset,
+   * OAuth tokens are rejected: first-party sessions keep working unchanged.
+   */
+  oauth?: OAuthResourceBinding | undefined;
 }
 
 const BASE64URL = /^[A-Za-z0-9_-]+$/;
@@ -79,10 +106,15 @@ export function extractBearerToken(header: string | undefined): string {
   return match[1];
 }
 
-function audienceContains(aud: unknown): boolean {
-  if (typeof aud === "string") return aud.split(/[\s,]+/).includes(REQUIRED_AUDIENCE);
-  if (Array.isArray(aud)) return aud.some((entry) => entry === REQUIRED_AUDIENCE);
-  return false;
+/** Audience entries in their JWT forms: a string (space/comma separated) or an array. */
+function audienceEntries(aud: unknown): string[] {
+  if (typeof aud === "string") return aud.split(/[\s,]+/).filter(Boolean);
+  if (Array.isArray(aud)) return aud.filter((entry): entry is string => typeof entry === "string");
+  return [];
+}
+
+function audienceContains(aud: unknown, expected: string): boolean {
+  return audienceEntries(aud).includes(expected);
 }
 
 function numericClaim(payload: Record<string, unknown>, key: string): number | undefined {
@@ -139,7 +171,7 @@ export function verifyAccessToken(token: string, options: VerifyOptions): Authen
     throw new AuthError("not_yet_valid", "token is not valid yet");
   }
 
-  if (!audienceContains(payload.aud)) {
+  if (!audienceContains(payload.aud, REQUIRED_AUDIENCE)) {
     throw new AuthError("wrong_audience", `token audience must contain ${REQUIRED_AUDIENCE}`);
   }
 
@@ -155,7 +187,25 @@ export function verifyAccessToken(token: string, options: VerifyOptions): Authen
     throw new AuthError("missing_subject", "token has no subject");
   }
 
-  return { sub };
+  // A `client_id` marks a Supabase OAuth token. First-party browser sessions
+  // have none and keep their existing behaviour (including `/api/tasks`).
+  const clientId = payload.client_id;
+  if (clientId !== undefined) {
+    if (typeof clientId !== "string" || clientId.trim() === "") {
+      throw new AuthError("malformed_token", "claim client_id is not a non-empty string");
+    }
+    if (options.oauth === undefined) {
+      throw new AuthError("foreign_client", "OAuth tokens are not enabled for this resource");
+    }
+    if (!options.oauth.approvedClientIds.includes(clientId)) {
+      throw new AuthError("foreign_client", "token was issued for an unapproved OAuth client");
+    }
+    if (!audienceContains(payload.aud, options.oauth.resourceAudience)) {
+      throw new AuthError("wrong_audience", "token audience does not include this MCP resource");
+    }
+  }
+
+  return clientId === undefined ? { sub } : { sub, clientId };
 }
 
 export interface Authenticator {

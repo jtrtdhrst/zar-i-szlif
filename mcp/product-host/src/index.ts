@@ -48,6 +48,10 @@ function start(): void {
   const authenticate = createAuthenticator({
     secret: config.jwtSecret,
     issuer: config.jwtIssuer,
+    oauth: {
+      resourceAudience: config.resourceAudience,
+      approvedClientIds: config.oauthClientIds,
+    },
   });
   const app = createApp({ config, logger, authenticate, repository, tasks });
 

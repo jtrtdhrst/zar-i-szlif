@@ -38,6 +38,17 @@ export interface Config {
   /** Optional expected `iss` claim. */
   jwtIssuer: string | undefined;
   /**
+   * Exact resource identifier OAuth tokens must be audience-bound to.
+   * Defaults to `${publicOrigin}/mcp`, the resource published by the RFC 9728
+   * metadata. First-party sessions (no `client_id`) are not required to carry it.
+   */
+  resourceAudience: string;
+  /**
+   * OAuth client ids approved to obtain tokens for this MCP. Empty by default:
+   * no OAuth client is trusted until one is named explicitly.
+   */
+  oauthClientIds: string[];
+  /**
    * Deployment environment reported in every tool response (`staging`,
    * `production`, ...). Purely informational: it is never used for routing or
    * data access, so a wrong value cannot widen what a caller can read.
@@ -171,6 +182,26 @@ function resolvePublicSupabaseUrl(
   return { url: supabaseUrl, source: "fallback" };
 }
 
+/**
+ * OAuth client ids approved for this MCP, from a comma/whitespace separated
+ * list. Empty (the default) trusts no OAuth client at all.
+ */
+export function parseOAuthClientIds(raw: string | undefined): string[] {
+  if (!raw) return [];
+  return [...new Set(raw.split(/[\s,]+/).filter(Boolean))];
+}
+
+/**
+ * Resource audience OAuth tokens must be bound to. Defaults to the MCP
+ * resource itself, so the metadata document and the verifier agree unless the
+ * deployment deliberately overrides it.
+ */
+function parseResourceAudience(env: NodeJS.ProcessEnv, publicOrigin: string): string {
+  const raw = env.MCP_RESOURCE_AUDIENCE?.trim();
+  if (!raw) return `${publicOrigin}/mcp`;
+  return parseHttpUrl("MCP_RESOURCE_AUDIENCE", stripTrailingSlash(raw));
+}
+
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const port = parsePort(env);
   const publicOrigin = parseHttpUrl(
@@ -190,6 +221,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     supabaseAnonKey: required(env, "SUPABASE_ANON_KEY"),
     jwtSecret: required(env, "SUPABASE_JWT_SECRET"),
     jwtIssuer: jwtIssuer ? stripTrailingSlash(jwtIssuer) : undefined,
+    resourceAudience: parseResourceAudience(env, publicOrigin),
+    oauthClientIds: parseOAuthClientIds(env.MCP_OAUTH_CLIENT_IDS),
     environment: parseEnvironment(env),
     logLevel: parseLogLevel(env),
     sourceCommit: parseSourceCommit(env.SOURCE_COMMIT),
