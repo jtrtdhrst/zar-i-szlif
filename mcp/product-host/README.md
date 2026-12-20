@@ -95,6 +95,7 @@ generally idempotent (`idempotentHint: false`).
 | `/__release.json`                           | GET         | `200 {commit,source}` runtime provenance, or `503` fail-closed when `SOURCE_COMMIT` is missing/invalid — public |
 | `/`                                         | GET         | short service info — public                                      |
 | `/.well-known/oauth-protected-resource`     | GET         | RFC 9728 metadata (see below)                                    |
+| `/.well-known/oauth-protected-resource/mcp` | GET         | the same document at the resource's path-aware URI (RFC 9728 §3.1) |
 | `/mcp`                                      | POST        | Streamable HTTP MCP, stateless, requires a Supabase bearer token |
 | `/mcp`                                      | GET/DELETE  | `405` with `Allow: POST` (no SSE stream, no sessions)            |
 | `/api/tasks`                                | GET         | `200 {items,count,limit,offset}` for the caller's tasks; query `status`, `limit`, `offset` |
@@ -129,6 +130,20 @@ Metadata document:
 `authorization_servers` is the **client-visible** Supabase origin (`SUPABASE_PUBLIC_URL`,
 or `API_EXTERNAL_URL`), not the internal URL used server-side for PostgREST: a self-hosted
 stack's `http://api-gw-…:8000` alias is not resolvable by any MCP client.
+
+Both the origin-wide and the path-aware (`/.well-known/oauth-protected-resource/mcp`)
+well-known URIs serve this document; the path-aware one is what RFC 9728-compliant MCP
+clients probe first.
+
+This host is only the OAuth **resource server**: it advertises Supabase Auth as the
+authorization server and validates the resulting access token. It does not implement
+authorization, consent or PKCE. An AI client can complete authorization only when the
+shared Supabase Auth service has its OAuth 2.1 server enabled
+(`GOTRUE_OAUTH_SERVER_ENABLED`) and exposes the matching discovery/authorization/token
+routes. That is shared-Auth configuration owned outside this repository and requires
+explicit owner authorization. When `SUPABASE_JWT_ISSUER` is pinned it must match the exact
+`iss` claim Supabase issues (normally `<SUPABASE_PUBLIC_URL>/auth/v1`, including scheme);
+an origin-only or `http://` value rejects every genuine token.
 
 `GET /__release.json` is the runtime provenance readback, with the same canonical schema
 as Product Web:

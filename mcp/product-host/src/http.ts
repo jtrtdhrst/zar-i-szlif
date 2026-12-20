@@ -3,6 +3,7 @@
 //   GET  /__release.json                          public runtime provenance (repo + exact commit)
 //   GET  /                                        public service info
 //   GET  /.well-known/oauth-protected-resource    RFC 9728 protected-resource metadata
+//   GET  /.well-known/oauth-protected-resource/mcp  the same document at the resource's path-aware URI
 //   POST /mcp                                     Streamable HTTP MCP (stateless, bearer auth)
 //   GET  /api/tasks                               list the caller's personal tasks
 //   POST /api/tasks                               create a personal task
@@ -331,7 +332,15 @@ export function createApp(deps: AppDeps): Server {
           });
           return;
         }
-        if (method === "GET" && pathname === "/.well-known/oauth-protected-resource") {
+        // RFC 9728 §3.1: for a resource with a path, clients derive the
+        // metadata URI by inserting the well-known suffix before that path
+        // (/.well-known/oauth-protected-resource/mcp). The root document stays
+        // for clients that only probe the origin-wide location.
+        if (
+          method === "GET" &&
+          (pathname === "/.well-known/oauth-protected-resource" ||
+            pathname === "/.well-known/oauth-protected-resource/mcp")
+        ) {
           sendJson(res, 200, protectedResourceMetadata(config));
           return;
         }
