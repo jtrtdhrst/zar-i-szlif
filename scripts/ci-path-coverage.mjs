@@ -57,7 +57,7 @@ export const COVERAGE_RULES = [
   { re: /^product\//, lane: "www" },
   { re: /^www\//, lane: "www" },
   { re: /^(package\.json|package-lock\.json)$/, lane: "code" },
-  { re: /^(README\.md|POSTHOG\.md|\.env\.posthog\.example|\.gitignore|\.dockerignore)$/, lane: "non-release" },
+  { re: /^(README\.md|POSTHOG\.md|\.env\.posthog\.example|\.gitignore|\.dockerignore|\.gitattributes)$/, lane: "non-release" },
 ];
 
 // Paperclip project -> repository path/lane mapping (KOMAA-1616).

@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="pl">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex, nofollow" />
+    <title>Logowanie · Kompas Zbiórek</title>
+    <link rel="stylesheet" href="./auth.css" />
+  </head>
+  <body>
+    <main id="auth-root" class="auth" data-state="loading">
+      <header class="auth-brand">
+        <img src="/kompas-logo.png" alt="" width="40" height="40" />
+        <span>Kompas Zbiórek</span>
+      </header>
+      <section class="auth-card" aria-labelledby="auth-title">
+        <p class="auth-eyebrow">Konto</p>
+        <h1 id="auth-title">Zaloguj się</h1>
+        <p id="auth-status" class="auth-status" role="status" aria-live="polite">Wczytywanie…</p>
+        <form id="signin-form" class="auth-form" hidden>
+          <label for="signin-email">Adres e-mail</label>
+          <input id="signin-email" name="email" type="email" autocomplete="username" required />
+          <label for="signin-password">Hasło</label>
+          <input
+            id="signin-password"
+            name="password"
+            type="password"
+            autocomplete="current-password"
+            required
+          />
+          <p id="signin-error" class="auth-error" role="alert"></p>
+          <button id="signin-submit" class="auth-button" type="submit">Zaloguj się</button>
+        </form>
+        <div id="session-view" class="auth-session" hidden>
+          <p>Zalogowano jako <strong id="session-email">—</strong></p>
+          <button id="signout-button" class="auth-button auth-button-secondary" type="button">
+            Wyloguj się
+          </button>
+        </div>
+        <p class="auth-back"><a href="/">Wróć do aplikacji</a></p>
+      </section>
+    </main>
+    <script src="./vendor/supabase-js-2.120.1.js"></script>
+    <script type="module" src="./page.js"></script>
+  </body>
+</html>

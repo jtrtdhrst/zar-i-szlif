@@ -6,13 +6,13 @@ import "./personal-tasks.test.mjs";
 const source = new URL("../public/", import.meta.url);
 const output = new URL("../dist/", import.meta.url);
 
-async function listFiles(root, prefix = "") {
-  const entries = await readdir(root, { withFileTypes: true });
+async function listPublicFiles(directory, prefix = "") {
+  const entries = await readdir(directory, { withFileTypes: true });
   const files = [];
   for (const entry of entries) {
-    const relative = `${prefix}${entry.name}`;
+    const relative = prefix ? `${prefix}/${entry.name}` : entry.name;
     if (entry.isDirectory()) {
-      files.push(...(await listFiles(new URL(`${entry.name}/`, root), `${relative}/`)));
+      files.push(...(await listPublicFiles(new URL(`${entry.name}/`, directory), relative)));
     } else {
       assert.ok(entry.isFile(), `Unexpected public asset type: ${relative}`);
       files.push(relative);
@@ -22,15 +22,16 @@ async function listFiles(root, prefix = "") {
 }
 
 test("static builder copies all public files byte-for-byte", async () => {
-  const files = await listFiles(source);
+  const files = await listPublicFiles(source);
   assert.ok(files.includes("kompas-logo.png"));
   assert.ok(files.includes("__delivery-e2e.json"));
   assert.ok(files.includes("oauth/consent/index.html"));
-  assert.ok(files.includes("oauth/consent/vendor/supabase.js"));
-  for (const relative of files) {
-    const expected = await readFile(new URL(relative, source));
-    const actual = await readFile(new URL(relative, output));
-    assert.deepEqual(actual, expected, `Public asset not in dist: ${relative}`);
+  assert.ok(files.includes("auth/index.html"));
+  assert.ok(files.includes("auth/vendor/supabase-js-2.120.1.js"));
+  for (const file of files) {
+    const expected = await readFile(new URL(file, source));
+    const actual = await readFile(new URL(file, output));
+    assert.deepEqual(actual, expected, `Public asset not in dist: ${file}`);
   }
 });
 

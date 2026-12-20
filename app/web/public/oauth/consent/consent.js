@@ -1,14 +1,10 @@
 import {
-  describeScope,
-  parseAnonKey,
-  parseAuthorizationId,
-  parseSupabaseOrigin,
-  safeRedirectTarget,
-  scopeList,
-  SUPABASE_SESSION_KEY,
-} from "./consent-core.js";
-
-const REFRESH_WINDOW_MS = 30_000;
+  clearProductSession,
+  createProductAuthClient,
+  ensureProductSession,
+  parseAuthConfig,
+} from "../../auth/session.js";
+import { describeScope, parseAuthorizationId, safeRedirectTarget, scopeList } from "./consent-core.js";
 
 export async function mountConsent({ document, pageUrl, fetchImpl, storage, navigate, createClient, now = Date.now }) {
   const el = (id) => document.getElementById(id);
@@ -56,29 +52,15 @@ export async function mountConsent({ document, pageUrl, fetchImpl, storage, navi
   } catch {
     config = null;
   }
-  const supabaseUrl = parseSupabaseOrigin(config?.supabaseUrl);
-  const anonKey = parseAnonKey(config?.supabaseAnonKey);
-  if (!supabaseUrl || !anonKey) {
+  const authConfig = parseAuthConfig(config);
+  if (!authConfig) {
     terminal("Strona autoryzacji nie jest skonfigurowana.");
-    return;
-  }
-  if (typeof createClient !== "function") {
-    terminal("Nie udało się wczytać biblioteki autoryzacji.");
     return;
   }
 
   let client;
   try {
-    client = createClient(supabaseUrl, anonKey, {
-      auth: {
-        storage,
-        storageKey: SUPABASE_SESSION_KEY,
-        persistSession: true,
-        autoRefreshToken: false,
-        detectSessionInUrl: false,
-      },
-      ...(fetchImpl ? { global: { fetch: fetchImpl } } : {}),
-    });
+    client = createProductAuthClient({ sdk: { createClient }, config: authConfig, storage, fetchImpl });
   } catch {
     terminal("Nie udało się wczytać biblioteki autoryzacji.");
     return;
@@ -88,29 +70,6 @@ export async function mountConsent({ document, pageUrl, fetchImpl, storage, navi
   let expectedRedirectUri = null;
   let signingIn = false;
   let busy = false;
-
-  async function clearSession() {
-    session = null;
-    try {
-      await client.auth.signOut({ scope: "local" });
-    } catch {
-      // Nothing else to clear: the next request still fails closed.
-    }
-  }
-
-  // The SDK owns the session format: sb-<ref>-auth-token with expires_at in
-  // seconds, exactly what Product Web reads. Refresh only that session.
-  async function currentSession() {
-    const { data } = await client.auth.getSession();
-    let value = data?.session ?? null;
-    if (!value) return null;
-    if (Number(value.expires_at || 0) * 1000 <= now() + REFRESH_WINDOW_MS) {
-      const { data: refreshed, error } = await client.auth.refreshSession();
-      if (error || !refreshed?.session) return null;
-      value = refreshed.session;
-    }
-    return value;
-  }
 
   function showSignIn(message) {
     setState("signin");
@@ -122,9 +81,11 @@ export async function mountConsent({ document, pageUrl, fetchImpl, storage, navi
 
   async function loadDetails() {
     text("consent-error", "");
-    if (!session) session = await currentSession();
     if (!session) {
-      await clearSession();
+      const result = await ensureProductSession(client, { storage, now });
+      session = result.session;
+    }
+    if (!session) {
       showSignIn("Zaloguj się, aby zatwierdzić dostęp dla aplikacji.");
       return;
     }
@@ -133,7 +94,8 @@ export async function mountConsent({ document, pageUrl, fetchImpl, storage, navi
     const { data, error } = await client.auth.oauth.getAuthorizationDetails(authorizationId);
     if (error) {
       if (error.status === 401 || error.name === "AuthSessionMissingError") {
-        await clearSession();
+        clearProductSession(storage);
+        session = null;
         showSignIn("Sesja wygasła. Zaloguj się ponownie.");
         return;
       }
@@ -182,7 +144,8 @@ export async function mountConsent({ document, pageUrl, fetchImpl, storage, navi
     disable("consent-deny", false);
     if (result.error) {
       if (result.error.status === 401) {
-        await clearSession();
+        clearProductSession(storage);
+        session = null;
         showSignIn("Sesja wygasła. Zaloguj się ponownie.");
         return;
       }

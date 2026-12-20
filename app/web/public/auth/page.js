@@ -1,0 +1,168 @@
+// Sign-in / sign-out page controller. The page is a thin DOM layer over the
+// shared session adapter in ./session.js; it never renders tokens.
+import {
+  createProductAuthClient,
+  ensureProductSession,
+  parseAuthConfig,
+  signOutProduct,
+} from "./session.js";
+
+export const AUTH_MESSAGES = {
+  loading: "Wczytywanie…",
+  unconfigured: "Strona logowania nie jest skonfigurowana.",
+  signedOut: "Zaloguj się, aby korzystać z konta.",
+  signedIn: "Sesja Supabase aktywna.",
+  signedOutSuccess: "Wylogowano. Zaloguj się ponownie.",
+  missing: "Podaj adres e-mail i hasło.",
+  invalidCredentials: "Nieprawidłowy adres e-mail lub hasło.",
+  unconfirmed: "Potwierdź adres e-mail, aby się zalogować.",
+  rateLimit: "Zbyt wiele prób. Odczekaj chwilę i spróbuj ponownie.",
+  network: "Brak połączenia z usługą logowania. Spróbuj ponownie.",
+  generic: "Nie udało się zalogować. Spróbuj ponownie.",
+};
+
+// Map SDK errors to short Polish messages; never echo the error body, the
+// password or a token back to the page.
+export function authErrorMessage(error) {
+  const code = String(error?.code ?? error?.error_code ?? "");
+  const status = Number(error?.status ?? 0);
+  const message = String(error?.message ?? "").toLowerCase();
+  if (code === "invalid_credentials" || message.includes("invalid login credentials")) {
+    return AUTH_MESSAGES.invalidCredentials;
+  }
+  if (code === "email_not_confirmed" || message.includes("email not confirmed")) {
+    return AUTH_MESSAGES.unconfirmed;
+  }
+  if (code.includes("rate_limit") || status === 429) return AUTH_MESSAGES.rateLimit;
+  if (status >= 500 || message.includes("fetch")) return AUTH_MESSAGES.network;
+  return AUTH_MESSAGES.generic;
+}
+
+export async function mountAuthPage({ document, pageUrl, sdk, storage, fetchImpl, now = Date.now }) {
+  const get = (id) => document.getElementById(id) ?? null;
+  const root = get("auth-root");
+  const status = get("auth-status");
+  const form = get("signin-form");
+  const emailInput = get("signin-email");
+  const passwordInput = get("signin-password");
+  const submit = get("signin-submit");
+  const formError = get("signin-error");
+  const sessionView = get("session-view");
+  const sessionEmail = get("session-email");
+  const signOutButton = get("signout-button");
+
+  const setStatus = (message, state) => {
+    if (status) status.textContent = message;
+    if (root) root.dataset.state = state;
+  };
+  const setError = (message) => {
+    if (formError) formError.textContent = message;
+  };
+  const setHidden = (node, hidden) => {
+    if (node) node.hidden = hidden;
+  };
+  const setDisabled = (node, disabled) => {
+    if (node) node.disabled = disabled;
+  };
+  const showSignedIn = (session) => {
+    setHidden(form, true);
+    setHidden(sessionView, false);
+    if (sessionEmail) sessionEmail.textContent = session?.user?.email || session?.user?.id || "";
+    setStatus(AUTH_MESSAGES.signedIn, "signed-in");
+  };
+  const showSignedOut = (message) => {
+    setHidden(sessionView, true);
+    setHidden(form, false);
+    setStatus(message, "signed-out");
+  };
+
+  setStatus(AUTH_MESSAGES.loading, "loading");
+
+  let config = null;
+  try {
+    const response = await fetchImpl(new URL("config.json", pageUrl).href, {
+      cache: "no-store",
+      credentials: "omit",
+      redirect: "error",
+    });
+    if (response?.ok) config = parseAuthConfig(await response.json());
+  } catch {
+    config = null;
+  }
+  if (!config) {
+    setStatus(AUTH_MESSAGES.unconfigured, "unconfigured");
+    return null;
+  }
+
+  let client;
+  try {
+    client = createProductAuthClient({ sdk, config, storage, fetchImpl });
+  } catch {
+    setStatus(AUTH_MESSAGES.unconfigured, "unconfigured");
+    return null;
+  }
+
+  let busy = false;
+
+  form?.addEventListener?.("submit", async (event) => {
+    event?.preventDefault?.();
+    if (busy) return;
+    setError("");
+    const email = String(emailInput?.value ?? "").trim();
+    const password = String(passwordInput?.value ?? "");
+    // Drop the password from the DOM as soon as it has been read.
+    if (passwordInput) passwordInput.value = "";
+    if (!email || !password) {
+      setError(AUTH_MESSAGES.missing);
+      return;
+    }
+    busy = true;
+    setDisabled(submit, true);
+    try {
+      const { data, error } = await client.auth.signInWithPassword({ email, password });
+      if (error || !data?.session) {
+        setError(authErrorMessage(error));
+        return;
+      }
+      showSignedIn(data.session);
+    } catch {
+      setError(AUTH_MESSAGES.generic);
+    } finally {
+      busy = false;
+      setDisabled(submit, false);
+    }
+  });
+
+  signOutButton?.addEventListener?.("click", async () => {
+    if (busy) return;
+    busy = true;
+    setDisabled(signOutButton, true);
+    try {
+      await signOutProduct(client, storage);
+      setError("");
+      showSignedOut(AUTH_MESSAGES.signedOutSuccess);
+    } finally {
+      busy = false;
+      setDisabled(signOutButton, false);
+    }
+  });
+
+  try {
+    const { session } = await ensureProductSession(client, { storage, now });
+    if (session) showSignedIn(session);
+    else showSignedOut(AUTH_MESSAGES.signedOut);
+  } catch {
+    showSignedOut(AUTH_MESSAGES.signedOut);
+  }
+  return client;
+}
+
+if (typeof document !== "undefined" && typeof window !== "undefined") {
+  mountAuthPage({
+    document,
+    pageUrl: new URL(window.location.href),
+    sdk: window.supabase,
+    storage: window.localStorage,
+    fetchImpl: window.fetch.bind(window),
+  }).catch(() => {});
+}

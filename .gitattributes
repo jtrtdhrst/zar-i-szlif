@@ -1,0 +1,4 @@
+# Vendored official SDK builds keep their published bytes (see
+# app/web/public/auth/vendor/README.md); do not flag the minified build's
+# trailing whitespace in `git diff --check`.
+app/web/public/auth/vendor/** whitespace=-blank-at-eol

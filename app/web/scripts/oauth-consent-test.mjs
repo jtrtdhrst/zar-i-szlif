@@ -5,16 +5,8 @@ import { readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { createClient } from "@supabase/supabase-js";
 import { mountConsent } from "../public/oauth/consent/consent.js";
-import {
-  describeScope,
-  parseAnonKey,
-  parseAuthorizationId,
-  parseSupabaseOrigin,
-  PRODUCT_SUPABASE_PROJECT_REF,
-  safeRedirectTarget,
-  scopeList,
-  SUPABASE_SESSION_KEY,
-} from "../public/oauth/consent/consent-core.js";
+import { describeScope, parseAuthorizationId, safeRedirectTarget, scopeList } from "../public/oauth/consent/consent-core.js";
+import { PRODUCT_SUPABASE_PROJECT_REF, SUPABASE_SESSION_KEY } from "../public/auth/session.js";
 
 const NOW = 1_800_000_000_000;
 const NOW_SECONDS = NOW / 1000;
@@ -336,7 +328,7 @@ test("the vendored browser bundle is the pinned installed SDK", async () => {
   const packageRoot = dirname(packageJsonPath);
   const { version } = JSON.parse(await readFile(packageJsonPath, "utf8"));
   const installed = await readFile(join(packageRoot, "dist/umd/supabase.js"));
-  const vendored = await readFile(new URL("../public/oauth/consent/vendor/supabase.js", import.meta.url));
+  const vendored = await readFile(new URL("../public/auth/vendor/supabase-js-2.120.1.js", import.meta.url));
   assert.deepEqual(vendored, installed);
   const appPackage = JSON.parse(await readFile(new URL("../../package.json", import.meta.url), "utf8"));
   assert.equal(appPackage.devDependencies["@supabase/supabase-js"], version);
@@ -345,7 +337,7 @@ test("the vendored browser bundle is the pinned installed SDK", async () => {
 test("shipped consent assets stay inert and same-origin", async () => {
   const html = await readFile(new URL("../public/oauth/consent/index.html", import.meta.url), "utf8");
   assert.equal((html.match(/<script/g) ?? []).length, 2);
-  assert.match(html, /<script src="\.\/vendor\/supabase\.js"><\/script>/);
+  assert.match(html, /<script src="\/auth\/vendor\/supabase-js-2\.120\.1\.js"><\/script>/);
   assert.match(html, /<script type="module" src="\.\/consent\.js"><\/script>/);
   assert.doesNotMatch(html, /https?:\/\//i);
   const config = JSON.parse(await readFile(new URL("../public/oauth/consent/config.json", import.meta.url), "utf8"));
@@ -353,15 +345,6 @@ test("shipped consent assets stay inert and same-origin", async () => {
 });
 
 test("core parsing and redirect rules", () => {
-  assert.equal(parseSupabaseOrigin("https://supabase.example.test/"), "https://supabase.example.test");
-  assert.equal(parseSupabaseOrigin("http://localhost:54321"), "http://localhost:54321");
-  assert.equal(parseSupabaseOrigin("http://supabase.example.test"), null);
-  assert.equal(parseSupabaseOrigin("https://supabase.example.test/auth/v1"), null);
-  assert.equal(parseSupabaseOrigin("https://user:pass@supabase.example.test"), null);
-  assert.equal(parseSupabaseOrigin("not a url"), null);
-  assert.equal(parseAnonKey("anon-key"), "anon-key");
-  assert.equal(parseAnonKey("  "), null);
-  assert.equal(parseAnonKey("sb_secret_key"), null);
   assert.equal(parseAuthorizationId(AUTHORIZATION_ID), AUTHORIZATION_ID);
   assert.equal(parseAuthorizationId("short"), "short");
   assert.equal(parseAuthorizationId("has space"), null);
