@@ -3,19 +3,21 @@ import assert from "node:assert/strict";
 import {
   IMPORT_LINKS_KEY,
   LOCAL_DRAFT_KEY,
-  PRODUCT_SUPABASE_PROJECT_REF,
-  SUPABASE_SESSION_KEY,
   createIdempotencyKey,
   createTaskClient,
   importDraftTask,
   importLinksForOwner,
   localDraftTasks,
   readImportLinks,
-  readSupabaseSession,
   renderTaskRow,
   taskFingerprint,
   undoDraftImport,
 } from "../src/personal-tasks.js";
+import {
+  PRODUCT_SUPABASE_PROJECT_REF,
+  SUPABASE_SESSION_KEY,
+  readProductSession,
+} from "../public/auth/session.js";
 
 const PROJECT_KEY = SUPABASE_SESSION_KEY;
 
@@ -108,15 +110,15 @@ function taskServer() {
 
 test("reads only the Product Supabase project session, never Google or another project", () => {
   assert.equal(PRODUCT_SUPABASE_PROJECT_REF, "r2gnunvpkqwmuew1tupbf7lx");
-  assert.equal(readSupabaseSession(memoryStorage({ "google-token": JSON.stringify({ access_token: "google" }) })), null);
-  assert.equal(readSupabaseSession(memoryStorage({
+  assert.equal(readProductSession(memoryStorage({ "google-token": JSON.stringify({ access_token: "google" }) })), null);
+  assert.equal(readProductSession(memoryStorage({
     "sb-other-project-auth-token": JSON.stringify({ access_token: "other", user: { id: "user-other" } }),
   })), null);
   const storage = memoryStorage({
     "sb-other-project-auth-token": JSON.stringify({ access_token: "other", user: { id: "user-other" } }),
     [PROJECT_KEY]: JSON.stringify({ access_token: "supabase-token", expires_at: 4102444800, user: { id: "user-a", email: "a@example.com" } }),
   });
-  const session = readSupabaseSession(storage);
+  const session = readProductSession(storage);
   assert.equal(session.accessToken, "supabase-token");
   assert.equal(session.userId, "user-a");
   assert.equal(session.email, "a@example.com");
@@ -128,7 +130,7 @@ test("returns the Product session as expired instead of borrowing another projec
     [PROJECT_KEY]: JSON.stringify({ access_token: "old", expires_at: 1, user: { id: "old" } }),
     "sb-other-project-auth-token": JSON.stringify({ access_token: "new", expires_at: 4102444800, user: { id: "new" } }),
   });
-  const session = readSupabaseSession(storage);
+  const session = readProductSession(storage);
   assert.equal(session.userId, "old");
   assert.equal(session.expired, true);
 });

@@ -1,11 +1,11 @@
+import { readProductSession } from "../public/auth/session.js";
+
 // Personal tasks in Product Web: the same owner-scoped /api/tasks service used by
 // the product MCP. The browser brings the existing Supabase session; this module
 // never creates a second account system and never uploads a local draft silently.
 export const PERSONAL_TASKS_API = "https://mcp.zariszlif.pl/api/tasks";
 export const LOCAL_DRAFT_KEY = "kompas-zbiorek-draft-v1";
 export const IMPORT_LINKS_KEY = "kompas-personal-task-imports-v1";
-export const PRODUCT_SUPABASE_PROJECT_REF = "r2gnunvpkqwmuew1tupbf7lx";
-export const SUPABASE_SESSION_KEY = `sb-${PRODUCT_SUPABASE_PROJECT_REF}-auth-token`;
 export const TASK_STATUSES = ["open", "in_progress", "done", "archived"];
 
 export class TaskApiError extends Error {
@@ -28,36 +28,9 @@ export function escapeHtml(value) {
     .replace(/'/g, "&#39;");
 }
 
-// Supabase JS stores the session under sb-<project-ref>-auth-token. Read only the
-// Product project's key: a Google token or another Supabase project's session is
-// not a product session for the fixed /api/tasks endpoint.
-export function readSupabaseSession(storage, now = Date.now()) {
-  if (!storage || typeof storage.getItem !== "function") return null;
-  let parsed;
-  try {
-    parsed = JSON.parse(storage.getItem(SUPABASE_SESSION_KEY));
-  } catch {
-    return null;
-  }
-  const session = Array.isArray(parsed)
-    ? { access_token: parsed[0], expires_at: parsed[2], user: parsed[3] }
-    : parsed?.currentSession || parsed;
-  const accessToken = typeof session?.access_token === "string" ? session.access_token : "";
-  if (!accessToken) return null;
-  const expiresAt = Number(session.expires_at || 0);
-  return {
-    accessToken,
-    expiresAt,
-    expired: expiresAt > 0 && expiresAt * 1000 <= now,
-    userId: String(session.user?.id || ""),
-    email: String(session.user?.email || ""),
-    storageKey: SUPABASE_SESSION_KEY,
-  };
-}
-
 export function sessionKey(session) {
   if (!session) return "";
-  return `${session.userId}|${session.email}|${session.expiresAt}`;
+  return `${session.userId}|${session.email}|${session.expiresAtMs || session.expiresAt || ""}`;
 }
 
 export function sessionLabel(session) {
@@ -129,7 +102,7 @@ export function createTaskClient(options = {}) {
   const now = options.now || Date.now;
 
   const request = async (method, suffix = "", body) => {
-    const session = readSupabaseSession(storage, now());
+    const session = readProductSession(storage, now());
     if (!session) {
       throw new TaskApiError("Brak sesji Supabase. Zaloguj się w panelu.", {
         code: "auth_missing",
@@ -372,7 +345,7 @@ const panelState = {
 let activePanel = null;
 
 function currentSession() {
-  return readSupabaseSession(globalThis.localStorage);
+  return readProductSession(globalThis.localStorage);
 }
 
 function resetForSession() {
@@ -415,7 +388,7 @@ function panelHtml() {
   }).join("");
   return `<section class="dashboard-card personal-tasks-card" aria-labelledby="personal-tasks-title">
     <div class="todo-heading"><div><p class="dashboard-kicker">Konto</p><h2 id="personal-tasks-title">Zadania osobiste</h2></div><div class="pt-heading-actions"><button type="button" class="pt-button secondary" data-pt-action="toggle-archived"${panelState.busy ? " disabled" : ""}>${panelState.showArchived ? "Pokaż aktywne" : "Pokaż zarchiwizowane"}</button><button type="button" class="pt-button secondary" data-pt-action="refresh"${panelState.busy ? " disabled" : ""}>Odśwież</button></div></div>
-    <p class="pt-session ${sessionOk ? "is-ok" : "is-off"}">${escapeHtml(sessionLabel(session))}</p>
+    <p class="pt-session ${sessionOk ? "is-ok" : "is-off"}">${escapeHtml(sessionLabel(session))}${sessionOk ? "" : ' <a href="/auth/">Zaloguj się</a>'}</p>
     ${panelState.error ? `<div class="pt-error" role="alert"><span>${escapeHtml(panelState.error)}</span><button type="button" class="pt-button secondary" data-pt-action="refresh">Odśwież</button></div>` : ""}
     <form class="pt-create" data-pt-form="create">
       <label><span class="sr-only">Nowe zadanie osobiste</span><input data-pt-create-title value="${escapeHtml(panelState.createTitle)}" placeholder="Nowe zadanie osobiste"${disabled}/></label>
