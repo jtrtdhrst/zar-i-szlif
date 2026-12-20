@@ -67,7 +67,7 @@ silently change what the model is locked to.
 ## Image build
 
 - Context: `ops/mascot-worker/` only. Dockerfile location: `/Dockerfile` relative to that context. The previous `scripts/` import paths remain compatibility shims.
-- Coolify watch paths (repository-root relative) are limited to the real build inputs by `ops/coolify/product-mascot-worker-watch-paths.json`: this Dockerfile, the two runtime scripts and `reference-pins.json`. `README.md`, docs, tests and other service roots never change the image, so they must not trigger a production rebuild. Applying the manifest to the live application is COO's release step with readback and rollback.
+- Coolify watch paths (repository-root relative) are limited to the real build inputs by `ops/coolify/product-mascot-worker-watch-paths.json`: this Dockerfile, the two runtime scripts and `reference-pins.json`. `README.md`, docs, tests and other service roots never change the image, so they must not trigger a production rebuild. The applied value was read back by the operator on 2026-12-20; the delivery record and the retained `ops/mascot-worker/**` rollback history are in `ops/coolify/product-service-delivery.json`. Coolify settings remain COO-owned.
 - No package manager step: both scripts use Node's standard library only, so the
   image has no dependency graph to drift from a lockfile.
 - The image runs as uid 10001, exposes `8080`, and carries a `/healthz`
