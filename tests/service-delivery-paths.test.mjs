@@ -142,7 +142,8 @@ test('Mascot OCI lane is dispatch-only after the no-consumer audit', () => {
   assert.equal(mascot.artifact_workflow_automatic, false);
   assert.equal(mascot.artifact_workflow, '.github/workflows/product-mascot-owned-image.yml');
   assert.match(mascot.artifact_workflow_role, /dispatch-only/);
-  assert.match(mascot.rollback, /local Coolify image/);
+  assert.match(mascot.rollback, /No verified rollback image/);
+  assert.equal(mascot.rollback_evidence.status, 'UNAVAILABLE');
 
   // Production remains the native Coolify Git build; no second delivery path.
   assert.equal(mascot.delivery, 'git');
