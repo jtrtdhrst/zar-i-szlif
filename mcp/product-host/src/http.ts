@@ -75,7 +75,8 @@ function sendJson(
 
 function protectedResourceMetadata(config: Config): Record<string, unknown> {
   return {
-    resource: `${config.publicOrigin}/mcp`,
+    // The same identifier OAuth tokens must be audience-bound to.
+    resource: config.resourceAudience,
     // Client-visible origin on purpose: the internal Supabase service URL is
     // not resolvable by any MCP client.
     authorization_servers: [`${config.supabasePublicUrl}/auth/v1`],

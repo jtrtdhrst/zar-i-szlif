@@ -109,8 +109,8 @@ product API for the application, not a second data path. Invalid input is `400`
 `expectedVersion` is `409 {error:"version_conflict", current_version}`. Error bodies never
 carry database text or task content.
 
-Missing, malformed, expired, forged, `alg:none`, non-HS256 or wrong-`aud` token on
-`POST /mcp` ⇒ `401` with
+Missing, malformed, expired, forged, `alg:none`, non-HS256, wrong-`aud` or unapproved
+OAuth-`client_id` token on `POST /mcp` ⇒ `401` with
 
 ```
 WWW-Authenticate: Bearer resource_metadata="<MCP_PUBLIC_ORIGIN>/.well-known/oauth-protected-resource"
@@ -145,6 +145,47 @@ explicit owner authorization. When `SUPABASE_JWT_ISSUER` is pinned it must match
 `iss` claim Supabase issues (normally `<SUPABASE_PUBLIC_URL>/auth/v1`, including scheme);
 an origin-only or `http://` value rejects every genuine token.
 
+### OAuth token binding
+
+Supabase OAuth access tokens carry a `client_id` claim; first-party browser sessions
+(password, OTP, Google, anonymous) do not. This service treats the presence of
+`client_id` as "OAuth token" and accepts it only when
+
+- `client_id` is exactly one of `MCP_OAUTH_CLIENT_IDS` (empty by default: no OAuth client
+  is trusted), and
+- `aud` contains `MCP_RESOURCE_AUDIENCE` exactly (default `<MCP_PUBLIC_ORIGIN>/mcp`, the
+  resource published in the metadata).
+
+A token minted for another OAuth client, or audienced for another resource, is `401` even
+when it is otherwise a genuine Supabase token. A bare RFC 8707 `resource` claim or a
+caller-supplied header/parameter is never accepted as proof; only the signed claims count.
+Tokens without `client_id` keep the previous behaviour on both `/mcp` and `/api/tasks`, so
+existing web sessions are unaffected.
+
+`authenticated` must remain the first `aud` entry: GoTrue compares the request audience
+with `aud[0]`, and PostgREST validates `aud` only when `jwt-aud` is configured. Appending
+the MCP resource preserves both.
+
+Supabase's token endpoint does not add a resource-specific audience by itself
+(`supabase/auth#2610`: RFC 8707 `resource` is ignored). Binding therefore needs the native
+custom access token hook, prepared here as a versioned proposal, **not applied**:
+
+- `migrations/proposals/20261220_oauth_mcp_resource_audience_hook.sql` — function
+  `public.product_mcp_access_token_hook` reads the database settings
+  `product.mcp_oauth_client_ids` and `product.mcp_resource_audience`, appends the resource
+  only for approved clients and leaves every other session untouched;
+- `..._rollback.sql` and `..._test.sql` (DO-block assertions; run in a disposable Postgres,
+  never the live database).
+
+Activation is shared-Auth configuration owned by the operator and needs explicit owner
+approval (coordinate with the OAuth consent/activation work): install the function, set
+both database settings, configure GoTrue's `[auth.hook.custom_access_token]` URI and
+restart Auth. The hook runs on every token issuance, so it must stay a no-op for
+non-approved clients; the proposal's test asserts that, plus audience order, refresh
+idempotency and untouched first-party sessions. A genuine OAuth exchange with PKCE against
+the installed Auth version and live positive/negative MCP calls with real OAuth clients are
+**not** covered by these tests and remain required before OAuth is production-ready.
+
 `GET /__release.json` is the runtime provenance readback, with the same canonical schema
 as Product Web:
 
@@ -171,6 +212,8 @@ no `SOURCE_COMMIT`, so provenance being unavailable must not take liveness down.
 | `SUPABASE_ANON_KEY`   | yes      | —                           | anon/publishable key (never the service-role key)           |
 | `SUPABASE_JWT_SECRET` | yes      | —                           | HS256 secret Supabase signs access tokens with              |
 | `SUPABASE_JWT_ISSUER` | no       | unset                       | when set, `iss` is pinned to this value                     |
+| `MCP_RESOURCE_AUDIENCE` | no     | `<MCP_PUBLIC_ORIGIN>/mcp`    | exact `aud` entry an OAuth token must carry; also the metadata `resource` |
+| `MCP_OAUTH_CLIENT_IDS` | no      | unset (none trusted)        | comma/whitespace separated OAuth client ids allowed to call this MCP |
 | `LOG_LEVEL`           | no       | `info`                      | `debug` \| `info` \| `warn` \| `error`                      |
 | `MCP_ENVIRONMENT`     | no       | `unknown`                   | deployment label echoed in `GET /health` and every tool response (max 64 chars, trimmed, blank ⇒ `unknown`); informational only |
 | `SOURCE_COMMIT`       | no       | unset                       | exact 40-hex Git commit supplied by Coolify for Git-backed deployments; published by `GET /__release.json`. Missing/invalid ⇒ that route is `503`, never a guessed revision |
@@ -339,7 +382,9 @@ database and `psql` is installed.
   verified with, not a substitute for the Coolify deployment record.
 - Runtime secrets (`SUPABASE_URL`, `SUPABASE_PUBLIC_URL` — or `API_EXTERNAL_URL` —
   `SUPABASE_ANON_KEY`, `SUPABASE_JWT_SECRET`, optionally `SUPABASE_JWT_ISSUER`) are
-  injected by Coolify. None of them are baked into the image. Staging example:
+  injected by Coolify. Optional OAuth binding settings `MCP_RESOURCE_AUDIENCE` and
+  `MCP_OAUTH_CLIENT_IDS` are environment configuration, not secrets. None of them are
+  baked into the image. Staging example:
   `SUPABASE_URL=http://api-gw-…:8000` (internal) plus
   `SUPABASE_PUBLIC_URL=https://supabase-staging.51.89.174.58.sslip.io` (what clients must
   use). With `NODE_ENV=production` the container exits at startup if no client-visible
