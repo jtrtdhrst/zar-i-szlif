@@ -1,13 +1,13 @@
 # Product service delivery paths
 
-Date: 2026-12-17. Scope: `jtrtdhrst/zar-i-szlif` Product services.
+Date: 2026-12-17. Mascot watch-path state updated 2026-12-20 from an operator readback. Scope: `jtrtdhrst/zar-i-szlif` Product services.
 
 The machine-readable contract is `ops/coolify/product-service-delivery.json`; build contexts remain in `ops/service-build-roots.json`. Each Coolify resource has one role: production delivery, a non-production candidate/canary/retained rollback, or no role. An image publish is not a production promotion.
 
 | Service | Production resource | Declared delivery | Evidence status |
 | --- | --- | --- | --- |
 | Product Web | `k0vwdsjazxguvgmh4qixjgxn` | Coolify Git watch paths (`ops/coolify/product-web-watch-paths.json`) | Public release readback verified; UUID owner-declared |
-| Product Mascot Worker | `e8rnh91jkim7cladg7lqdmfu` | Coolify Git watch paths (`ops/coolify/product-mascot-worker-watch-paths.json`; apply pending COO) | **UNVERIFIED**; private resource; GHCR artifact dispatch-only |
+| Product Mascot Worker | `e8rnh91jkim7cladg7lqdmfu` | Coolify Git watch paths (`ops/coolify/product-mascot-worker-watch-paths.json`; applied, operator readback) | **UNVERIFIED**; private resource; GHCR artifact dispatch-only |
 | Product MCP Host | `xevk2uwgf7lgbnflyvwkaoqp` | Coolify Git watch paths (`ops/coolify/product-mcp-host-watch-paths.json`) | Public release and negative auth verified; UUID/image attested; authenticated E2E **NOT_VERIFIED** |
 
 `xevk2uwgf7lgbnflyvwkaoqp` is the Git-backed production delivery path for Product MCP Host after the owner-authorized 2026-12-17 cutover. `z4ikllc2j5zvhjr2tyloovmg` is the retained image-backed rollback consumer and is no longer a production delivery path. `cs847jiwtuq5rlm8ntjeohgf` is the Product Web image canary and is never a production delivery path.
@@ -50,14 +50,21 @@ The contract records the 2026-12-17 cutover receipt:
 
 No source outside `ops/mascot-worker` is a build input: the Dockerfile copies only those three files, both scripts use Node's standard library only, and the `scripts/` paths are compatibility shims that import from `ops/mascot-worker`, never the reverse. The context has no `.dockerignore`; the repository-root `.dockerignore` is not read for a build whose context is the base directory `ops/mascot-worker`. `README.md`, docs, tests, the OCI artifact workflow and delivery metadata never change the image: under the previously declared `ops/mascot-worker/**` watch, the native matcher (`*` does not cross `/`, `**` does) selected `ops/mascot-worker/README.md`, so a docs-only commit rebuilt and redeployed production. Additions, deletions and both sides of a rename are evaluated, so a rename into or out of the watched set triggers on the watched side. `tests/mascot-worker-delivery.test.mjs` proves the exact input closure, the native matcher semantics and relevant/unrelated selection.
 
-The currently declared live value is `ops/mascot-worker/**`; no coding agent has read it back. Applying the manifest is COO's authorized release step: read back the exact current value, apply only the reviewed list through the existing scoped native Coolify mechanism where authorized, preserve `ops/mascot-worker/**` for rollback, and verify the next genuine affected push plus no unrelated production deployment. The reviewed settings are recorded in `ops/coolify/product-service-delivery.json` as `watch_application` with status `PENDING_COO_RELEASE`.
+The live application now matches this contract: an operator readback of the native Coolify application on 2026-12-20 (ZARI-597 completed) shows branch `main`, base directory `/ops/mascot-worker`, Dockerfile `/Dockerfile`, Auto Deploy on, and Watch Paths exactly the four entries above. This is operator evidence recorded by COO in `ops/coolify/product-service-delivery.json` (`watch_application.status: APPLIED_OPERATOR_READBACK`), not something a coding agent can read or verify: no Coolify credential is available to coding agents.
+
+How to verify, and what each surface proves:
+
+- **General > Build > Watch Paths** is the repository-root-relative include list the native matcher evaluates for a Git-backed deployment; **Advanced > Deployment > Auto Deploy** is the switch that lets the push webhook deploy when a changed path matches. A saved setting or a webhook delivery alone proves neither a match nor a deployment.
+- **Deployment Logs** show the webhook payload and the commit SHA that was built; that SHA must equal the intended push. The last successful webhook deployment, `6vymupl5w7u3grt8mtqr0mmj` at `328a03f14f4f41dd7cc6e4f568949ef4471f3a80`, predates this watch-path change, so it proves the old configuration only. The first genuine affected push after the change is the first proof of the applied setting, together with no unrelated production deployment.
+- **Runtime readiness**: the image exposes `/healthz` with a Docker `HEALTHCHECK`, but the private authenticated render, readiness and visual QA of the running service stay **UNVERIFIED** unless an independent operator readback proves them. A green Coolify deployment is not that proof.
+- **Rollback**: `ops/mascot-worker/**` is retained as `rollback_watch_paths` (rollback history); restoring it widens rebuild triggers again, including docs-only commits. The deployment rollback is the previous local Coolify image `sha256:31e8019f…` recorded in the Mascot artifact lane. Coolify settings remain COO-owned.
 
 ## Evidence boundary
 
 - Product Web production readback served `ed32d97be5bde8fcb324ee893839d3b7de63ac4d` from `https://panel.zariszlif.pl/__release.json`, matching `main` when observed. `/healthz` returned `ok`. This proves the public Web consumer, not that UUID `k0vwdsjazxguvgmh4qixjgxn` is the resource behind it.
 - Product MCP Host `https://mcp.zariszlif.pl/health` returned `{"ok":true,"name":"zar-i-szlif-product-host-mcp","version":"0.1.1","environment":"production"}`, and `https://mcp.zariszlif.pl/__release.json` returned `{"commit":"164c8c67644731ee78578dd973b20add10773d6a","source":"jtrtdhrst/zar-i-szlif"}`, matching `main` at observation. Anonymous and invalid-bearer MCP `initialize` returned 401, `GET /mcp` returned 405 and protected-resource metadata returned 200. Authenticated MCP E2E is **NOT_VERIFIED**: no legitimate Supabase session was available, so no live authenticated PASS is recorded.
 - The running image digest `sha256:46af07cb…`, the seven runtime environment values, UUID/alias ownership and the HOLD readback are operator/COO-attested only: the scoped COO Coolify credential returns 404 for both application UUIDs. The retained old image `sha256:04090dc2…` and the saved Caddy route are likewise operator-attested, not independently verified.
-- Product Mascot Worker is private and has no public readback. Its Coolify watch-path value is declared in ZARI-597, not independently read back: no Coolify readback credential is available to coding agents. The GHCR consumer audit, the running image digest and the local rollback image are operator-attested, not independently verified from this checkout.
+- Product Mascot Worker is private and has no public readback. Its Coolify Watch Paths and Auto Deploy values were read back by the operator on 2026-12-20, but no Coolify credential is available to coding agents: the readback is operator evidence, not independent verification. The GHCR consumer audit, the running image digest and the local rollback image are operator-attested, not independently verified from this checkout.
 - Coolify configuration is intentionally unavailable to coding agents. The production UUIDs and Git/image delivery modes are owner-declared in ZARI-559; the public Web and MCP release readbacks are independently verified, and the MCP UUID binding is attested.
 - `panel.zariszlif.pl` was unchanged by the MCP Host cutover.
 

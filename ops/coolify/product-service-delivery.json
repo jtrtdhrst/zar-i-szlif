@@ -36,16 +36,21 @@
       "delivery": "git",
       "watch_manifest": "ops/coolify/product-mascot-worker-watch-paths.json",
       "watch_application": {
-        "status": "PENDING_COO_RELEASE",
-        "declared_current_watch_paths": [
-          "ops/mascot-worker/**"
+        "status": "APPLIED_OPERATOR_READBACK",
+        "readback_at": "2026-12-20",
+        "auto_deploy": true,
+        "applied_watch_paths": [
+          "ops/mascot-worker/Dockerfile",
+          "ops/mascot-worker/mascot-factory.mjs",
+          "ops/mascot-worker/mascot-factory-service.mjs",
+          "ops/mascot-worker/reference-pins.json"
         ],
-        "current_evidence": "Declared in ZARI-597; a coding agent cannot read the Coolify application, so this is not an independent readback.",
+        "current_evidence": "Operator readback of the native Coolify application on 2026-12-20 (ZARI-597 completed): GitHub App on branch main, base directory /ops/mascot-worker, Dockerfile /Dockerfile, Auto Deploy on, and Watch Paths exactly the four entries of ops/coolify/product-mascot-worker-watch-paths.json. Operator evidence only: coding agents have no Coolify readback credential, so this is not independently verifiable from the checkout.",
         "rollback_watch_paths": [
           "ops/mascot-worker/**"
         ],
         "owner": "COO",
-        "requirement": "After protected merge, apply the reviewed manifest through the existing scoped native Coolify mechanism only where authorized, read back the exact watch paths, preserve the prior value for rollback and verify no unrelated production deployment."
+        "requirement": "Any further change repeats the COO-authorized readback/apply discipline: read back the exact current value, apply only a reviewed list, preserve the prior value for rollback and verify the next genuine affected push deploys while unrelated changes do not. The previous ops/mascot-worker/** value stays recorded as rollback history."
       },
       "post_merge_image_workflow": null,
       "artifact_workflow": ".github/workflows/product-mascot-owned-image.yml",

@@ -134,12 +134,22 @@ test('Mascot Worker watch contract targets the declared Git application on main'
   assert.match(service.rollback, /local Coolify image/);
   assert.ok(existsSync(resolve(repo, service.artifact_workflow)));
 
-  // Applying the reviewed list to the live application is COO's release
-  // step; the prior value is preserved for rollback.
-  assert.equal(service.watch_application.status, 'PENDING_COO_RELEASE');
-  assert.deepEqual(service.watch_application.declared_current_watch_paths, [`${CONTEXT}/**`]);
-  assert.deepEqual(service.watch_application.rollback_watch_paths, [`${CONTEXT}/**`]);
-  assert.equal(service.watch_application.owner, 'COO');
+  // The operator read the applied value back on 2026-12-20; the prior broad
+  // value is preserved for rollback. Coding agents cannot read Coolify, so
+  // this stays operator evidence, never an independent verification.
+  const applied = service.watch_application;
+  assert.equal(applied.status, 'APPLIED_OPERATOR_READBACK');
+  assert.equal(applied.readback_at, '2026-12-20');
+  assert.equal(applied.auto_deploy, true);
+  assert.deepEqual(applied.applied_watch_paths, watch.watch_paths);
+  assert.deepEqual(applied.rollback_watch_paths, [`${CONTEXT}/**`]);
+  assert.notDeepEqual(applied.rollback_watch_paths, applied.applied_watch_paths);
+  assert.equal(applied.owner, 'COO');
+  assert.match(applied.current_evidence, /2026-12-20/);
+  assert.match(applied.current_evidence, /Auto Deploy on/);
+  assert.match(applied.current_evidence, /Operator evidence only/);
+  assert.match(applied.current_evidence, /no Coolify readback credential/);
+  assert.match(applied.requirement, /rollback history/);
 });
 
 test('watch paths are exactly the Dockerfile build inputs', () => {
