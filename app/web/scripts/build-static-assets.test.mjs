@@ -1,10 +1,18 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFile, readdir } from "node:fs/promises";
+import { execFile } from "node:child_process";
+import { cp, mkdtemp, readFile, readdir, rm } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, sep } from "node:path";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import "./personal-tasks.test.mjs";
 
+const run = promisify(execFile);
 const source = new URL("../public/", import.meta.url);
 const output = new URL("../dist/", import.meta.url);
+const generatedConfigs = new Set(["auth/config.json", "oauth/consent/config.json"]);
 
 async function listPublicFiles(directory, prefix = "") {
   const entries = await readdir(directory, { withFileTypes: true });
@@ -21,7 +29,7 @@ async function listPublicFiles(directory, prefix = "") {
   return files;
 }
 
-test("static builder copies all public files byte-for-byte", async () => {
+test("static builder copies all other public files byte-for-byte", async () => {
   const files = await listPublicFiles(source);
   assert.ok(files.includes("kompas-logo.png"));
   assert.ok(files.includes("__delivery-e2e.json"));
@@ -29,9 +37,17 @@ test("static builder copies all public files byte-for-byte", async () => {
   assert.ok(files.includes("auth/index.html"));
   assert.ok(files.includes("auth/vendor/supabase-js-2.120.1.js"));
   for (const file of files) {
+    if (generatedConfigs.has(file)) continue;
     const expected = await readFile(new URL(file, source));
     const actual = await readFile(new URL(file, output));
     assert.deepEqual(actual, expected, `Public asset not in dist: ${file}`);
+  }
+});
+
+test("generated auth configs stay fail-closed without build inputs", async () => {
+  for (const file of generatedConfigs) {
+    const config = JSON.parse(await readFile(new URL(file, output), "utf8"));
+    assert.deepEqual(config, { supabaseUrl: "", supabaseAnonKey: "" }, file);
   }
 });
 
@@ -47,4 +63,117 @@ test("concatenated application bundle is one parseable classic script", async ()
   const script = /<script>([\s\S]*)<\/script>/.exec(html)?.[1];
   assert.ok(script, "the build must inline one application script");
   assert.doesNotThrow(() => new Function(script));
+});
+
+// ---- Product Supabase public configuration build input ----------------------
+
+const productEnv = ["PRODUCT_SUPABASE_URL", "PRODUCT_SUPABASE_PUBLISHABLE_KEY"];
+
+function fixtureJwt(payload) {
+  const part = (value) => Buffer.from(JSON.stringify(value)).toString("base64url");
+  return `${part({ alg: "HS256", typ: "JWT" })}.${part(payload)}.signature`;
+}
+
+// Mirrors the Docker layout: cwd is the app root, web/ is its child and the
+// shared registry is a sibling (../registry).
+async function makeBuildWorkspace() {
+  const workspace = await mkdtemp(join(tmpdir(), "product-web-config-"));
+  await cp(fileURLToPath(new URL("../", import.meta.url)), join(workspace, "app/web"), {
+    recursive: true,
+    filter: (path) => !path.split(sep).includes("dist"),
+  });
+  await cp(fileURLToPath(new URL("../../../registry/kompas", import.meta.url)), join(workspace, "registry/kompas"), {
+    recursive: true,
+  });
+  return workspace;
+}
+
+async function runBuild(workspace, fixture = {}) {
+  const env = { ...process.env };
+  for (const name of productEnv) delete env[name];
+  Object.assign(env, fixture);
+  try {
+    const { stdout, stderr } = await run(process.execPath, ["web/scripts/build-static.mjs"], {
+      cwd: join(workspace, "app"),
+      env,
+    });
+    return { code: 0, output: stdout + stderr };
+  } catch (error) {
+    return { code: error.code, output: `${error.stdout ?? ""}${error.stderr ?? ""}` };
+  }
+}
+
+async function readBuiltConfig(workspace) {
+  const read = async (path) => JSON.parse(await readFile(join(workspace, "app/web/dist", path), "utf8"));
+  return { auth: await read("auth/config.json"), consent: await read("oauth/consent/config.json") };
+}
+
+const emptyConfig = { supabaseUrl: "", supabaseAnonKey: "" };
+
+test("build renders one validated public Supabase configuration to both pages", async (t) => {
+  const workspace = await makeBuildWorkspace();
+  t.after(() => rm(workspace, { recursive: true, force: true }));
+
+  const inert = await runBuild(workspace);
+  assert.equal(inert.code, 0, inert.output);
+  assert.deepEqual(await readBuiltConfig(workspace), { auth: emptyConfig, consent: emptyConfig });
+
+  const configured = await runBuild(workspace, {
+    PRODUCT_SUPABASE_URL: "https://fixture.supabase.test/",
+    PRODUCT_SUPABASE_PUBLISHABLE_KEY: "sb_publishable_fixture",
+  });
+  assert.equal(configured.code, 0, configured.output);
+  const expected = { supabaseUrl: "https://fixture.supabase.test", supabaseAnonKey: "sb_publishable_fixture" };
+  assert.deepEqual(await readBuiltConfig(workspace), { auth: expected, consent: expected });
+  assert.ok(existsSync(join(workspace, "app/web/dist/index.html")), "the app shell is still built");
+  assert.ok(existsSync(join(workspace, "app/web/dist/oauth/consent/index.html")), "the consent page is still built");
+
+  const loopback = await runBuild(workspace, {
+    PRODUCT_SUPABASE_URL: "http://127.0.0.1:54321",
+    PRODUCT_SUPABASE_PUBLISHABLE_KEY: "sb_publishable_fixture",
+  });
+  assert.equal(loopback.code, 0, loopback.output);
+  assert.equal((await readBuiltConfig(workspace)).auth.supabaseUrl, "http://127.0.0.1:54321");
+});
+
+test("build rejects partial, unsafe or secret configuration without leaking it", async (t) => {
+  const workspace = await makeBuildWorkspace();
+  t.after(() => rm(workspace, { recursive: true, force: true }));
+  const url = "https://fixture.supabase.test";
+  const key = "sb_publishable_fixture";
+  const cases = [
+    ["missing key", { PRODUCT_SUPABASE_URL: url }],
+    ["missing url", { PRODUCT_SUPABASE_PUBLISHABLE_KEY: key }],
+    ["plain http origin", { PRODUCT_SUPABASE_URL: "http://fixture.supabase.test", PRODUCT_SUPABASE_PUBLISHABLE_KEY: key }],
+    ["origin credentials", { PRODUCT_SUPABASE_URL: "https://user:pass@fixture.supabase.test", PRODUCT_SUPABASE_PUBLISHABLE_KEY: key }],
+    ["invalid origin", { PRODUCT_SUPABASE_URL: "javascript:alert(1)", PRODUCT_SUPABASE_PUBLISHABLE_KEY: key }],
+    ["secret key", { PRODUCT_SUPABASE_URL: url, PRODUCT_SUPABASE_PUBLISHABLE_KEY: "sb_secret_fixture" }],
+    ["service-role key", { PRODUCT_SUPABASE_URL: url, PRODUCT_SUPABASE_PUBLISHABLE_KEY: fixtureJwt({ role: "service_role" }) }],
+    ["blank key", { PRODUCT_SUPABASE_URL: url, PRODUCT_SUPABASE_PUBLISHABLE_KEY: "   " }],
+  ];
+  for (const [name, fixture] of cases) {
+    const result = await runBuild(workspace, fixture);
+    assert.notEqual(result.code, 0, `${name} must fail the build`);
+    for (const value of Object.values(fixture)) {
+      if (value.trim() === "") continue;
+      assert.ok(!result.output.includes(value), `${name} leaked its input into the build output`);
+    }
+    assert.deepEqual(await readBuiltConfig(workspace), { auth: emptyConfig, consent: emptyConfig }, `${name} left a rendered config`);
+  }
+});
+
+test("Docker build arguments for the public auth configuration are inert by default", async () => {
+  const dockerfiles = ["../Dockerfile", "../../../ops/coolify/Dockerfile"];
+  for (const path of dockerfiles) {
+    const sourceText = await readFile(new URL(path, import.meta.url), "utf8");
+    assert.match(sourceText, /^ARG PRODUCT_SUPABASE_URL=""$/m, path);
+    assert.match(sourceText, /^ARG PRODUCT_SUPABASE_PUBLISHABLE_KEY=""$/m, path);
+    assert.doesNotMatch(sourceText, /^ENV PRODUCT_SUPABASE_/m, `${path} must not persist the values into the image`);
+    const buildAt = Math.max(
+      sourceText.search(/^RUN node web\/scripts\/build-static\.mjs/m),
+      sourceText.search(/^RUN npm --prefix app run build/m)
+    );
+    assert.ok(buildAt > 0, `${path} must run the static build`);
+    assert.ok(sourceText.indexOf("ARG PRODUCT_SUPABASE_URL") < buildAt, `${path} must declare the arguments before the build`);
+  }
 });

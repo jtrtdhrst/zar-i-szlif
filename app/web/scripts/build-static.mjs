@@ -1,4 +1,5 @@
 import { cp, lstat, mkdir, readFile, writeFile } from "node:fs/promises";
+import { parseAuthConfig } from "../public/auth/session.js";
 await mkdir("web/dist", { recursive: true });
 const runtimeParts = [
   "../registry/kompas/ui/kompas-button.js",
@@ -38,3 +39,23 @@ await cp("web/public", "web/dist", {
     return true;
   }
 });
+// The public Supabase client configuration is baked into the two static pages.
+// The build arguments default to empty, which keeps both pages fail-closed.
+// Partial, invalid, non-HTTPS (except loopback), secret or service-role values
+// fail the build; the values are never echoed in the error.
+const supabaseUrl = process.env.PRODUCT_SUPABASE_URL ?? "";
+const supabasePublishableKey = process.env.PRODUCT_SUPABASE_PUBLISHABLE_KEY ?? "";
+const configured = supabaseUrl !== "" || supabasePublishableKey !== "";
+const authConfig = parseAuthConfig({ supabaseUrl, supabaseAnonKey: supabasePublishableKey });
+if (configured && !authConfig) {
+  throw new Error(
+    "Invalid Product Supabase public configuration: PRODUCT_SUPABASE_URL must be an HTTPS origin (HTTP only for loopback) and PRODUCT_SUPABASE_PUBLISHABLE_KEY a publishable key, never a secret or service-role key"
+  );
+}
+// Always render from the build arguments so a value committed into public/
+// can never reach the artifact without passing the validation above.
+const renderedConfig = `${JSON.stringify(authConfig ?? { supabaseUrl: "", supabaseAnonKey: "" })}\n`;
+await Promise.all([
+  writeFile("web/dist/auth/config.json", renderedConfig),
+  writeFile("web/dist/oauth/consent/config.json", renderedConfig)
+]);

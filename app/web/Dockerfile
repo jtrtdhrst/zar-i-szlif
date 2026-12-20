@@ -6,6 +6,11 @@ FROM node:24-bookworm-slim AS web-build
 WORKDIR /workspace/app
 COPY . ./web
 COPY --from=registry / /workspace/registry/
+# Public Supabase client configuration for /auth/ and /oauth/consent/.
+# Both default to empty, which keeps the pages fail-closed. Never pass a
+# secret or service-role key: the build rejects it.
+ARG PRODUCT_SUPABASE_URL=""
+ARG PRODUCT_SUPABASE_PUBLISHABLE_KEY=""
 RUN node web/scripts/build-static.mjs && test -s web/dist/index.html
 
 FROM nginx:alpine AS runtime
