@@ -228,10 +228,10 @@ jobs:
           docker build --pull \
             --build-context registry=./registry \
             --build-context config=./ops/coolify \
-            --build-arg PRODUCT_SUPABASE_URL=https://fixture.supabase.test \
+            --build-arg PRODUCT_SUPABASE_URL=https://supabase-staging.51.89.174.58.sslip.io \
             --build-arg PRODUCT_SUPABASE_PUBLISHABLE_KEY=sb_publishable_fixture \
             --file app/web/Dockerfile --tag "$image" app/web
-          expected='{"supabaseUrl":"https://fixture.supabase.test","supabaseAnonKey":"sb_publishable_fixture"}'
+          expected='{"supabaseUrl":"https://supabase-staging.51.89.174.58.sslip.io","supabaseAnonKey":"sb_publishable_fixture"}'
           for path in /usr/share/nginx/html/auth/config.json /usr/share/nginx/html/oauth/consent/config.json; do
             actual="$(docker run --rm --entrypoint cat "$image" "$path")"
             test "$actual" = "$expected"
@@ -239,8 +239,8 @@ jobs:
           if docker build \
             --build-context registry=./registry \
             --build-context config=./ops/coolify \
-            --build-arg PRODUCT_SUPABASE_URL=https://fixture.supabase.test \
-            --build-arg PRODUCT_SUPABASE_PUBLISHABLE_KEY=sb_secret_fixture \
+            --build-arg PRODUCT_SUPABASE_URL=https://supabase-staging.51.89.174.58.sslip.io \
+            --build-arg "PRODUCT_SUPABASE_PUBLISHABLE_KEY=  sb_secret_fixture  " \
             --file app/web/Dockerfile --tag "${image}-rejected" app/web; then
             echo "FAIL: a secret key must fail the Product Web build" >&2
             exit 1

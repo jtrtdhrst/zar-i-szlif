@@ -13,11 +13,14 @@ the shared session adapter other Product Web modules import.
   `{ "supabaseUrl": "https://…", "supabaseAnonKey": "sb_publishable_…" }`.
   Empty values mean "not configured": the page fails closed and shows
   `Strona logowania nie jest skonfigurowana.` Nothing else is rendered.
-  A partial, invalid, non-HTTPS (except loopback) origin or a secret /
-  service-role key fails the build; the values are never printed.
-- Only an HTTPS origin (HTTP for loopback development) and a **publishable**
-  key are accepted. Secret keys (`sb_secret_…`, `service_role` JWTs) are
-  rejected.
+  A partial configuration, an unexpected or non-HTTPS (except loopback)
+  origin, a malformed key or a secret/service-role key fails the build; the
+  values are never printed.
+- Only the reviewed Product Supabase HTTPS origin (`PRODUCT_SUPABASE_ORIGIN`)
+  or HTTP loopback for isolated development/tests, and a **publishable** key
+  (`sb_publishable_…`) or legacy `anon` JWT are accepted. Arbitrary HTTPS
+  origins, malformed keys, secret keys (`sb_secret_…`) and `service_role`
+  JWTs are rejected.
 - `window.supabase` comes from the vendored official SDK
   (`vendor/supabase-js-2.120.1.js`).
 
@@ -36,8 +39,9 @@ ES module exports:
 | `PRODUCT_SUPABASE_PROJECT_REF` | Canonical Product Supabase project ref |
 | `SUPABASE_SESSION_KEY` | Exact localStorage key of the Product session |
 | `SESSION_REFRESH_SKEW_MS` | 30 s refresh window before expiry |
-| `parseSupabaseOrigin(value)` | HTTPS origin (loopback may be HTTP) or `null` |
-| `isSecretKey(value)` / `parsePublishableKey(value)` | Publishable-key guard |
+| `PRODUCT_SUPABASE_ORIGIN` | Reviewed public origin of the Product Supabase gateway |
+| `parseSupabaseOrigin(value)` | Reviewed Product origin or loopback HTTP origin, else `null` |
+| `isSecretKey(value)` / `parsePublishableKey(value)` | Normalize, then reject secret keys and accept only publishable/anon keys |
 | `parseAuthConfig(raw)` | `{ supabaseUrl, supabaseAnonKey }` or `null` |
 | `parseStoredSession(raw)` | SDK session JSON (or legacy array) or `null` |
 | `isProductProjectToken(accessToken)` | Rejects a JWT that names another project |

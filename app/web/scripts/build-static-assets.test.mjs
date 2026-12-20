@@ -8,6 +8,7 @@ import { join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import "./personal-tasks.test.mjs";
+import { PRODUCT_SUPABASE_ORIGIN } from "../public/auth/session.js";
 
 const run = promisify(execFile);
 const source = new URL("../public/", import.meta.url);
@@ -119,11 +120,11 @@ test("build renders one validated public Supabase configuration to both pages", 
   assert.deepEqual(await readBuiltConfig(workspace), { auth: emptyConfig, consent: emptyConfig });
 
   const configured = await runBuild(workspace, {
-    PRODUCT_SUPABASE_URL: "https://fixture.supabase.test/",
+    PRODUCT_SUPABASE_URL: `${PRODUCT_SUPABASE_ORIGIN}/`,
     PRODUCT_SUPABASE_PUBLISHABLE_KEY: "sb_publishable_fixture",
   });
   assert.equal(configured.code, 0, configured.output);
-  const expected = { supabaseUrl: "https://fixture.supabase.test", supabaseAnonKey: "sb_publishable_fixture" };
+  const expected = { supabaseUrl: PRODUCT_SUPABASE_ORIGIN, supabaseAnonKey: "sb_publishable_fixture" };
   assert.deepEqual(await readBuiltConfig(workspace), { auth: expected, consent: expected });
   assert.ok(existsSync(join(workspace, "app/web/dist/index.html")), "the app shell is still built");
   assert.ok(existsSync(join(workspace, "app/web/dist/oauth/consent/index.html")), "the consent page is still built");
@@ -145,17 +146,21 @@ test("build rejects partial, unsafe or secret configuration without leaking it",
     ["missing key", { PRODUCT_SUPABASE_URL: url }],
     ["missing url", { PRODUCT_SUPABASE_PUBLISHABLE_KEY: key }],
     ["plain http origin", { PRODUCT_SUPABASE_URL: "http://fixture.supabase.test", PRODUCT_SUPABASE_PUBLISHABLE_KEY: key }],
+    ["unexpected https origin", { PRODUCT_SUPABASE_URL: "https://fixture.supabase.test", PRODUCT_SUPABASE_PUBLISHABLE_KEY: key }],
     ["origin credentials", { PRODUCT_SUPABASE_URL: "https://user:pass@fixture.supabase.test", PRODUCT_SUPABASE_PUBLISHABLE_KEY: key }],
     ["invalid origin", { PRODUCT_SUPABASE_URL: "javascript:alert(1)", PRODUCT_SUPABASE_PUBLISHABLE_KEY: key }],
     ["secret key", { PRODUCT_SUPABASE_URL: url, PRODUCT_SUPABASE_PUBLISHABLE_KEY: "sb_secret_fixture" }],
+    ["whitespace-prefixed secret key", { PRODUCT_SUPABASE_URL: url, PRODUCT_SUPABASE_PUBLISHABLE_KEY: "  sb_secret_fixture  " }],
     ["service-role key", { PRODUCT_SUPABASE_URL: url, PRODUCT_SUPABASE_PUBLISHABLE_KEY: fixtureJwt({ role: "service_role" }) }],
+    ["malformed key", { PRODUCT_SUPABASE_URL: url, PRODUCT_SUPABASE_PUBLISHABLE_KEY: "arbitrary-string" }],
     ["blank key", { PRODUCT_SUPABASE_URL: url, PRODUCT_SUPABASE_PUBLISHABLE_KEY: "   " }],
   ];
   for (const [name, fixture] of cases) {
     const result = await runBuild(workspace, fixture);
     assert.notEqual(result.code, 0, `${name} must fail the build`);
-    for (const value of Object.values(fixture)) {
-      if (value.trim() === "") continue;
+    for (const raw of Object.values(fixture)) {
+      const value = raw.trim();
+      if (value === "") continue;
       assert.ok(!result.output.includes(value), `${name} leaked its input into the build output`);
     }
     assert.deepEqual(await readBuiltConfig(workspace), { auth: emptyConfig, consent: emptyConfig }, `${name} left a rendered config`);
