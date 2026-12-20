@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="pl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Autoryzacja aplikacji · Kompas Zbiórek</title>
+  <link rel="stylesheet" href="./consent.css">
+</head>
+<body>
+  <main id="consent-root" class="consent" data-state="loading">
+    <header class="consent-brand">
+      <img src="/kompas-logo.png" alt="" width="42" height="42">
+      <span>Kompas Zbiórek</span>
+    </header>
+
+    <section class="consent-card" aria-labelledby="consent-title">
+      <p class="consent-eyebrow">Dostęp do konta</p>
+      <h1 id="consent-title">Autoryzacja aplikacji</h1>
+      <p id="consent-status" class="consent-status" role="status" aria-live="polite">Wczytywanie żądania…</p>
+
+      <dl id="consent-details" class="consent-details" hidden>
+        <div>
+          <dt>Aplikacja</dt>
+          <dd id="consent-client-name">—</dd>
+        </div>
+        <div>
+          <dt>Adres aplikacji</dt>
+          <dd id="consent-client-uri">—</dd>
+        </div>
+        <div>
+          <dt>Konto</dt>
+          <dd id="consent-user-email">—</dd>
+        </div>
+        <div>
+          <dt>Zakres dostępu</dt>
+          <dd id="consent-scopes">—</dd>
+        </div>
+        <div>
+          <dt>Powrót do</dt>
+          <dd id="consent-redirect">—</dd>
+        </div>
+      </dl>
+
+      <form id="signin-form" class="consent-form" hidden>
+        <label for="signin-email">Adres e-mail</label>
+        <input id="signin-email" name="email" type="email" autocomplete="username" required>
+        <label for="signin-password">Hasło</label>
+        <input id="signin-password" name="password" type="password" autocomplete="current-password" required>
+        <p id="signin-error" class="consent-error" role="alert"></p>
+        <button id="signin-submit" class="consent-button" type="submit">Zaloguj się</button>
+      </form>
+
+      <form id="decision-form" class="consent-actions" hidden>
+        <p id="consent-error" class="consent-error" role="alert"></p>
+        <button id="consent-approve" class="consent-button" type="button">Zezwól</button>
+        <button id="consent-deny" class="consent-button consent-button-secondary" type="button">Odmów</button>
+      </form>
+    </section>
+  </main>
+  <script type="module" src="./consent.js"></script>
+</body>
+</html>

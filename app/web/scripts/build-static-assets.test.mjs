@@ -5,15 +5,30 @@ import { readFile, readdir } from "node:fs/promises";
 const source = new URL("../public/", import.meta.url);
 const output = new URL("../dist/", import.meta.url);
 
-test("static builder copies all public files byte-for-byte", async () => {
-  const entries = await readdir(source, { withFileTypes: true });
-  assert.ok(entries.some((entry) => entry.name === "kompas-logo.png"));
-  assert.ok(entries.some((entry) => entry.name === "__delivery-e2e.json"));
+async function listFiles(root, prefix = "") {
+  const entries = await readdir(root, { withFileTypes: true });
+  const files = [];
   for (const entry of entries) {
-    assert.ok(entry.isFile(), `Unexpected public asset type: ${entry.name}`);
-    const expected = await readFile(new URL(entry.name, source));
-    const actual = await readFile(new URL(entry.name, output));
-    assert.deepEqual(actual, expected, `Public asset not in dist: ${entry.name}`);
+    const relative = `${prefix}${entry.name}`;
+    if (entry.isDirectory()) {
+      files.push(...(await listFiles(new URL(`${entry.name}/`, root), `${relative}/`)));
+    } else {
+      assert.ok(entry.isFile(), `Unexpected public asset type: ${relative}`);
+      files.push(relative);
+    }
+  }
+  return files;
+}
+
+test("static builder copies all public files byte-for-byte", async () => {
+  const files = await listFiles(source);
+  assert.ok(files.includes("kompas-logo.png"));
+  assert.ok(files.includes("__delivery-e2e.json"));
+  assert.ok(files.includes("oauth/consent/index.html"));
+  for (const relative of files) {
+    const expected = await readFile(new URL(relative, source));
+    const actual = await readFile(new URL(relative, output));
+    assert.deepEqual(actual, expected, `Public asset not in dist: ${relative}`);
   }
 });
 
