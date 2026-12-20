@@ -62,7 +62,9 @@ const liveSkip =
       : "psql not on PATH";
 
 function psql(url: string, sql: string): string {
-  const result = spawnSync("psql", [url, "-X", "-v", "ON_ERROR_STOP=1", "-At", "-c", sql], {
+  // -q drops command tags (BEGIN/GRANT/SET/ROLLBACK), so a multi-statement
+  // call returns only query rows.
+  const result = spawnSync("psql", [url, "-X", "-q", "-v", "ON_ERROR_STOP=1", "-At", "-c", sql], {
     encoding: "utf8",
   });
   assert.equal(result.status, 0, result.stderr);
@@ -83,8 +85,10 @@ function apply(url: string, name: string): void {
 const acl = (url: string): string =>
   psql(
     url,
-    `select coalesce(string_agg(a.grantor::regrole::text || '>' || a.grantee::regrole::text || '=' || a.privilege_type || case when a.is_grantable then '*' else '' end, ',' order by 1), '')
-     from pg_class c, aclexplode(c.relacl) a where c.oid = '${TABLE}'::regclass`,
+    `select coalesce(string_agg(entry, ',' order by entry), '') from (
+       select a.grantor::regrole::text || '>' || a.grantee::regrole::text || '=' || a.privilege_type || case when a.is_grantable then '*' else '' end as entry
+       from pg_class c, aclexplode(c.relacl) a where c.oid = '${TABLE}'::regclass
+     ) entries`,
   );
 
 test("live ACL: forward denies API roles, keeps admin, rollback restores", { skip: liveSkip }, () => {
