@@ -160,13 +160,13 @@ export function createApp(deps: AppDeps): Server {
   const challenge = `Bearer resource_metadata="${config.publicOrigin}/.well-known/oauth-protected-resource"`;
 
   /** Authenticate and return the caller's raw token, or answer 401 and return null. */
-  function authenticateCaller(
+  async function authenticateCaller(
     req: IncomingMessage,
     res: ServerResponse,
     surface: string,
-  ): string | null {
+  ): Promise<string | null> {
     try {
-      const actor = authenticate(req.headers.authorization);
+      const actor = await authenticate(req.headers.authorization);
       logger.debug(`${surface} request`, { actor: actor.sub, method: req.method });
       return extractToken(req.headers.authorization);
     } catch (error) {
@@ -183,7 +183,7 @@ export function createApp(deps: AppDeps): Server {
   }
 
   async function handleMcp(req: IncomingMessage, res: ServerResponse): Promise<void> {
-    const accessToken = authenticateCaller(req, res, "mcp");
+    const accessToken = await authenticateCaller(req, res, "mcp");
     if (accessToken === null) return;
 
     const body = await readJsonBody(req);
@@ -256,7 +256,7 @@ export function createApp(deps: AppDeps): Server {
     res: ServerResponse,
     pathname: string,
   ): Promise<void> {
-    const accessToken = authenticateCaller(req, res, "api");
+    const accessToken = await authenticateCaller(req, res, "api");
     if (accessToken === null) return;
 
     try {

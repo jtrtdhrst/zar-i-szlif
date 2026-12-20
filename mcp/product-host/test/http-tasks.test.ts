@@ -22,6 +22,7 @@ const config: Config = {
   supabaseAnonKey: "anon-key-for-tests",
   jwtSecret: TEST_SECRET,
   jwtIssuer: undefined,
+  jwksUrl: "https://supabase-staging.example.test/auth/v1/.well-known/jwks.json",
   resourceAudience: "https://mcp.zariszlif.pl/mcp",
   oauthClientIds: [],
   environment: "unit-test",

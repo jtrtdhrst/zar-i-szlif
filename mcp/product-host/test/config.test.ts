@@ -184,6 +184,26 @@ test("OAuth resource audience defaults to the MCP resource and is normalized", (
   );
 });
 
+test("the trusted JWKS URL defaults to Supabase Auth on the public origin", () => {
+  assert.equal(
+    loadConfig({ ...baseEnv }).jwksUrl,
+    "http://api-gw-r2gnunvpkqwmuew1tupbf7lx:8000/auth/v1/.well-known/jwks.json",
+  );
+  assert.equal(
+    loadConfig({ ...baseEnv, SUPABASE_PUBLIC_URL: "https://supabase.example.test/" }).jwksUrl,
+    "https://supabase.example.test/auth/v1/.well-known/jwks.json",
+    "the JWKS is resolved from the client-visible origin, like the advertised auth server",
+  );
+  assert.equal(
+    loadConfig({ ...baseEnv, SUPABASE_JWKS_URL: " https://keys.example.test/jwks.json/ " }).jwksUrl,
+    "https://keys.example.test/jwks.json",
+  );
+  assert.throws(
+    () => loadConfig({ ...baseEnv, SUPABASE_JWKS_URL: "keys.example.test/jwks.json" }),
+    (error: unknown) => error instanceof ConfigError && /SUPABASE_JWKS_URL/.test(error.message),
+  );
+});
+
 test("approved OAuth client ids are parsed, deduplicated and empty by default", () => {
   assert.deepEqual(loadConfig({ ...baseEnv }).oauthClientIds, []);
   assert.deepEqual(
