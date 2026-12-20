@@ -121,6 +121,29 @@ test("pinned issuer is enforced when configured", () => {
   assert.equal(verifyAccessToken(token, strict).sub, TEST_USER_ID);
 });
 
+test("a Supabase OAuth user token is accepted only with the exact issuer pin", () => {
+  // Shape of a GoTrue OAuth 2.1 session token: the Supabase issuer with the
+  // /auth/v1 path, the authenticated audience and the user subject.
+  const issuer = "https://supabase-staging.example.test/auth/v1";
+  const token = signToken(validClaims({ iss: issuer, scope: "openid email profile" }));
+  assert.equal(verifyAccessToken(token, { secret: TEST_SECRET, issuer }).sub, TEST_USER_ID);
+
+  // A trailing slash on the token's iss is normalized before comparison.
+  const withSlash = signToken(validClaims({ iss: `${issuer}/` }));
+  assert.equal(verifyAccessToken(withSlash, { secret: TEST_SECRET, issuer }).sub, TEST_USER_ID);
+
+  // The deployment readback shape (http, no /auth/v1) is not a Supabase token
+  // issuer: pinning it would reject every genuine session.
+  assert.throws(
+    () =>
+      verifyAccessToken(token, {
+        secret: TEST_SECRET,
+        issuer: "http://supabase-staging.example.test",
+      }),
+    (error: unknown) => error instanceof AuthError && error.reason === "wrong_issuer",
+  );
+});
+
 test("malformed tokens are rejected without throwing anything else", () => {
   for (const token of ["", "abc", "a.b", "a.b.c.d", "!!!.???.###"]) {
     assert.throws(

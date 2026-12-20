@@ -399,22 +399,34 @@ test("public endpoints expose health, service info and protected-resource metada
       const rootJson = (await root.json()) as { mcp?: string };
       assert.equal(rootJson.mcp, "/mcp");
 
-      const metadata = await fetch(`${origin}/.well-known/oauth-protected-resource`);
-      assert.equal(metadata.status, 200);
-      assert.deepEqual(await metadata.json(), {
+      const expectedMetadata = {
         resource: "https://mcp.zariszlif.pl/mcp",
         // The advertised auth server must be the client-visible origin, never
         // the internal PostgREST URL used server-side.
         authorization_servers: ["https://supabase-staging.example.test/auth/v1"],
         bearer_methods_supported: ["header"],
         scopes_supported: ["openid", "email", "profile"],
-      });
+      };
+      // RFC 9728 §3.1: the path-aware URI is what MCP clients probe first, and
+      // it must serve the same document as the origin-wide one.
+      for (const path of [
+        "/.well-known/oauth-protected-resource",
+        "/.well-known/oauth-protected-resource/mcp",
+      ]) {
+        const metadata = await fetch(`${origin}${path}`);
+        assert.equal(metadata.status, 200, path);
+        const body = await metadata.json();
+        assert.deepEqual(body, expectedMetadata, path);
+        assert.equal(
+          JSON.stringify(body).includes("api-gw"),
+          false,
+          `an internal Docker alias leaked into client-visible metadata at ${path}`,
+        );
+      }
+      // Only the resource's own path is described, not arbitrary subpaths.
       assert.equal(
-        JSON.stringify(await (await fetch(`${origin}/.well-known/oauth-protected-resource`)).json()).includes(
-          "api-gw",
-        ),
-        false,
-        "an internal Docker alias leaked into client-visible metadata",
+        (await fetch(`${origin}/.well-known/oauth-protected-resource/other`)).status,
+        404,
       );
     },
   );
