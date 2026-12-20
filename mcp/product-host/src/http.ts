@@ -38,6 +38,20 @@ import {
 
 const MAX_BODY_BYTES = 256 * 1024;
 
+// CORS is limited to the Product Web origin and the personal-task API. The
+// preflight is answered before authentication because a browser never sends
+// the bearer token on OPTIONS. Methods and headers are exactly what the Product
+// Web task client uses (plus the cache headers browsers may add for
+// `cache: "no-store"`); nothing is wildcarded and credentials mode stays off
+// because the API authenticates with an Authorization header, not cookies.
+const CORS_METHODS = "GET, POST, PATCH";
+const CORS_HEADERS = "authorization, content-type, cache-control, pragma";
+const CORS_MAX_AGE_SECONDS = 600;
+
+function isTasksPath(pathname: string): boolean {
+  return pathname === "/api/tasks" || pathname.startsWith("/api/tasks/");
+}
+
 export interface AppDeps {
   config: Config;
   logger: Logger;
@@ -296,6 +310,29 @@ export function createApp(deps: AppDeps): Server {
       const pathname = new URL(req.url ?? "/", "http://localhost").pathname.replace(/\/+$/, "") || "/";
 
       try {
+        if (isTasksPath(pathname)) {
+          // The browser compares the whole Origin value, so only an exact match
+          // gets CORS headers; every other origin is refused before auth and
+          // before any data access. A request without Origin (curl, MCP
+          // clients, server-to-server) is unaffected.
+          res.setHeader("vary", "Origin");
+          const origin = req.headers.origin;
+          if (origin !== undefined) {
+            if (origin !== config.productWebOrigin) {
+              sendJson(res, 403, { error: "origin_not_allowed" });
+              return;
+            }
+            res.setHeader("access-control-allow-origin", origin);
+            if (method === "OPTIONS") {
+              res.setHeader("access-control-allow-methods", CORS_METHODS);
+              res.setHeader("access-control-allow-headers", CORS_HEADERS);
+              res.setHeader("access-control-max-age", String(CORS_MAX_AGE_SECONDS));
+              res.writeHead(204);
+              res.end();
+              return;
+            }
+          }
+        }
         if (method === "GET" && pathname === "/health") {
           // `environment` lets an operator or the release canary confirm which
           // deployment answered without an authenticated MCP call. It is the

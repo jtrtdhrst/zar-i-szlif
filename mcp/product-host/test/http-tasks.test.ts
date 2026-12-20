@@ -15,6 +15,7 @@ const taskId = "a1b2c3d4-0000-4000-8000-000000000001";
 const config: Config = {
   port: 8080,
   publicOrigin: "https://mcp.zariszlif.pl",
+  productWebOrigin: "https://panel.zariszlif.pl",
   supabaseUrl: "http://api-gw-r2gnunvpkqwmuew1tupbf7lx:8000",
   supabasePublicUrl: "https://supabase-staging.example.test",
   supabasePublicUrlSource: "explicit",
@@ -113,6 +114,98 @@ test("the task API rejects a request without a Supabase token", async () => {
       assert.equal(response.status, 401);
       assert.match(response.headers.get("www-authenticate") ?? "", /resource_metadata=/);
       assert.equal(calls.length, 0);
+    },
+  );
+});
+
+test("the Product Web preflight is answered without a token", async () => {
+  await withApp(
+    () => ({ body: [] }),
+    async ({ origin, calls }) => {
+      const response = await fetch(`${origin}/api/tasks/${taskId}`, {
+        method: "OPTIONS",
+        headers: {
+          origin: "https://panel.zariszlif.pl",
+          "access-control-request-method": "PATCH",
+          // Exactly what the Product Web task client sends, plus the cache
+          // headers a browser may add for `cache: "no-store"`.
+          "access-control-request-headers":
+            "authorization, content-type, cache-control, pragma",
+        },
+      });
+      assert.equal(response.status, 204);
+      assert.equal(
+        response.headers.get("access-control-allow-origin"),
+        "https://panel.zariszlif.pl",
+        "the exact origin is echoed, never a wildcard",
+      );
+      assert.match(response.headers.get("access-control-allow-methods") ?? "", /GET.*POST.*PATCH/);
+      for (const header of ["authorization", "content-type", "cache-control", "pragma"]) {
+        assert.match(response.headers.get("access-control-allow-headers") ?? "", new RegExp(header), header);
+      }
+      assert.equal(response.headers.get("access-control-allow-credentials"), null);
+      assert.equal(response.headers.get("www-authenticate"), null, "a preflight carries no auth challenge");
+      assert.match(response.headers.get("vary") ?? "", /Origin/);
+      assert.equal(calls.length, 0);
+    },
+  );
+});
+
+test("the allowed origin gets CORS headers on success and on error responses", async () => {
+  await withApp(
+    () => ({ body: [sampleTaskRow()], headers: { "content-range": "0-0/1" } }),
+    async ({ origin }) => {
+      const ok = await fetch(`${origin}/api/tasks`, {
+        headers: { origin: "https://panel.zariszlif.pl", ...authHeaders() },
+      });
+      assert.equal(ok.status, 200);
+      assert.equal(ok.headers.get("access-control-allow-origin"), "https://panel.zariszlif.pl");
+
+      // The browser must be able to read the 401 (and its challenge), so the
+      // header is present before authentication runs.
+      const unauthorized = await fetch(`${origin}/api/tasks`, {
+        headers: { origin: "https://panel.zariszlif.pl" },
+      });
+      assert.equal(unauthorized.status, 401);
+      assert.equal(unauthorized.headers.get("access-control-allow-origin"), "https://panel.zariszlif.pl");
+      assert.match(unauthorized.headers.get("www-authenticate") ?? "", /resource_metadata=/);
+    },
+  );
+});
+
+test("a foreign origin is denied on the task API without reaching the data path", async () => {
+  await withApp(
+    () => ({ body: [sampleTaskRow()] }),
+    async ({ origin, calls }) => {
+      const preflight = await fetch(`${origin}/api/tasks`, {
+        method: "OPTIONS",
+        headers: {
+          origin: "https://evil.example",
+          "access-control-request-method": "POST",
+          "access-control-request-headers": "authorization, content-type",
+        },
+      });
+      assert.equal(preflight.status, 403);
+      assert.equal(preflight.headers.get("access-control-allow-origin"), null);
+
+      const actual = await fetch(`${origin}/api/tasks`, {
+        headers: { origin: "https://evil.example", ...authHeaders() },
+      });
+      assert.equal(actual.status, 403);
+      assert.equal(actual.headers.get("access-control-allow-origin"), null);
+      assert.deepEqual(await actual.json(), { error: "origin_not_allowed" });
+      assert.equal(calls.length, 0, "a denied origin never reaches PostgREST");
+    },
+  );
+});
+
+test("origins are only consulted for the task API, not for other routes", async () => {
+  await withApp(
+    () => ({ body: [] }),
+    async ({ origin }) => {
+      const health = await fetch(`${origin}/health`, { headers: { origin: "https://evil.example" } });
+      assert.equal(health.status, 200);
+      assert.equal(health.headers.get("access-control-allow-origin"), null);
     },
   );
 });
