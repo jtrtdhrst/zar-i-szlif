@@ -25,6 +25,11 @@ export async function mountConsent({ document, pageUrl, fetchImpl, storage, navi
     if (node) node.disabled = value;
   };
 
+  // Bind before any early return: a terminal state must never fall back to a
+  // native GET submit that would put a typed password in the URL.
+  el("signin-form")?.addEventListener("submit", (event) => event.preventDefault());
+  el("decision-form")?.addEventListener("submit", (event) => event.preventDefault());
+
   const terminal = (message) => {
     setState("error");
     text("consent-status", message);
