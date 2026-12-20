@@ -101,6 +101,7 @@ generally idempotent (`idempotentHint: false`).
 | `/api/tasks`                                | GET         | `200 {items,count,limit,offset}` for the caller's tasks; query `status`, `limit`, `offset` |
 | `/api/tasks`                                | POST        | `201 {task}` from `{title,description?,dueAt?,idempotencyKey?}`   |
 | `/api/tasks/<uuid>`                         | PATCH       | `200 {task}` from `{action?,expectedVersion,title?,description?,dueAt?,status?}` |
+| `/api/tasks` and `/api/tasks/<uuid>`         | OPTIONS     | `204` CORS preflight for the allowlisted Product Web origin, no bearer token required |
 | anything else                               | any         | `404`                                                            |
 
 `/api/tasks` is the same owner-scoped domain service the MCP task tools use; it is the
@@ -108,6 +109,22 @@ product API for the application, not a second data path. Invalid input is `400`
 `invalid_request`, an absent or foreign task is `404 not_found`, and a stale
 `expectedVersion` is `409 {error:"version_conflict", current_version}`. Error bodies never
 carry database text or task content.
+
+### CORS (Product Web only)
+
+Browser access to `/api/tasks` is limited to one exact origin, `PRODUCT_WEB_ORIGIN`
+(default `https://panel.zariszlif.pl`). An allowed origin is echoed back in
+`Access-Control-Allow-Origin` (never `*`) with `Vary: Origin` on every task-API response,
+including `401`, `403`, `404`, `409` and `5xx`, so the Product Web client can read the
+error status. The preflight is answered before authentication with
+`Access-Control-Allow-Methods: GET, POST, PATCH` and
+`Access-Control-Allow-Headers: authorization, content-type, cache-control, pragma`; it
+never requires or echoes a bearer token. `Access-Control-Allow-Credentials` is never set:
+the API uses an `Authorization` header, not cookies. A request whose `Origin` is not the
+allowlisted origin is refused with `403 {error:"origin_not_allowed"}` before
+authentication and before any database access; requests without an `Origin` header
+(server-to-server, MCP clients, curl) are unaffected. CORS applies only to `/api/tasks`
+and `/api/tasks/<uuid>`; `/mcp` and the public routes are unchanged.
 
 Missing, malformed, expired, forged, `alg:none`, non-HS256, wrong-`aud` or unapproved
 OAuth-`client_id` token on `POST /mcp` ⇒ `401` with
@@ -206,6 +223,7 @@ no `SOURCE_COMMIT`, so provenance being unavailable must not take liveness down.
 | --------------------- | -------- | --------------------------- | ----------------------------------------------------------- |
 | `PORT`                | no       | `8080`                      | HTTP port                                                   |
 | `MCP_PUBLIC_ORIGIN`   | yes (prod) | `http://127.0.0.1:$PORT`  | public origin used in the metadata document and the 401 challenge |
+| `PRODUCT_WEB_ORIGIN`  | no       | `https://panel.zariszlif.pl` | exact browser origin allowed to call `/api/tasks` (CORS); one origin, no wildcard or path |
 | `SUPABASE_URL`        | yes      | —                           | Supabase URL used **server-side** for PostgREST (may be an internal alias in self-hosted stacks) |
 | `SUPABASE_PUBLIC_URL` | yes (prod) | falls back to `SUPABASE_URL` outside production | client-visible Supabase origin advertised as the auth server |
 | `API_EXTERNAL_URL`    | no       | —                           | accepted alternative name for `SUPABASE_PUBLIC_URL` (standard in self-hosted Supabase) |
