@@ -4,6 +4,8 @@
 export const PERSONAL_TASKS_API = "https://mcp.zariszlif.pl/api/tasks";
 export const LOCAL_DRAFT_KEY = "kompas-zbiorek-draft-v1";
 export const IMPORT_LINKS_KEY = "kompas-personal-task-imports-v1";
+export const PRODUCT_SUPABASE_PROJECT_REF = "r2gnunvpkqwmuew1tupbf7lx";
+export const SUPABASE_SESSION_KEY = `sb-${PRODUCT_SUPABASE_PROJECT_REF}-auth-token`;
 export const TASK_STATUSES = ["open", "in_progress", "done", "archived"];
 
 export class TaskApiError extends Error {
@@ -26,36 +28,31 @@ export function escapeHtml(value) {
     .replace(/'/g, "&#39;");
 }
 
-// Supabase JS stores the session under sb-<project-ref>-auth-token. Read only that
-// shape: a Google access token or another app's token is not a product session.
+// Supabase JS stores the session under sb-<project-ref>-auth-token. Read only the
+// Product project's key: a Google token or another Supabase project's session is
+// not a product session for the fixed /api/tasks endpoint.
 export function readSupabaseSession(storage, now = Date.now()) {
-  if (!storage || typeof storage.length !== "number" || typeof storage.key !== "function") return null;
-  const candidates = [];
-  for (let index = 0; index < storage.length; index += 1) {
-    const key = storage.key(index);
-    if (!/^sb-.+-auth-token$/.test(String(key || ""))) continue;
-    let parsed;
-    try {
-      parsed = JSON.parse(storage.getItem(key));
-    } catch {
-      continue;
-    }
-    const session = Array.isArray(parsed)
-      ? { access_token: parsed[0], expires_at: parsed[2], user: parsed[3] }
-      : parsed?.currentSession || parsed;
-    const accessToken = typeof session?.access_token === "string" ? session.access_token : "";
-    if (!accessToken) continue;
-    const expiresAt = Number(session.expires_at || 0);
-    candidates.push({
-      accessToken,
-      expiresAt,
-      expired: expiresAt > 0 && expiresAt * 1000 <= now,
-      userId: String(session.user?.id || ""),
-      email: String(session.user?.email || ""),
-      storageKey: String(key),
-    });
+  if (!storage || typeof storage.getItem !== "function") return null;
+  let parsed;
+  try {
+    parsed = JSON.parse(storage.getItem(SUPABASE_SESSION_KEY));
+  } catch {
+    return null;
   }
-  return candidates.find((candidate) => !candidate.expired) || candidates[0] || null;
+  const session = Array.isArray(parsed)
+    ? { access_token: parsed[0], expires_at: parsed[2], user: parsed[3] }
+    : parsed?.currentSession || parsed;
+  const accessToken = typeof session?.access_token === "string" ? session.access_token : "";
+  if (!accessToken) return null;
+  const expiresAt = Number(session.expires_at || 0);
+  return {
+    accessToken,
+    expiresAt,
+    expired: expiresAt > 0 && expiresAt * 1000 <= now,
+    userId: String(session.user?.id || ""),
+    email: String(session.user?.email || ""),
+    storageKey: SUPABASE_SESSION_KEY,
+  };
 }
 
 export function sessionKey(session) {
@@ -248,6 +245,24 @@ function writeImportLinks(storage, links) {
   storage.setItem(IMPORT_LINKS_KEY, JSON.stringify(links));
 }
 
+function importLinkKey(ownerId, fingerprint) {
+  return `${ownerId}:${fingerprint}`;
+}
+
+// Import links are owner-scoped. A second account in the same browser must not
+// see or undo the first account's imported task.
+export function importLinksForOwner(storage, ownerId) {
+  const owner = String(ownerId || "");
+  if (!owner) return {};
+  const links = readImportLinks(storage);
+  const scoped = {};
+  for (const [key, link] of Object.entries(links)) {
+    if (link?.ownerId !== owner || !key.startsWith(`${owner}:`)) continue;
+    scoped[key.slice(owner.length + 1)] = link;
+  }
+  return scoped;
+}
+
 export function localDraftTasks(storage) {
   try {
     const draft = JSON.parse(storage?.getItem(LOCAL_DRAFT_KEY) || "null");
@@ -260,30 +275,54 @@ export function localDraftTasks(storage) {
   }
 }
 
-export async function importDraftTask({ storage, client, task }) {
+export async function importDraftTask({ storage, client, task, ownerId }) {
+  const owner = String(ownerId || "");
+  if (!owner) throw new TaskApiError("Brak tożsamości użytkownika dla importu szkicu.", { code: "auth_missing" });
   const fingerprint = taskFingerprint(task);
+  const key = importLinkKey(owner, fingerprint);
   const links = readImportLinks(storage);
-  if (links[fingerprint]) return { imported: false, link: links[fingerprint] };
+  if (links[key]) return { imported: false, link: links[key] };
   const created = await client.create({
     title: String(task.text || "").trim(),
-    idempotencyKey: `import.${fingerprint}`,
+    idempotencyKey: `import.${owner}.${fingerprint}`,
   });
-  links[fingerprint] = {
+  links[key] = {
+    ownerId: owner,
     taskId: created.id,
     version: created.version,
     title: created.title,
     importedAt: new Date().toISOString(),
   };
   writeImportLinks(storage, links);
-  return { imported: true, link: links[fingerprint], task: created };
+  return { imported: true, link: links[key], task: created };
 }
 
-export async function undoDraftImport({ storage, client, fingerprint }) {
+export async function undoDraftImport({ storage, client, fingerprint, ownerId }) {
+  const owner = String(ownerId || "");
+  if (!owner) throw new TaskApiError("Brak tożsamości użytkownika dla wycofania importu.", { code: "auth_missing" });
+  const key = importLinkKey(owner, fingerprint);
   const links = readImportLinks(storage);
-  const link = links[fingerprint];
-  if (!link) return null;
-  const archived = await client.archive(link.taskId, link.version);
-  delete links[fingerprint];
+  const link = links[key];
+  if (!link || link.ownerId !== owner) return null;
+  let archived;
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      archived = await client.archive(link.taskId, link.version);
+      break;
+    } catch (error) {
+      if (error?.code === "version_conflict" && Number(error.currentVersion) > 0 && attempt === 0) {
+        link.version = Number(error.currentVersion);
+        writeImportLinks(storage, links);
+        continue;
+      }
+      if (error?.code === "not_found") {
+        delete links[key];
+        writeImportLinks(storage, links);
+      }
+      throw error;
+    }
+  }
+  delete links[key];
   writeImportLinks(storage, links);
   return archived;
 }
@@ -361,7 +400,7 @@ function panelHtml() {
   const sessionOk = Boolean(session && !session.expired);
   const disabled = !sessionOk || panelState.busy;
   const drafts = localDraftTasks(globalThis.localStorage);
-  const links = readImportLinks(globalThis.localStorage);
+  const links = importLinksForOwner(globalThis.localStorage, session?.userId);
   const taskRows = panelState.tasks.length
     ? panelState.tasks.map((task) => renderTaskRow(task, { disabled })).join("")
     : `<p class="context-empty">${sessionOk ? "Brak zadań w koncie." : "Zadania w koncie pojawią się po zalogowaniu."}</p>`;
@@ -503,7 +542,7 @@ async function importTask(fingerprint) {
   panelState.error = "";
   renderPanel();
   try {
-    await importDraftTask({ storage: globalThis.localStorage, client: createTaskClient(), task: draft.task });
+    await importDraftTask({ storage: globalThis.localStorage, client: createTaskClient(), task: draft.task, ownerId: currentSession()?.userId });
     await refreshPanel();
   } catch (error) {
     panelState.error = errorMessage(error);
@@ -517,7 +556,7 @@ async function undoImport(fingerprint) {
   panelState.error = "";
   renderPanel();
   try {
-    await undoDraftImport({ storage: globalThis.localStorage, client: createTaskClient(), fingerprint });
+    await undoDraftImport({ storage: globalThis.localStorage, client: createTaskClient(), fingerprint, ownerId: currentSession()?.userId });
     await refreshPanel();
   } catch (error) {
     panelState.error = errorMessage(error);

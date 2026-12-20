@@ -3,9 +3,12 @@ import assert from "node:assert/strict";
 import {
   IMPORT_LINKS_KEY,
   LOCAL_DRAFT_KEY,
+  PRODUCT_SUPABASE_PROJECT_REF,
+  SUPABASE_SESSION_KEY,
   createIdempotencyKey,
   createTaskClient,
   importDraftTask,
+  importLinksForOwner,
   localDraftTasks,
   readImportLinks,
   readSupabaseSession,
@@ -14,7 +17,7 @@ import {
   undoDraftImport,
 } from "../src/personal-tasks.js";
 
-const PROJECT_KEY = "sb-r2gnunvpkqwmuew1tupbf7lx-auth-token";
+const PROJECT_KEY = SUPABASE_SESSION_KEY;
 
 function memoryStorage(entries = {}) {
   const values = new Map(Object.entries(entries));
@@ -103,21 +106,31 @@ function taskServer() {
   return { fetchImpl, posts, byOwner, gets: () => gets };
 }
 
-test("reads only the Supabase session and never the Google token", () => {
+test("reads only the Product Supabase project session, never Google or another project", () => {
+  assert.equal(PRODUCT_SUPABASE_PROJECT_REF, "r2gnunvpkqwmuew1tupbf7lx");
   assert.equal(readSupabaseSession(memoryStorage({ "google-token": JSON.stringify({ access_token: "google" }) })), null);
-  const storage = sessionStorage("supabase-token", { id: "user-a", email: "a@example.com" });
+  assert.equal(readSupabaseSession(memoryStorage({
+    "sb-other-project-auth-token": JSON.stringify({ access_token: "other", user: { id: "user-other" } }),
+  })), null);
+  const storage = memoryStorage({
+    "sb-other-project-auth-token": JSON.stringify({ access_token: "other", user: { id: "user-other" } }),
+    [PROJECT_KEY]: JSON.stringify({ access_token: "supabase-token", expires_at: 4102444800, user: { id: "user-a", email: "a@example.com" } }),
+  });
   const session = readSupabaseSession(storage);
   assert.equal(session.accessToken, "supabase-token");
   assert.equal(session.userId, "user-a");
   assert.equal(session.email, "a@example.com");
+  assert.equal(session.storageKey, PROJECT_KEY);
 });
 
-test("prefers a live Supabase session over an expired one", () => {
+test("returns the Product session as expired instead of borrowing another project's live one", () => {
   const storage = memoryStorage({
-    "sb-old-auth-token": JSON.stringify({ access_token: "old", expires_at: 1, user: { id: "old" } }),
-    "sb-new-auth-token": JSON.stringify({ access_token: "new", expires_at: 4102444800, user: { id: "new" } }),
+    [PROJECT_KEY]: JSON.stringify({ access_token: "old", expires_at: 1, user: { id: "old" } }),
+    "sb-other-project-auth-token": JSON.stringify({ access_token: "new", expires_at: 4102444800, user: { id: "new" } }),
   });
-  assert.equal(readSupabaseSession(storage).userId, "new");
+  const session = readSupabaseSession(storage);
+  assert.equal(session.userId, "old");
+  assert.equal(session.expired, true);
 });
 
 test("two independent users see only their own account tasks", async () => {
@@ -216,15 +229,63 @@ test("draft import is explicit, idempotent and reversible without deleting the d
   const client = createTaskClient({ fetchImpl: server.fetchImpl, storage });
   const [draft] = localDraftTasks(storage);
   assert.equal(draft.fingerprint, taskFingerprint(draft.task));
-  await importDraftTask({ storage, client, task: draft.task });
-  await importDraftTask({ storage, client, task: draft.task });
+  await importDraftTask({ storage, client, task: draft.task, ownerId: "user-a" });
+  await importDraftTask({ storage, client, task: draft.task, ownerId: "user-a" });
   assert.equal(server.posts.length, 1);
   assert.ok(storage.getItem(LOCAL_DRAFT_KEY).includes("Local draft"));
-  const link = readImportLinks(storage)[draft.fingerprint];
+  const link = importLinksForOwner(storage, "user-a")[draft.fingerprint];
   assert.ok(link?.taskId);
-  await undoDraftImport({ storage, client, fingerprint: draft.fingerprint });
-  assert.equal(readImportLinks(storage)[draft.fingerprint], undefined);
+  await undoDraftImport({ storage, client, fingerprint: draft.fingerprint, ownerId: "user-a" });
+  assert.equal(importLinksForOwner(storage, "user-a")[draft.fingerprint], undefined);
   assert.ok(storage.getItem(LOCAL_DRAFT_KEY).includes("Local draft"));
+});
+
+test("import links and undo are owner-scoped across account switches", async () => {
+  const server = taskServer();
+  const storage = sessionStorage("token-a", { id: "user-a" });
+  storage.setItem(LOCAL_DRAFT_KEY, JSON.stringify({ tasks: [{ people: [], text: "Shared browser draft", status: "Do zrobienia" }] }));
+  const client = createTaskClient({ fetchImpl: server.fetchImpl, storage });
+  const [draft] = localDraftTasks(storage);
+  await importDraftTask({ storage, client, task: draft.task, ownerId: "user-a" });
+
+  storage.setItem(PROJECT_KEY, JSON.stringify({ access_token: "token-b", expires_at: 4102444800, user: { id: "user-b" } }));
+  assert.deepEqual(importLinksForOwner(storage, "user-b"), {});
+  await importDraftTask({ storage, client, task: draft.task, ownerId: "user-b" });
+  assert.equal(server.posts.length, 2);
+  await undoDraftImport({ storage, client, fingerprint: draft.fingerprint, ownerId: "user-b" });
+  assert.ok(importLinksForOwner(storage, "user-a")[draft.fingerprint]);
+  assert.equal(importLinksForOwner(storage, "user-b")[draft.fingerprint], undefined);
+});
+
+test("undo retries a stale import version and clears a missing task link", async () => {
+  const server = taskServer();
+  const storage = sessionStorage("token-a", { id: "user-a" });
+  storage.setItem(LOCAL_DRAFT_KEY, JSON.stringify({ tasks: [{ people: [], text: "Edited later", status: "Do zrobienia" }] }));
+  const client = createTaskClient({ fetchImpl: server.fetchImpl, storage });
+  const [draft] = localDraftTasks(storage);
+  await importDraftTask({ storage, client, task: draft.task, ownerId: "user-a" });
+  const imported = importLinksForOwner(storage, "user-a")[draft.fingerprint];
+  await client.update(imported.taskId, { title: "Edited in account", expectedVersion: imported.version });
+  await undoDraftImport({ storage, client, fingerprint: draft.fingerprint, ownerId: "user-a" });
+  assert.equal(importLinksForOwner(storage, "user-a")[draft.fingerprint], undefined);
+
+  const second = sessionStorage("token-a", { id: "user-a" });
+  second.setItem(LOCAL_DRAFT_KEY, JSON.stringify({ tasks: [{ people: [], text: "Deleted in account", status: "Do zrobienia" }] }));
+  const secondClient = createTaskClient({ fetchImpl: server.fetchImpl, storage: second });
+  const [secondDraft] = localDraftTasks(second);
+  await importDraftTask({ storage: second, client: secondClient, task: secondDraft.task, ownerId: "user-a" });
+  const goneClient = {
+    archive: async () => {
+      const error = new Error("not found");
+      error.code = "not_found";
+      throw error;
+    },
+  };
+  await assert.rejects(
+    undoDraftImport({ storage: second, client: goneClient, fingerprint: secondDraft.fingerprint, ownerId: "user-a" }),
+    (error) => error.code === "not_found",
+  );
+  assert.equal(importLinksForOwner(second, "user-a")[secondDraft.fingerprint], undefined);
 });
 
 test("task rows escape account content and idempotency keys stay in the API alphabet", () => {
