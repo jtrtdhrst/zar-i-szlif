@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile, readdir } from "node:fs/promises";
+import "./personal-tasks.test.mjs";
 
 const source = new URL("../public/", import.meta.url);
 const output = new URL("../dist/", import.meta.url);
