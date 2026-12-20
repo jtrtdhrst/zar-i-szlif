@@ -8,6 +8,7 @@ import { readFile } from "node:fs/promises";
 import vm from "node:vm";
 
 import {
+  PRODUCT_SUPABASE_ORIGIN,
   PRODUCT_SUPABASE_PROJECT_REF,
   SUPABASE_SESSION_KEY,
   clearProductSession,
@@ -56,7 +57,7 @@ function loadSdk() {
 }
 
 const sdk = loadSdk();
-const SUPABASE_URL = "https://product.supabase.test";
+const SUPABASE_URL = PRODUCT_SUPABASE_ORIGIN;
 // Anchor to the real clock: the SDK computes refreshed expires_at itself.
 const NOW_MS = Date.now();
 const NOW_S = Math.floor(NOW_MS / 1000);
@@ -190,11 +191,16 @@ function makeClient({ storage = memoryStorage(), fetchImpl = fakeFetch(authHandl
 
 // ---- configuration and stored session parsing -------------------------------
 
-test("supabase origin accepts HTTPS and loopback HTTP only", () => {
-  assert.equal(parseSupabaseOrigin("https://panel.zariszlif.pl"), "https://panel.zariszlif.pl");
-  assert.equal(parseSupabaseOrigin(" https://api.example.test/base "), "https://api.example.test");
+test("supabase origin accepts the reviewed Product origin and loopback HTTP only", () => {
+  // Pinned: widening the allowed origin must be an explicit, reviewed change.
+  assert.equal(PRODUCT_SUPABASE_ORIGIN, "https://supabase-staging.51.89.174.58.sslip.io");
+  assert.equal(parseSupabaseOrigin(PRODUCT_SUPABASE_ORIGIN), PRODUCT_SUPABASE_ORIGIN);
+  assert.equal(parseSupabaseOrigin(`${PRODUCT_SUPABASE_ORIGIN}.evil.test`), null);
+  assert.equal(parseSupabaseOrigin(` ${PRODUCT_SUPABASE_ORIGIN}/auth/v1 `), PRODUCT_SUPABASE_ORIGIN);
   assert.equal(parseSupabaseOrigin("http://localhost:54321"), "http://localhost:54321");
   assert.equal(parseSupabaseOrigin("http://127.0.0.1:54321"), "http://127.0.0.1:54321");
+  assert.equal(parseSupabaseOrigin("https://panel.zariszlif.pl"), null);
+  assert.equal(parseSupabaseOrigin("https://other.supabase.test"), null);
   assert.equal(parseSupabaseOrigin("http://panel.zariszlif.pl"), null);
   assert.equal(parseSupabaseOrigin("https://user:pass@example.test"), null);
   assert.equal(parseSupabaseOrigin("javascript:alert(1)"), null);
@@ -204,11 +210,21 @@ test("supabase origin accepts HTTPS and loopback HTTP only", () => {
 
 test("secret keys are rejected and publishable keys accepted", () => {
   assert.equal(isSecretKey("sb_secret_abc"), true);
+  assert.equal(isSecretKey("  sb_secret_abc  "), true);
   assert.equal(isSecretKey(SECRET_KEY), true);
+  assert.equal(isSecretKey(` ${SECRET_KEY} `), true);
   assert.equal(isSecretKey(ANON_KEY), false);
   assert.equal(parsePublishableKey("sb_publishable_abc"), "sb_publishable_abc");
+  assert.equal(parsePublishableKey(" sb_publishable_abc "), "sb_publishable_abc");
+  assert.equal(parsePublishableKey(ANON_KEY), ANON_KEY);
   assert.equal(parsePublishableKey("sb_secret_abc"), null);
-  assert.equal(parsePublishableKey(SECRET_KEY), null);
+  assert.equal(parsePublishableKey("  sb_secret_abc  "), null);
+  assert.equal(parsePublishableKey(` ${SECRET_KEY} `), null);
+  assert.equal(parsePublishableKey("sb_publishable_"), null);
+  assert.equal(parsePublishableKey("sb_publishable_bad key"), null);
+  assert.equal(parsePublishableKey("arbitrary-string"), null);
+  assert.equal(parsePublishableKey(jwt({ role: "authenticated" })), null);
+  assert.equal(parsePublishableKey(jwt({ role: "anon", ref: "another-project-ref" })), null);
   assert.equal(parsePublishableKey(""), null);
 });
 
@@ -220,6 +236,8 @@ test("auth config fails closed on missing, unsafe or secret values", () => {
   assert.equal(parseAuthConfig({ supabaseUrl: "", supabaseAnonKey: "" }), null);
   assert.equal(parseAuthConfig({ supabaseUrl: SUPABASE_URL }), null);
   assert.equal(parseAuthConfig({ supabaseUrl: "http://evil.test", supabaseAnonKey: ANON_KEY }), null);
+  assert.equal(parseAuthConfig({ supabaseUrl: "https://evil.test", supabaseAnonKey: ANON_KEY }), null);
+  assert.equal(parseAuthConfig({ supabaseUrl: SUPABASE_URL, supabaseAnonKey: "arbitrary-string" }), null);
   assert.equal(parseAuthConfig({ supabaseUrl: SUPABASE_URL, supabaseAnonKey: SECRET_KEY }), null);
   assert.equal(parseAuthConfig(null), null);
 });

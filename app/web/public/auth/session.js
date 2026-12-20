@@ -8,7 +8,12 @@
 // project's.
 
 export const PRODUCT_SUPABASE_PROJECT_REF = "r2gnunvpkqwmuew1tupbf7lx";
+// The reviewed public origin of the Product Supabase gateway. Production
+// configuration must point here; loopback HTTP stays available for isolated
+// development and tests.
+export const PRODUCT_SUPABASE_ORIGIN = "https://supabase-staging.51.89.174.58.sslip.io";
 export const SUPABASE_SESSION_KEY = `sb-${PRODUCT_SUPABASE_PROJECT_REF}-auth-token`;
+export const PUBLISHABLE_KEY_PREFIX = "sb_publishable_";
 // Refresh a little before expiry so a request never starts with a dead token.
 export const SESSION_REFRESH_SKEW_MS = 30_000;
 
@@ -23,8 +28,8 @@ export function parseSupabaseOrigin(value) {
     return null;
   }
   if (url.username || url.password) return null;
-  if (url.protocol === "https:") return url.origin;
   if (url.protocol === "http:" && LOOPBACK_HOSTS.has(url.hostname)) return url.origin;
+  if (url.protocol === "https:" && url.origin === PRODUCT_SUPABASE_ORIGIN) return url.origin;
   return null;
 }
 
@@ -51,17 +56,29 @@ function jwtClaim(token, claim) {
 }
 
 // Reject anything that is not a publishable/anon key: a secret key must
-// never reach a public page.
+// never reach a public page. Normalize before checking so a whitespace-
+// prefixed secret cannot slip through and be trimmed into a valid-looking key.
 export function isSecretKey(value) {
   if (typeof value !== "string") return false;
-  if (value.startsWith("sb_secret_")) return true;
-  const role = jwtClaim(value, "role");
-  return role === "service_role";
+  const key = value.trim();
+  if (key.startsWith("sb_secret_")) return true;
+  return jwtClaim(key, "role") === "service_role";
 }
 
+// Accepts only the public client key formats Supabase issues: the publishable
+// key (`sb_publishable_…`) and a legacy anon JWT. A malformed key, an
+// arbitrary string or any secret/service-role key is rejected.
 export function parsePublishableKey(value) {
-  if (typeof value !== "string" || value.trim() === "" || isSecretKey(value)) return null;
-  return value.trim();
+  if (typeof value !== "string") return null;
+  const key = value.trim();
+  if (key === "" || isSecretKey(key)) return null;
+  if (key.startsWith(PUBLISHABLE_KEY_PREFIX)) {
+    const suffix = key.slice(PUBLISHABLE_KEY_PREFIX.length);
+    return /^[A-Za-z0-9_-]+$/.test(suffix) ? key : null;
+  }
+  if (jwtClaim(key, "role") !== "anon") return null;
+  const ref = jwtClaim(key, "ref");
+  return ref && ref !== PRODUCT_SUPABASE_PROJECT_REF ? null : key;
 }
 
 // Returns { supabaseUrl, supabaseAnonKey } or null (fail closed).

@@ -6,14 +6,14 @@ import { dirname, join } from "node:path";
 import { createClient } from "@supabase/supabase-js";
 import { mountConsent } from "../public/oauth/consent/consent.js";
 import { describeScope, parseAuthorizationId, safeRedirectTarget, scopeList } from "../public/oauth/consent/consent-core.js";
-import { PRODUCT_SUPABASE_PROJECT_REF, SUPABASE_SESSION_KEY } from "../public/auth/session.js";
+import { PRODUCT_SUPABASE_ORIGIN, PRODUCT_SUPABASE_PROJECT_REF, SUPABASE_SESSION_KEY } from "../public/auth/session.js";
 
 const NOW = 1_800_000_000_000;
 const NOW_SECONDS = NOW / 1000;
 const AUTHORIZATION_ID = "AbCdEf0123456789AbCdEf0123456789";
 const PAGE_URL = `https://panel.example.test/oauth/consent/?authorization_id=${AUTHORIZATION_ID}`;
-const SUPABASE_URL = "https://supabase.example.test";
-const ANON_KEY = "anon-publishable-key";
+const SUPABASE_URL = PRODUCT_SUPABASE_ORIGIN;
+const ANON_KEY = "sb_publishable_fixture";
 // Supabase's native session shape: expires_at is seconds, never milliseconds.
 const SESSION = {
   access_token: "access-token-1",
@@ -239,7 +239,9 @@ test("configuration fails closed for a non-HTTPS origin, a missing key or a serv
   ].join(".");
   const cases = {
     "http origin": { supabaseUrl: "http://supabase.example.test", supabaseAnonKey: ANON_KEY },
+    "unexpected https origin": { supabaseUrl: "https://supabase.example.test", supabaseAnonKey: ANON_KEY },
     "missing key": { supabaseUrl: SUPABASE_URL, supabaseAnonKey: "" },
+    "malformed key": { supabaseUrl: SUPABASE_URL, supabaseAnonKey: "arbitrary-string" },
     "service-role key": { supabaseUrl: SUPABASE_URL, supabaseAnonKey: serviceRoleJwt },
     "secret key": { supabaseUrl: SUPABASE_URL, supabaseAnonKey: "sb_secret_123" },
   };
