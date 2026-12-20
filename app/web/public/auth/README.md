@@ -6,10 +6,15 @@ the shared session adapter other Product Web modules import.
 ## Route
 
 - `/auth/` serves `index.html` (static, no build step, copied to `dist/auth/`).
-- `config.json` next to it holds the deployment configuration:
+- `config.json` is rendered at build time from two Docker build arguments,
+  `PRODUCT_SUPABASE_URL` and `PRODUCT_SUPABASE_PUBLISHABLE_KEY` (both empty by
+  default). The same validated configuration is written to
+  `/auth/config.json` and `/oauth/consent/config.json`:
   `{ "supabaseUrl": "https://…", "supabaseAnonKey": "sb_publishable_…" }`.
   Empty values mean "not configured": the page fails closed and shows
   `Strona logowania nie jest skonfigurowana.` Nothing else is rendered.
+  A partial, invalid, non-HTTPS (except loopback) origin or a secret /
+  service-role key fails the build; the values are never printed.
 - Only an HTTPS origin (HTTP for loopback development) and a **publishable**
   key are accepted. Secret keys (`sb_secret_…`, `service_role` JWTs) are
   rejected.

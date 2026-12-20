@@ -15,6 +15,12 @@ WORKDIR /app
 # script (scripts/install-git-hooks.mjs), which must exist in the context.
 COPY . .
 
+# Public Supabase client configuration for /auth/ and /oauth/consent/.
+# Both default to empty, which keeps the pages fail-closed. Never pass a
+# secret or service-role key: the build rejects it.
+ARG PRODUCT_SUPABASE_URL=""
+ARG PRODUCT_SUPABASE_PUBLISHABLE_KEY=""
+
 # Dev dependencies are required: the app build also type-checks app/plugin.
 RUN npm ci --include=dev
 

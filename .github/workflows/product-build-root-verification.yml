@@ -219,6 +219,32 @@ jobs:
           --file app/web/Dockerfile
           --tag product-web-root-verify:${{ github.event.pull_request.head.sha }}
           app/web
+      - name: Verify Product Web public auth configuration build inputs
+        if: steps.select.outputs.web == 'true'
+        run: |
+          set -euo pipefail
+          image="product-web-auth-config-verify:${{ github.event.pull_request.head.sha }}"
+          trap 'docker image rm "$image" "${image}-rejected" >/dev/null 2>&1 || true' EXIT
+          docker build --pull \
+            --build-context registry=./registry \
+            --build-context config=./ops/coolify \
+            --build-arg PRODUCT_SUPABASE_URL=https://fixture.supabase.test \
+            --build-arg PRODUCT_SUPABASE_PUBLISHABLE_KEY=sb_publishable_fixture \
+            --file app/web/Dockerfile --tag "$image" app/web
+          expected='{"supabaseUrl":"https://fixture.supabase.test","supabaseAnonKey":"sb_publishable_fixture"}'
+          for path in /usr/share/nginx/html/auth/config.json /usr/share/nginx/html/oauth/consent/config.json; do
+            actual="$(docker run --rm --entrypoint cat "$image" "$path")"
+            test "$actual" = "$expected"
+          done
+          if docker build \
+            --build-context registry=./registry \
+            --build-context config=./ops/coolify \
+            --build-arg PRODUCT_SUPABASE_URL=https://fixture.supabase.test \
+            --build-arg PRODUCT_SUPABASE_PUBLISHABLE_KEY=sb_secret_fixture \
+            --file app/web/Dockerfile --tag "${image}-rejected" app/web; then
+            echo "FAIL: a secret key must fail the Product Web build" >&2
+            exit 1
+          fi
       - name: Build actual Coolify Web Dockerfile (repo-root context) for release-path parity
         if: steps.select.outputs.web == 'true'
         run: >-
