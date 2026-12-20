@@ -1,1 +1,28 @@
 /* Wszystkie style interfejsu są świadomie skonsolidowane w styles.css. */
+
+/* Personal tasks: the authenticated account section inside the home dashboard. */
+.personal-tasks-card { display: grid; gap: .75rem; }
+.personal-tasks-card h2 { margin: 0; }
+.pt-heading-actions { display: flex; flex-wrap: wrap; gap: .35rem; }
+.pt-session { margin: 0; font-size: .85rem; }
+.pt-session.is-off { color: #8a3b1f; }
+.pt-session.is-ok { color: #3d5a36; }
+.pt-error { display: flex; align-items: center; justify-content: space-between; gap: .75rem; padding: .6rem .75rem; border: 1px solid #d9a38b; border-radius: 10px; background: #fff4ee; color: #6e2c15; font-size: .85rem; }
+.pt-create { display: flex; gap: .5rem; }
+.pt-create label { flex: 1; }
+.pt-create input, .pt-row input, .pt-row select { width: 100%; box-sizing: border-box; padding: .45rem .55rem; border: 1px solid #c8c2ae; border-radius: 8px; background: #fffdf6; color: inherit; font: inherit; }
+.pt-list { display: grid; gap: .5rem; }
+.pt-row { display: grid; gap: .4rem; padding: .55rem; border: 1px solid #ddd6c3; border-radius: 10px; background: #fffdf6; }
+.pt-row-main { display: flex; align-items: center; gap: .5rem; }
+.pt-version { flex: none; font-size: .72rem; color: #6b6658; }
+.pt-row-actions { display: flex; flex-wrap: wrap; gap: .35rem; }
+.pt-row-actions select { flex: 1; min-width: 8rem; }
+.pt-button { padding: .38rem .65rem; border: 1px solid #34502f; border-radius: 8px; background: #34502f; color: #fffdf6; font: inherit; font-size: .82rem; cursor: pointer; }
+.pt-button.secondary { border-color: #b9b19a; background: transparent; color: inherit; }
+.pt-button:disabled { opacity: .5; cursor: not-allowed; }
+.pt-import { border-top: 1px solid #e4ddca; padding-top: .5rem; }
+.pt-import summary { cursor: pointer; font-size: .85rem; }
+.pt-draft-row { display: flex; align-items: center; justify-content: space-between; gap: .5rem; padding: .4rem 0; }
+.pt-draft-copy { display: grid; gap: .1rem; min-width: 0; }
+.pt-draft-copy small { color: #6b6658; }
+@media (max-width: 520px) { .pt-create { flex-direction: column; } .pt-draft-row { align-items: stretch; flex-direction: column; } }
