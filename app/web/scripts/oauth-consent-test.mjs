@@ -66,9 +66,14 @@ function makeElement() {
       listeners.set(type, list);
     },
     async dispatch(type, event = {}) {
+      const state = { defaultPrevented: false, ...event };
+      state.preventDefault = () => {
+        state.defaultPrevented = true;
+      };
       for (const listener of listeners.get(type) ?? []) {
-        await listener({ preventDefault() {}, ...event });
+        await listener(state);
       }
+      return state;
     },
   };
 }
@@ -202,6 +207,28 @@ test("a link without a valid authorization_id stops before any network call", as
   assert.equal(elements.get("consent-root").dataset.state, "error");
   assert.match(elements.get("consent-status").textContent, /nie zawiera prawidłowego żądania/);
   assert.equal(elements.get("signin-form").hidden, true);
+});
+
+test("a terminal state keeps every form hidden and can never natively submit", async () => {
+  const { elements, navigations } = await runConsent({
+    routes: [],
+    pageUrl: "https://panel.example.test/oauth/consent/?authorization_id=bad id",
+  });
+  assert.equal(elements.get("consent-details").hidden, true);
+  assert.equal(elements.get("signin-form").hidden, true);
+  assert.equal(elements.get("decision-form").hidden, true);
+  elements.get("signin-email").value = "qa-dummy@example.invalid";
+  elements.get("signin-password").value = "dummy-not-a-secret";
+  const event = await elements.get("signin-form").dispatch("submit");
+  assert.equal(event.defaultPrevented, true);
+  assert.deepEqual(navigations, []);
+});
+
+test("the stylesheet makes hidden win over every layout rule", async () => {
+  // The unit environment has no browser; `[hidden]` with !important is the
+  // exact guarantee that no layout rule can render a terminal-state form.
+  const css = await readFile(new URL("../public/oauth/consent/consent.css", import.meta.url), "utf8");
+  assert.match(css, /\[hidden\]\s*\{\s*display:\s*none\s*!important;?\s*\}/);
 });
 
 test("configuration fails closed for a non-HTTPS origin, a missing key or a service-role key", async (t) => {
