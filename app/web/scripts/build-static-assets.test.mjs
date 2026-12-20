@@ -22,10 +22,10 @@ async function listPublicFiles(directory, prefix = "") {
 }
 
 test("static builder copies all public files byte-for-byte", async () => {
-  const entries = await readdir(source, { withFileTypes: true });
-  assert.ok(entries.some((entry) => entry.name === "kompas-logo.png"));
-  assert.ok(entries.some((entry) => entry.name === "__delivery-e2e.json"));
   const files = await listPublicFiles(source);
+  assert.ok(files.includes("kompas-logo.png"));
+  assert.ok(files.includes("__delivery-e2e.json"));
+  assert.ok(files.includes("oauth/consent/index.html"));
   assert.ok(files.includes("auth/index.html"));
   assert.ok(files.includes("auth/vendor/supabase-js-2.120.1.js"));
   for (const file of files) {
