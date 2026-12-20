@@ -60,13 +60,65 @@
       "consumer_evidence": {
         "status": "UNVERIFIED",
         "readback": null,
-        "detail": "Private Coolify resource; no public release endpoint. An operator audit of all registered Coolify applications/services and repository release/ops/workflow references found no active or rollback consumer of ghcr.io/jtrtdhrst/product-mascot-worker. Production is the native Coolify Git application e8rnh91jkim7cladg7lqdmfu: webhook deployment 6vymupl5w7u3grt8mtqr0mmj built main 328a03f14f4f41dd7cc6e4f568949ef4471f3a80, with healthy running image sha256:4d1b747968a29dd9082afeafae2bd6b31e4725bf52d3cd60c7d8aaa4fdf92949. The rollback is the prior local Coolify image sha256:31e8019f2eba9f7cdcd75275350ceff47db1afda3fa6a1b0aa51edd38a63e9ed, not a GHCR artifact. The audit is operator-attested; no coding agent can read the Coolify application.",
+        "detail": "Private Coolify resource; no public release endpoint. An operator audit of all registered Coolify applications/services and repository release/ops/workflow references found no active or rollback consumer of ghcr.io/jtrtdhrst/product-mascot-worker. Production is the native Coolify Git application e8rnh91jkim7cladg7lqdmfu: webhook deployment 6vymupl5w7u3grt8mtqr0mmj built main 328a03f14f4f41dd7cc6e4f568949ef4471f3a80, with healthy running image sha256:4d1b747968a29dd9082afeafae2bd6b31e4725bf52d3cd60c7d8aaa4fdf92949. No verified rollback image is available: the native rollback list is current-only, and the previously recorded image sha256:31e8019f2eba9f7cdcd75275350ceff47db1afda3fa6a1b0aa51edd38a63e9ed is absent from Docker. The audit is operator-attested; no coding agent can read the Coolify application.",
         "uuid_status": "OWNER_DECLARED",
-        "blocker": "No Coolify readback credential is available to coding agents; the production UUID, running image digest and the GHCR consumer audit are operator-declared, not independently verified from this checkout.",
+        "blocker": "No Coolify readback credential is available to coding agents; the production UUID, running image digest, native rollback availability and the GHCR consumer audit are operator-declared, not independently verified from this checkout.",
         "owner": "COO",
-        "rollback_consequence": "Removing a GHCR artifact would not remove the rollback source: rollback is the prior local Coolify image. Retained registry artifacts stay available for manual reproduction."
+        "rollback_consequence": "No rollback image is currently available, so no rollback can be exercised: the native list is current-only and the recorded image is absent. Removing a GHCR artifact cannot remove a local rollback image that no longer exists. The preserved archive is the current image only."
       },
-      "rollback": "Previous local Coolify image sha256:31e8019f2eba9f7cdcd75275350ceff47db1afda3fa6a1b0aa51edd38a63e9ed; retained OCI artifacts are not a rollback source and are never published automatically."
+      "rollback": "No verified rollback image: native rollback images are current-only (328a03f14f4f41dd7cc6e4f568949ef4471f3a80), the recorded sha256:31e8019f2eba9f7cdcd75275350ceff47db1afda3fa6a1b0aa51edd38a63e9ed is absent from Docker, and the previous revision e326f58f1c281866fadbfc57bf12ff7b0d386bb1 has no recorded image identity. The preserved archive restores only the current image. Owner: COO.",
+      "rollback_evidence": {
+        "status": "UNAVAILABLE",
+        "authority": "COO",
+        "observed_at": "2026-12-20",
+        "previous_revision": {
+          "revision": "e326f58f1c281866fadbfc57bf12ff7b0d386bb1",
+          "deployment_uuid": "zbj3uwpkswjr6r13n8x4qwvl",
+          "image_digest": null,
+          "identity_status": "REVISION_ONLY"
+        },
+        "current_revision": {
+          "revision": "328a03f14f4f41dd7cc6e4f568949ef4471f3a80",
+          "deployment_uuid": "6vymupl5w7u3grt8mtqr0mmj",
+          "image_digest": "sha256:4d1b747968a29dd9082afeafae2bd6b31e4725bf52d3cd60c7d8aaa4fdf92949"
+        },
+        "native_availability": {
+          "docker_images_to_keep": 2,
+          "rollback_images": [
+            {
+              "tag": "328a03f14f4f41dd7cc6e4f568949ef4471f3a80",
+              "image_digest": "sha256:4d1b747968a29dd9082afeafae2bd6b31e4725bf52d3cd60c7d8aaa4fdf92949"
+            }
+          ],
+          "status": "CURRENT_ONLY",
+          "detail": "The native rollback list exposes only the current deployment tag. docker_images_to_keep=2 is a cleanup limit, not proof that a previous image is retained."
+        },
+        "recorded_rollback_image": {
+          "digest": "sha256:31e8019f2eba9f7cdcd75275350ceff47db1afda3fa6a1b0aa51edd38a63e9ed",
+          "source": "ZARI-619 delivery record",
+          "native_available": false,
+          "bound_revision": null,
+          "status": "STALE_ABSENT"
+        },
+        "recoverable_archive": {
+          "path": "/root/coolify-release-backups/product-mascot-328a03f14f4f41dd7cc6e4f568949ef4471f3a80",
+          "sha256": "667c40ff102aa79019fe5e8e3d625706d34b4487601eb9fa13175f0a99b6a9af",
+          "revision": "328a03f14f4f41dd7cc6e4f568949ef4471f3a80",
+          "image_digest": "sha256:4d1b747968a29dd9082afeafae2bd6b31e4725bf52d3cd60c7d8aaa4fdf92949",
+          "oci_verification": "OCI root and all 16 referenced blobs verified; the archive lives on the Coolify host and is not readable from the coding-agent checkout",
+          "role": "CURRENT_IMAGE_RECOVERY_CHECKPOINT",
+          "restores_previous": false
+        },
+        "missing_artifact": {
+          "artifact": "Image of previous deployment zbj3uwpkswjr6r13n8x4qwvl at revision e326f58f1c281866fadbfc57bf12ff7b0d386bb1; its exact digest was never recorded. The recorded digest sha256:31e8019f2eba9f7cdcd75275350ceff47db1afda3fa6a1b0aa51edd38a63e9ed is absent and is not bound to that revision.",
+          "owner": "COO",
+          "recovery": "Not performed: no verified authorized artifact of the previous image exists. The preserved archive is the current image."
+        },
+        "cause": {
+          "determined": "Retention is count-based cleanup over application images (docker_images_to_keep=2), and Docker tags are mutable: rebuilding or redeploying can point a tag at a new image ID, leaving the older image untagged and prunable. The rollback identity was stored as a bare digest in prose, without tag, revision or deployment binding and without an availability check, so it stayed recorded after the image was removed. The native list is now current-only; the current tag and image are the running revision, not a rollback.",
+          "not_determined": "The exact e326f58 image digest and the precise eviction sequence. No Coolify credential is available to coding agents (the scoped COO credential returns 404 for the application UUID), so native retention cannot be inspected from this checkout."
+        }
+      }
     },
     {
       "id": "product-mcp-host",
