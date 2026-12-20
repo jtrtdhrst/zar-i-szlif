@@ -1,26 +1,28 @@
 # Product host MCP — Żar i Szlif
 
-Host-deployed, read-only MCP server for the Żar i Szlif `sprawnosci` catalog. It runs as
-a plain Node 24 + TypeScript container (Streamable HTTP, stateless) and authenticates
-callers with **the same Supabase Auth session the application already uses** — the JWT
-Supabase issues to the browser/mobile client. No new identity provider, no separate MCP
-token exchange, no service-role credentials.
+Host-deployed MCP server for the Żar i Szlif `sprawnosci` catalog and the signed-in user's
+own personal tasks. It runs as a plain Node 24 + TypeScript container (Streamable HTTP,
+stateless) and authenticates callers with **the same Supabase Auth session the application
+already uses** — the JWT Supabase issues to the browser/mobile client. No new identity
+provider, no separate MCP token exchange, no service-role credentials.
 
 ```
 MCP client ──Authorization: Bearer <Supabase access token>──▶ mcp/product-host
                                                                  │ verifies HS256 locally
                                                                  │ (SUPABASE_JWT_SECRET)
                                                                  ▼
-                                                    Supabase PostgREST /rest/v1/sprawnosci
+                                               Supabase PostgREST /rest/v1/sprawnosci
+                                               Supabase PostgREST /rest/v1/personal_tasks
                                                     as the calling user (RLS applies)
 ```
 
-Two read-only tools, one table, a fixed column projection. There is no write tool, no SQL
-executor, no arbitrary URL fetch and no admin surface.
+Two read-only catalog tools plus two owner-scoped task tools, fixed column projections and
+one shared task domain service behind both MCP and `/api/tasks`. There is no SQL executor,
+no arbitrary URL fetch, no admin surface and no way to address another user's rows.
 
 ## Tools
 
-Both tools run every PostgREST request with the caller's own bearer token, so row level
+All tools run every PostgREST request with the caller's own bearer token, so row level
 security behaves exactly as it does for the application.
 
 ### `list_sprawnosci`
@@ -52,6 +54,39 @@ Arg `id` (non-empty string). Returns `{ environment, ...item }` — the same fie
 `items` entry plus the deployment label — or a tool error (`isError: true`) when no
 row matches — absence is reported to the model, not as a protocol failure.
 
+### `list_tasks`
+
+| arg      | type                                          | notes                                    |
+| -------- | --------------------------------------------- | ---------------------------------------- |
+| `status` | `open` \| `in_progress` \| `done` \| `archived` | optional; archived rows are excluded by default |
+| `limit`  | integer 1–100, default 25                     | page size                                |
+| `offset` | integer ≥ 0, default 0                        | rows to skip                             |
+
+Returns `{ environment, items, count, limit, offset }` from `public.personal_tasks`, scoped
+by RLS to the caller. Each item is exactly
+`id, title, description, status, due_at, version, created_at, updated_at, archived_at` —
+never `owner_id` or `idempotency_key`.
+
+### `manage_task`
+
+| arg               | type                                                        | notes                          |
+| ----------------- | ----------------------------------------------------------- | ------------------------------ |
+| `action`          | `create` \| `update` \| `archive` \| `reopen`                | required                       |
+| `task_id`         | UUID                                                        | required except for `create`   |
+| `expected_version`| integer ≥ 1                                                 | required except for `create`; from a previous read |
+| `idempotency_key` | 8–128 chars of letters, digits, `.` `_` `:` `-`              | `create` only; a retry returns the first row |
+| `title`           | string 1–200                                                | `update`                       |
+| `description`     | string ≤ 4000 or null                                       | `update`; null clears          |
+| `due_at`          | ISO 8601 date-time or null                                   | `update`; null clears          |
+| `status`          | `open` \| `in_progress` \| `done`                             | `update`; archived only via `archive` |
+
+Returns `{ environment, task }`. The owner is always the verified session subject
+(`auth.uid()`); no tool argument can set or change it. `update`/`archive`/`reopen` fail with
+a version-conflict tool error when `expected_version` is stale, so a concurrent change is
+never overwritten. `create` with an `idempotency_key` is retry-safe. The tool is declared as
+a write (`readOnlyHint: false`), potentially destructive (`destructiveHint: true`) and not
+generally idempotent (`idempotentHint: false`).
+
 ## HTTP contract
 
 | route                                       | method      | behaviour                                                        |
@@ -62,7 +97,16 @@ row matches — absence is reported to the model, not as a protocol failure.
 | `/.well-known/oauth-protected-resource`     | GET         | RFC 9728 metadata (see below)                                    |
 | `/mcp`                                      | POST        | Streamable HTTP MCP, stateless, requires a Supabase bearer token |
 | `/mcp`                                      | GET/DELETE  | `405` with `Allow: POST` (no SSE stream, no sessions)            |
+| `/api/tasks`                                | GET         | `200 {items,count,limit,offset}` for the caller's tasks; query `status`, `limit`, `offset` |
+| `/api/tasks`                                | POST        | `201 {task}` from `{title,description?,dueAt?,idempotencyKey?}`   |
+| `/api/tasks/<uuid>`                         | PATCH       | `200 {task}` from `{action?,expectedVersion,title?,description?,dueAt?,status?}` |
 | anything else                               | any         | `404`                                                            |
+
+`/api/tasks` is the same owner-scoped domain service the MCP task tools use; it is the
+product API for the application, not a second data path. Invalid input is `400`
+`invalid_request`, an absent or foreign task is `404 not_found`, and a stale
+`expectedVersion` is `409 {error:"version_conflict", current_version}`. Error bodies never
+carry database text or task content.
 
 Missing, malformed, expired, forged, `alg:none`, non-HS256 or wrong-`aud` token on
 `POST /mcp` ⇒ `401` with
@@ -196,6 +240,45 @@ psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 \
   -f mcp/product-host/migrations/20261112_sprawnosci_catalog_fields_rollback.sql
 ```
 
+### Personal tasks (`20261220_personal_tasks.sql`)
+
+This additive migration creates `public.personal_tasks` (owner, title, description,
+status, due date, optimistic `version`, idempotency key, archive timestamp) and the
+append-only audit table `public.personal_task_events`. RLS is enabled and forced on the
+task table with select/insert/update policies for `owner_id = auth.uid()` and **no delete
+policy**; the trigger stamps `archived_at`, bumps `version`, rejects owner/key changes and
+writes the audit row. `anon` gets nothing; `authenticated` gets only the granted
+statements.
+
+**It is prepared, not applied.** The actual Supabase target and its current schema could
+not be inspected from this task, so production DDL and real-data writes remain pending
+separate owner authorization and a verified rollback. The operator applies it to the
+intended database only after that check:
+
+```bash
+psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 \
+  -f mcp/product-host/migrations/20261220_personal_tasks.sql
+```
+
+Verify:
+
+```sql
+select relname, relrowsecurity, relforcerowsecurity from pg_class
+where oid in ('public.personal_tasks'::regclass, 'public.personal_task_events'::regclass);
+select polname, polcmd from pg_policy
+where polrelid = 'public.personal_tasks'::regclass order by polname;
+select tgname from pg_trigger
+where tgrelid = 'public.personal_tasks'::regclass and not tgisinternal order by tgname;
+```
+
+Rollback (drops the triggers, functions, audit table and task table this migration
+created; it deletes personal task rows, so confirm the target first):
+
+```bash
+psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 \
+  -f mcp/product-host/migrations/20261220_personal_tasks_rollback.sql
+```
+
 ## Deployment contract
 
 - Source: `jtrtdhrst/zar-i-szlif`, branch `main` after reviewed merge.
@@ -255,6 +338,9 @@ curl -s -X POST "$BASE/mcp" \
   -H 'content-type: application/json' \
   -H 'accept: application/json, text/event-stream' \
   -d '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"list_sprawnosci","arguments":{"limit":3}}}'
+
+# product task API (same session; own rows only)
+curl -s "$BASE/api/tasks?limit=3" -H "authorization: Bearer $TOKEN"
 ```
 
 Rollback: redeploy the previous immutable image digest in Coolify. Rolling the database
@@ -275,5 +361,16 @@ additive, so an older image keeps working with the new columns in place.
   silently change meaning.
 - No PII is projected beyond the catalog columns; the caller's `sub` is used only for
   logging correlation and never injected into a query.
+- Personal task ownership is derived only from the verified Supabase session
+  (`auth.uid()` in the database). No tool argument or API field can set `owner_id`, and the
+  RLS policies plus the update trigger reject owner or idempotency-key changes. The task
+  DTO allowlist deliberately omits `owner_id` and `idempotency_key`.
+- Task writes use optimistic concurrency (`version`) and an optional per-owner
+  idempotency key; a stale version is a conflict, not an overwrite, and a retried create
+  returns the row created by the first attempt. Task text is never logged and never placed
+  in an error body.
+- The live personal-task target is unverified in this delivery: the migration and code are
+  tested against a disposable Postgres, not the production Supabase project. Release stays
+  pending until the actual target, schema and rollback are verified by their owners.
 
 Preview gate E2E 2026-11-12.

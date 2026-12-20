@@ -4,10 +4,14 @@
 //   GET  /                                        public service info
 //   GET  /.well-known/oauth-protected-resource    RFC 9728 protected-resource metadata
 //   POST /mcp                                     Streamable HTTP MCP (stateless, bearer auth)
+//   GET  /api/tasks                               list the caller's personal tasks
+//   POST /api/tasks                               create a personal task
+//   PATCH /api/tasks/<uuid>                        update/archive/reopen a personal task
 //   GET/DELETE /mcp                               405 by design (no SSE stream, no sessions)
 //
-// POST /mcp without a valid Supabase Auth access token returns 401 with the
-// RFC 9728 challenge pointing at the metadata document above.
+// Requests without a valid Supabase Auth access token return 401 with the
+// RFC 9728 challenge pointing at the metadata document above. The API is the
+// same owner-scoped domain service the MCP task tools use.
 
 import { createServer } from "node:http";
 import type { IncomingMessage, Server, ServerResponse } from "node:http";
@@ -22,7 +26,14 @@ import {
 } from "./config.ts";
 import type { Logger } from "./logger.ts";
 import { createProductMcpServer } from "./mcp-server.ts";
-import type { SprawnoscRepository } from "./supabase.ts";
+import { InvalidArgumentError, PostgrestError, type SprawnoscRepository } from "./supabase.ts";
+import {
+  TASKS_LIMIT_DEFAULT,
+  TaskNotFoundError,
+  TaskVersionConflictError,
+  type ManageTaskCommand,
+  type TaskService,
+} from "./tasks.ts";
 
 const MAX_BODY_BYTES = 256 * 1024;
 
@@ -31,6 +42,7 @@ export interface AppDeps {
   logger: Logger;
   authenticate: Authenticator;
   repository: SprawnoscRepository;
+  tasks: TaskService;
 }
 
 class HttpError extends Error {
@@ -88,31 +100,82 @@ async function readJsonBody(req: IncomingMessage): Promise<unknown> {
   }
 }
 
+function asRecord(value: unknown): Record<string, unknown> {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    throw new InvalidArgumentError("request body must be a JSON object");
+  }
+  return value as Record<string, unknown>;
+}
+
+function readString(record: Record<string, unknown>, field: string): string | undefined {
+  const value = record[field];
+  if (value === undefined) return undefined;
+  if (typeof value !== "string") throw new InvalidArgumentError(`${field} must be a string`);
+  return value;
+}
+
+function readNullableString(
+  record: Record<string, unknown>,
+  field: string,
+): string | null | undefined {
+  const value = record[field];
+  if (value === undefined || value === null || typeof value === "string") {
+    return value;
+  }
+  throw new InvalidArgumentError(`${field} must be a string or null`);
+}
+
+function readNumber(record: Record<string, unknown>, field: string): number | undefined {
+  const value = record[field];
+  if (value === undefined) return undefined;
+  if (typeof value !== "number") throw new InvalidArgumentError(`${field} must be a number`);
+  return value;
+}
+
+function intParam(raw: string | null, fallback: number, name: string): number {
+  if (raw === null) return fallback;
+  const value = Number(raw);
+  if (!Number.isInteger(value)) throw new InvalidArgumentError(`${name} must be an integer`);
+  return value;
+}
+
 export function createApp(deps: AppDeps): Server {
-  const { config, logger, authenticate, repository } = deps;
+  const { config, logger, authenticate, repository, tasks } = deps;
   const challenge = `Bearer resource_metadata="${config.publicOrigin}/.well-known/oauth-protected-resource"`;
 
-  async function handleMcp(req: IncomingMessage, res: ServerResponse): Promise<void> {
-    let actor: { sub: string };
+  /** Authenticate and return the caller's raw token, or answer 401 and return null. */
+  function authenticateCaller(
+    req: IncomingMessage,
+    res: ServerResponse,
+    surface: string,
+  ): string | null {
     try {
-      actor = authenticate(req.headers.authorization);
+      const actor = authenticate(req.headers.authorization);
+      logger.debug(`${surface} request`, { actor: actor.sub, method: req.method });
+      return extractToken(req.headers.authorization);
     } catch (error) {
       const reason = error instanceof AuthError ? error.reason : "invalid_token";
-      logger.warn("rejected mcp request", { reason });
+      logger.warn(`rejected ${surface} request`, { reason });
       sendJson(
         res,
         401,
         { error: "invalid_token", error_description: "a valid Supabase Auth access token is required" },
         { "www-authenticate": challenge },
       );
-      return;
+      return null;
     }
+  }
+
+  async function handleMcp(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const accessToken = authenticateCaller(req, res, "mcp");
+    if (accessToken === null) return;
 
     const body = await readJsonBody(req);
 
     const mcpServer = createProductMcpServer({
       repository,
-      accessToken: extractToken(req.headers.authorization),
+      tasks,
+      accessToken,
       logger,
       environment: config.environment,
     });
@@ -129,9 +192,100 @@ export function createApp(deps: AppDeps): Server {
     };
     res.on("close", close);
 
-    logger.debug("mcp request", { actor: actor.sub, method: req.method });
     await mcpServer.connect(transport);
     await transport.handleRequest(req, res, body);
+  }
+
+  function sendTaskApiError(res: ServerResponse, error: unknown): void {
+    if (error instanceof InvalidArgumentError) {
+      sendJson(res, 400, { error: "invalid_request", message: error.message });
+      return;
+    }
+    if (error instanceof TaskNotFoundError) {
+      sendJson(res, 404, { error: "not_found" });
+      return;
+    }
+    if (error instanceof TaskVersionConflictError) {
+      sendJson(res, 409, {
+        error: "version_conflict",
+        current_version: error.currentVersion,
+      });
+      return;
+    }
+    if (error instanceof HttpError) {
+      sendJson(res, error.status, { error: error.message });
+      return;
+    }
+    if (error instanceof PostgrestError) {
+      logger.warn("personal task api upstream failure", { status: error.status });
+      if (error.status === 401) {
+        sendJson(res, 401, { error: "invalid_token" }, { "www-authenticate": challenge });
+      } else if (error.status === 403) {
+        sendJson(res, 403, { error: "forbidden" });
+      } else if (error.status === 404) {
+        sendJson(res, 404, { error: "not_found" });
+      } else {
+        sendJson(res, 502, { error: "upstream_error" });
+      }
+      return;
+    }
+    logger.error("unhandled personal task api failure", {
+      reason: error instanceof Error ? error.name : typeof error,
+    });
+    sendJson(res, 500, { error: "internal_error" });
+  }
+
+  async function handleTasksApi(
+    req: IncomingMessage,
+    res: ServerResponse,
+    pathname: string,
+  ): Promise<void> {
+    const accessToken = authenticateCaller(req, res, "api");
+    if (accessToken === null) return;
+
+    try {
+      if (pathname === "/api/tasks" && req.method === "GET") {
+        const url = new URL(req.url ?? "/", "http://localhost");
+        const result = await tasks.list(accessToken, {
+          status: url.searchParams.get("status") ?? undefined,
+          limit: intParam(url.searchParams.get("limit"), TASKS_LIMIT_DEFAULT, "limit"),
+          offset: intParam(url.searchParams.get("offset"), 0, "offset"),
+        });
+        sendJson(res, 200, result);
+        return;
+      }
+      if (pathname === "/api/tasks" && req.method === "POST") {
+        const record = asRecord(await readJsonBody(req));
+        const task = await tasks.manage(accessToken, {
+          action: "create",
+          title: readString(record, "title"),
+          description: readNullableString(record, "description"),
+          dueAt: readNullableString(record, "dueAt"),
+          idempotencyKey: readString(record, "idempotencyKey"),
+        });
+        sendJson(res, 201, { task });
+        return;
+      }
+      const match = /^\/api\/tasks\/([^/]+)$/.exec(pathname);
+      if (match && req.method === "PATCH") {
+        const record = asRecord(await readJsonBody(req));
+        const action = readString(record, "action") ?? "update";
+        const task = await tasks.manage(accessToken, {
+          action: action as ManageTaskCommand["action"],
+          taskId: match[1],
+          expectedVersion: readNumber(record, "expectedVersion"),
+          title: readString(record, "title"),
+          description: readNullableString(record, "description"),
+          dueAt: readNullableString(record, "dueAt"),
+          status: readString(record, "status"),
+        });
+        sendJson(res, 200, { task });
+        return;
+      }
+      sendJson(res, 405, { error: "method_not_allowed" }, { allow: "GET, POST, PATCH" });
+    } catch (error) {
+      sendTaskApiError(res, error);
+    }
   }
 
   return createServer((req, res) => {
@@ -187,6 +341,10 @@ export function createApp(deps: AppDeps): Server {
             return;
           }
           await handleMcp(req, res);
+          return;
+        }
+        if (pathname === "/api/tasks" || pathname.startsWith("/api/tasks/")) {
+          await handleTasksApi(req, res, pathname);
           return;
         }
         sendJson(res, 404, { error: "not_found" });

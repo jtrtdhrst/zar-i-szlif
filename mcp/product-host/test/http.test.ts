@@ -6,6 +6,7 @@ import { loadConfig, type Config } from "../src/config.ts";
 import { createApp } from "../src/http.ts";
 import { createLogger } from "../src/logger.ts";
 import { createSprawnoscRepository } from "../src/supabase.ts";
+import { createPersonalTaskRepository, createTaskService } from "../src/tasks.ts";
 import { createFetchStub, sampleRow, type StubHandler } from "./helpers/postgrest.ts";
 import { TEST_SECRET, TEST_USER_ID, signToken, validClaims, validToken } from "./helpers/jwt.ts";
 
@@ -49,6 +50,12 @@ async function withApp(
       config: { url: appConfig.supabaseUrl, anonKey: appConfig.supabaseAnonKey },
       fetchImpl: stub.fetchImpl,
     }),
+    tasks: createTaskService(
+      createPersonalTaskRepository({
+        config: { url: appConfig.supabaseUrl, anonKey: appConfig.supabaseAnonKey },
+        fetchImpl: stub.fetchImpl,
+      }),
+    ),
   });
   await new Promise<void>((resolve) => app.listen(0, "127.0.0.1", resolve));
   const { port } = app.address() as AddressInfo;
@@ -75,7 +82,7 @@ const initializeBody = {
   params: {
     protocolVersion: "2025-06-18",
     capabilities: {},
-    clientInfo: { name: "product-host-contract-test", version: "0.1.1" },
+    clientInfo: { name: "product-host-contract-test", version: "0.2.0" },
   },
 };
 
@@ -97,7 +104,7 @@ test("a valid Supabase token can initialize, list tools and read the catalog", a
       const toolsJson = (await toolsResponse.json()) as { result?: { tools?: Array<{ name: string }> } };
       assert.deepEqual(
         toolsJson.result?.tools?.map((tool) => tool.name).sort(),
-        ["get_sprawnosc", "list_sprawnosci"],
+        ["get_sprawnosc", "list_sprawnosci", "list_tasks", "manage_task"],
       );
 
       const callResponse = await mcpPost(
@@ -381,7 +388,7 @@ test("public endpoints expose health, service info and protected-resource metada
       assert.deepEqual(await health.json(), {
         ok: true,
         name: "zar-i-szlif-product-host-mcp",
-        version: "0.1.1",
+        version: "0.2.0",
         // Public health carries only the informational deployment label: no
         // credential, Supabase origin or other configuration value.
         environment: "unit-test",
@@ -495,7 +502,7 @@ test("/health reports MCP_ENVIRONMENT for explicit, default and blank values", a
           {
             ok: true,
             name: "zar-i-szlif-product-host-mcp",
-            version: "0.1.1",
+            version: "0.2.0",
             environment: expected,
           },
           `${label}: health payload`,
