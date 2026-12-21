@@ -105,6 +105,8 @@ test("fixture test covers the required positive and negative paths", () => {
   ]) {
     assert.ok(testSql.includes(needle), `missing case: ${needle}`);
   }
+  // The real auth.users rejects a second non-SSO row with the same address.
+  assert.ok(testSql.includes("is_sso_user = true"), "the synthetic duplicate must be an SSO identity");
 });
 
 // Live behaviour -----------------------------------------------------------
@@ -161,7 +163,8 @@ test("live invite-email SQL: applies, resolves, rolls back preserving data", { s
     psql(url, [
       "-c",
       `create schema if not exists auth;
-       create table if not exists auth.users (id uuid primary key, email text, email_confirmed_at timestamptz);
+       create table if not exists auth.users (id uuid primary key, email text, email_confirmed_at timestamptz, is_sso_user boolean not null default false);
+       create unique index if not exists users_email_partial_key on auth.users (email) where is_sso_user = false;
        create or replace function auth.uid() returns uuid language sql stable as $fn$
          select nullif(coalesce(current_setting('request.jwt.claims', true), '{}')::jsonb ->> 'sub', '')::uuid $fn$;
        create or replace function auth.jwt() returns jsonb language sql stable as $fn$
