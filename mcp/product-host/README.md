@@ -419,6 +419,87 @@ psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 \
 positive/negative test runs only when `MIGRATION_ACL_TEST_URL` points at a disposable
 database and `psql` is installed.
 
+### Teams and membership (`20261221_product_teams.sql`)
+
+Additive migration for the Product team model: `public.product_teams`,
+`public.product_team_memberships`, `public.product_user_profiles`,
+`public.product_team_invitations` and the append-only `public.product_team_events`.
+
+Invariants are database-enforced:
+
+- a user has **at most one ACTIVE membership** (`product_team_memberships_one_active_per_user`
+  partial unique index), so concurrent joins cannot put one user in two teams;
+- a team has **at most one ACTIVE `drużynowy`** (partial unique index) and, while it has any
+  ACTIVE member, **exactly one** (deferred constraint trigger
+  `product_team_memberships_guard`). The `drużynowy` is a membership row of that same team,
+  so the leader always belongs to the team they lead;
+- leadership transfer demotes and promotes in one transaction, so no other session ever
+  sees a leaderless team.
+
+`authenticated` gets `select` on the team tables only (RLS-scoped to the caller's team;
+invitations only for the team's `drużynowy`); every write is a `SECURITY DEFINER` function.
+`public.product_user_profiles` has RLS, no policy and no grant: it mirrors the normalized
+email keyed by `auth.users.id` for invite lookup and is never readable through the API.
+`anon` gets nothing, and `auth.users` is never modified.
+
+**API contract for the Web consumer (ZARI-671):**
+
+| call | returns | notes |
+| --- | --- | --- |
+| `rpc/product_team_bootstrap()` | `team_id uuid` | idempotent; provisions the caller's isolated personal team on first call |
+| `rpc/product_team_invite(p_email text)` | `invitation_id uuid` | `drużynowy` only; retry returns the pending invitation |
+| `rpc/product_team_accept_invitation(p_invitation_id uuid)` | `team_id uuid` | invitee only; leaves a previous team; a leader with other members must transfer first; retry is idempotent |
+| `rpc/product_team_transfer_leadership(p_new_leader uuid)` | `void` | current `drużynowy` only; target must be an ACTIVE member |
+| `select` on `product_teams`, `product_team_memberships` | caller's team and members | no PII: opaque `user_id`s, role, dates |
+| `select` on `product_team_invitations` | team's pending invitations | `drużynowy` only; `invitee_id`, never an email |
+
+There is no bulk backfill of `auth.users`: the shared Auth database also holds accounts
+from other products, so membership is provisioned lazily per signed-in user instead of
+importing unrelated accounts. A confirmed caller has a verified JWT, so no
+`auth.users.email_confirmed_at` read is needed; the normalized email comes from the signed
+JWT claim, and an email change is reflected on the next call.
+
+Residual privacy note: the normalized address is stored (not encrypted) in the no-grant
+mirror table until the separate encryption/blind-index track lands; it is never returned by
+the API or MCP tools.
+
+**It is prepared, not applied.** The operator applies it to the Product Supabase target
+only after independent review, a protected merge, a restorable backup and a collision
+check:
+
+```bash
+psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 \
+  -f mcp/product-host/migrations/20261221_product_teams.sql
+```
+
+Verify:
+
+```sql
+select relname, relrowsecurity from pg_class
+where oid in ('public.product_teams'::regclass, 'public.product_team_memberships'::regclass,
+              'public.product_user_profiles'::regclass, 'public.product_team_invitations'::regclass,
+              'public.product_team_events'::regclass);
+select indexname from pg_indexes where schemaname = 'public' and tablename like 'product_team%';
+select proname, prosecdef, proconfig from pg_proc
+where pronamespace = 'public'::regnamespace and proname like 'product\_%';
+select count(*) from public.product_team_memberships where left_at is null; -- invariants hold on real rows
+```
+
+Rollback (drops only what the forward migration created; dump the five tables first if
+team data must survive):
+
+```bash
+psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 \
+  -f mcp/product-host/migrations/20261221_product_teams_rollback.sql
+```
+
+`test/team-membership-migration.test.ts` pins both SQL files and runs the full fixture
+scenario (`migrations/20261221_product_teams_test.sql`: enrollment, multiple members,
+exactly one leader, normalized email collision, cross-team denial, unauthorized
+membership/leadership changes, invite/accept retries, expired invitation, leaderless-team
+guard) plus concurrent bootstrap/transfer and rollback preservation only when
+`MIGRATION_TEAMS_TEST_URL` points at a disposable database with `psql` installed.
+
 ## Deployment contract
 
 - Source: `jtrtdhrst/zar-i-szlif`, branch `main` after reviewed merge.
