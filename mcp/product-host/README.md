@@ -506,8 +506,9 @@ importing unrelated accounts. `product_team_bootstrap()` is the entry point of e
 operation and refreshes the email mirror from the caller's authoritative `auth.users.email`
 (lowercased and trimmed) only after `email_confirmed_at` is set, so a confirmed email change
 is reflected on the next bootstrap even before the token refreshes and never regresses to a
-stale JWT claim — an invite to the previous address stops resolving, an invite to the new one
-works. An absent, unconfirmed or malformed address is rejected (a token whose subject has no
+stale JWT claim. Invitation lookup reads the same current confirmed `auth.users.email`
+directly (see “Invitation lookup by current email”), so after a confirmed email change the
+previous address stops resolving and the new one resolves even before that next bootstrap. An absent, unconfirmed or malformed address is rejected (a token whose subject has no
 `auth.users` row is treated as unauthenticated), and a second account claiming the same
 normalized address is rejected by the unique constraint (GoTrue's SSO duplicate-email
 exception is the documented boundary). Teams are never deleted: when the last ACTIVE member
@@ -671,6 +672,46 @@ installed, runs the fixture
 unconfirmed/missing/malformed rejection with no writes, deleted-identity rejection, a
 confirmed email change with a stale token, duplicate normalized address, existing member,
 anon denial), concurrent bootstrap and rollback preservation.
+
+### Invitation lookup by current email (`20261221_product_teams_invite_current_email.sql`)
+
+Corrective migration for ZARI-690: `product_team_invite(p_email)` resolved the invitee only
+through `product_user_profiles.email_normalized`, so after a confirmed Auth email change and
+before the invitee's next bootstrap the old address still resolved and the new one did not.
+This additive migration replaces only that function: the caller stays `auth.uid()`, the
+`drużynowy` check, the per-caller advisory lock and the invitation idempotency are unchanged,
+and the invitee is resolved from the current `auth.users.email` (lowercased and trimmed) of an
+existing Product profile, only when `email_confirmed_at` is set. A normalized address matching
+more than one Product profile is rejected (`21000`) instead of picking one; an absent,
+unconfirmed or unknown address keeps the existing `22023` rejection. The invitation still
+stores the invitee UUID, never the address, and the function returns only the invitation id.
+No row, table, policy, other function, shared Auth setting or grant is widened. It must run
+after the teams and confirmed-email migrations (the already-applied migrations stay in place):
+
+```bash
+psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 \
+  -f mcp/product-host/migrations/20261221_product_teams_invite_current_email.sql
+```
+
+Verify the definition and the effective grants:
+
+```sql
+select pg_get_functiondef('public.product_team_invite(text)'::regprocedure);
+select has_function_privilege('anon', 'public.product_team_invite(text)', 'EXECUTE') as anon,
+       has_function_privilege('authenticated', 'public.product_team_invite(text)', 'EXECUTE') as authenticated;
+```
+
+The rollback (`20261221_product_teams_invite_current_email_rollback.sql`) restores the previous
+mirror-based definition, changes no data and keeps the narrowed EXECUTE grants; it re-opens
+the stale-address lookup and is only for reverting the source change.
+`test/team-invite-current-email-migration.test.ts` pins all six files and, when
+`MIGRATION_TEAMS_INVITE_EMAIL_TEST_URL` points at a disposable database with `psql` installed,
+runs the fixture
+(`migrations/20261221_product_teams_invite_current_email_test.sql`: old/new addresses before
+and after the invitee's next bootstrap, stale token, retry idempotency, stable invitee UUID,
+unconfirmed/deleted/never-enrolled identities, ambiguous normalized match, existing
+invitation, self-invite, member and anon denial, mirror privacy), the authenticated-only ACL
+and rollback preservation.
 
 ## Deployment contract
 
