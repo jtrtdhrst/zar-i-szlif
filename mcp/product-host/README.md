@@ -115,14 +115,15 @@ carry database text or task content.
 Every authenticated Product entry path (`POST /mcp` and `/api/tasks[/<uuid>]`) calls
 `rpc/product_team_bootstrap()` with the caller's own token before serving the request, so a
 verified user has exactly one team even when the Web team panel never mounts. The call is
-idempotent and takes no argument: identity and email come only from the signed token, an
-existing membership is reused (never moved or re-provisioned), and concurrent first requests
-converge through the database's per-user lock and one-active-membership index. An identity the
-database cannot enroll (absent, unconfirmed or invalid email, normalized-address collision) is
-refused with `403 {error:"team_enrollment_required"}` before any tool or task query runs; a
-rejected token is `401` with the challenge below and a database outage is `502
-upstream_error`. The host never enumerates `auth.users` and never accepts a team id, member id
-or role from the request.
+idempotent and takes no argument: identity is the signed token's `auth.uid()`, while the
+current email and its confirmation state come from the authoritative `auth.users` row, never
+from the token's `email` claim. An existing membership is reused (never moved or
+re-provisioned), and concurrent first requests converge through the database's per-user lock
+and one-active-membership index. An identity the database cannot enroll (absent, unconfirmed
+or invalid email, normalized-address collision) is refused with `403
+{error:"team_enrollment_required"}` before any tool or task query runs; a rejected token is
+`401` with the challenge below and a database outage is `502 upstream_error`. The host never
+enumerates `auth.users` and never accepts a team id, member id or role from the request.
 
 ### CORS (Product Web only)
 
@@ -502,10 +503,12 @@ email keyed by `auth.users.id` for invite lookup and is never readable through t
 There is no bulk backfill of `auth.users`: the shared Auth database also holds accounts
 from other products, so membership is provisioned lazily per signed-in user instead of
 importing unrelated accounts. `product_team_bootstrap()` is the entry point of every team
-operation and refreshes the email mirror from the signed JWT `email` claim (lowercased and
-trimmed), so a confirmed email change is reflected after the user's next sign-in and
-bootstrap — an invite to the previous address stops resolving, an invite to the new one
-works. A JWT without an email claim is rejected, and a second account claiming the same
+operation and refreshes the email mirror from the caller's authoritative `auth.users.email`
+(lowercased and trimmed) only after `email_confirmed_at` is set, so a confirmed email change
+is reflected on the next bootstrap even before the token refreshes and never regresses to a
+stale JWT claim — an invite to the previous address stops resolving, an invite to the new one
+works. An absent, unconfirmed or malformed address is rejected (a token whose subject has no
+`auth.users` row is treated as unauthenticated), and a second account claiming the same
 normalized address is rejected by the unique constraint (GoTrue's SSO duplicate-email
 exception is the documented boundary). Teams are never deleted: when the last ACTIVE member
 leaves, the team is marked `retired_at`, its pending invitations are revoked, and it can
@@ -630,6 +633,44 @@ installed, runs the fixture
 five identities, recipient visibility across teams, unrelated-user denial, leader
 visibility, expired and accepted invitations, write/anon denial, existing invariants) plus
 idempotency and rollback preservation.
+
+### Confirmed enrollment email (`20261221_product_teams_confirmed_email.sql`)
+
+Corrective migration for ZARI-685: `product_team_bootstrap()` mirrored the email from the
+signed JWT `email` claim and only checked it was non-empty, so an unconfirmed address could
+enroll and a stale token could overwrite a newer mirror. This additive migration replaces
+only that function: the caller stays `auth.uid()`, while the current address and its
+confirmation state come from the authoritative `auth.users` row (`email`,
+`email_confirmed_at`). A token whose subject has no `auth.users` row is unauthenticated
+(`42501`); an absent, unconfirmed or malformed address is rejected (`22023`) before any
+write; a normalized-address collision still raises `23505`. The mirror lifecycle,
+memberships, idempotency, per-user lock, every other function, policy, grant and row are
+unchanged. It must run after the teams migration (the already-applied migrations stay in
+place):
+
+```bash
+psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 \
+  -f mcp/product-host/migrations/20261221_product_teams_confirmed_email.sql
+```
+
+Verify the definition and the effective grants:
+
+```sql
+select pg_get_functiondef('public.product_team_bootstrap()'::regprocedure);
+select has_function_privilege('anon', 'public.product_team_bootstrap()', 'EXECUTE') as anon,
+       has_function_privilege('authenticated', 'public.product_team_bootstrap()', 'EXECUTE') as authenticated;
+```
+
+The rollback (`20261221_product_teams_confirmed_email_rollback.sql`) restores the previous
+function definition, changes no data and keeps the narrowed EXECUTE grants; it re-opens the
+unverified JWT-email behavior and is only for reverting the source change.
+`test/team-confirmed-email-migration.test.ts` pins all five files and, when
+`MIGRATION_TEAMS_CONFIRMED_EMAIL_TEST_URL` points at a disposable database with `psql`
+installed, runs the fixture
+(`migrations/20261221_product_teams_confirmed_email_test.sql`: confirmed enrollment,
+unconfirmed/missing/malformed rejection with no writes, deleted-identity rejection, a
+confirmed email change with a stale token, duplicate normalized address, existing member,
+anon denial), concurrent bootstrap and rollback preservation.
 
 ## Deployment contract
 
