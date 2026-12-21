@@ -246,6 +246,7 @@ function teamV2(){
   return `<section class="page wide context-page">
     ${pageHead("Kontekst zastępu",S.team.name,"Informacje, które pomagają dopasować rekomendacje i plan pracy do realiów zastępu.")}
     ${tabs}
+    <team-membership-panel></team-membership-panel>
     ${S.contextTab==="profile"?profile:S.contextTab==="reality"?reality:skills}
   </section>`;
 }
