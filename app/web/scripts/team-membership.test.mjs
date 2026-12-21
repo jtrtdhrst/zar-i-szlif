@@ -140,7 +140,7 @@ function createFakeSupabase() {
 
     if (path === "/rest/v1/rpc/product_team_accept_invitation" && method === "POST") {
       const invitation = invitations.get(String(body?.p_invitation_id || ""));
-      if (!invitation) return sqlError("P0002", "invitation not found");
+      if (!invitation || invitation.invitee_id !== callerId) return sqlError("P0002", "invitation not found");
       if (invitation.accepted_at) return jsonResponse(200, invitation.team_id);
       if (invitation.revoked_at || new Date(invitation.expires_at) <= new Date()) {
         return sqlError("22023", "invitation is no longer valid");
@@ -198,6 +198,22 @@ function createFakeSupabase() {
     }
 
     if (path === "/rest/v1/product_team_invitations" && method === "GET") {
+      const inviteeFilter = requestUrl.searchParams.get("invitee_id");
+      if (inviteeFilter) {
+        // ZARI-682 recipient-only policy: a caller reads only rows addressed to them.
+        const inviteeId = inviteeFilter.startsWith("eq.") ? inviteeFilter.slice(3) : null;
+        const pendingOnly = requestUrl.searchParams.get("accepted_at") === "is.null";
+        const unrevokedOnly = requestUrl.searchParams.get("revoked_at") === "is.null";
+        const rows =
+          inviteeId === callerId
+            ? [...invitations.values()]
+                .filter((invitation) => invitation.invitee_id === callerId)
+                .filter((invitation) => !pendingOnly || !invitation.accepted_at)
+                .filter((invitation) => !unrevokedOnly || !invitation.revoked_at)
+                .map(({ id, team_id, created_at, expires_at }) => ({ id, team_id, created_at, expires_at }))
+            : [];
+        return jsonResponse(200, rows);
+      }
       const current = activeMembership(callerId);
       const filter = requestUrl.searchParams.get("team_id");
       const teamId = filter?.startsWith("eq.") ? filter.slice(3) : null;
@@ -306,6 +322,29 @@ test("non-leaders and foreign teams are denied by the server contract", async ()
   await assert.rejects(bobClient.transferLeadership(alice.id), (error) => error.code === "denied");
   assert.deepEqual(await bobClient.members("team-foreign"), [], "RLS hides another team's members");
   await assert.rejects(bobClient.accept("inv-foreign"), (error) => error.code === "not_found");
+});
+
+test("an invitee sees and accepts their own pending invitation in-app", async () => {
+  const { fake, alice, bob, carol } = seeded();
+  const aliceClient = clientFor(fake, createStorage({ [SESSION_KEY]: sessionFor(alice) }));
+  const bobClient = clientFor(fake, createStorage({ [SESSION_KEY]: sessionFor(bob) }));
+  const carolClient = clientFor(fake, createStorage({ [SESSION_KEY]: sessionFor(carol) }));
+  await aliceClient.bootstrap();
+  const invitationId = await aliceClient.invite("bob@example.com");
+
+  const bobData = normalizeTeamData(await bobClient.load());
+  assert.deepEqual(bobData.inbox.map((invitation) => invitation.id), [invitationId]);
+  assert.ok(!JSON.stringify(bobData.inbox).includes("bob@example.com"), "the inbox carries no e-mail");
+  const carolData = normalizeTeamData(await carolClient.load());
+  assert.deepEqual(carolData.inbox, [], "unrelated users never see the invitation");
+  await assert.rejects(carolClient.accept(invitationId), (error) => error.code === "not_found");
+
+  // Accept straight from the in-app inbox: no pasted UUID, no out-of-band link.
+  const joinedTeamId = await bobClient.accept(bobData.inbox[0].id);
+  const bobTeam = normalizeTeamData(await bobClient.load());
+  assert.equal(bobTeam.teamId, joinedTeamId);
+  assert.equal(bobTeam.leader.userId, alice.id);
+  assert.deepEqual(bobTeam.inbox, [], "accepted invitations leave the inbox");
 });
 
 test("leadership transfer keeps exactly one leader and validates the target", async () => {
@@ -458,6 +497,16 @@ test("render covers signed-out, loading, ready and denied states", () => {
   assert.ok(!memberView.includes('data-tm-form="invite"'));
   assert.ok(!memberView.includes('data-tm-form="transfer"'));
   assert.match(memberView, /data-tm-form="accept"/);
+
+  const inboxData = normalizeTeamData({
+    teamId: "team-1",
+    team: { name: "Zastęp" },
+    members: [{ user_id: bob.id, role: "member", joined_at: "2026-12-02T00:00:00Z" }],
+    inbox: [{ id: "inv-9", team_id: "team-1", expires_at: "2026-12-30T00:00:00Z" }],
+  });
+  const inboxView = renderTeamPanel({ status: "ready", data: inboxData }, { userId: bob.id, email: bob.email });
+  assert.match(inboxView, /Twoje zaproszenia/);
+  assert.match(inboxView, /data-tm-action="accept-invite" data-tm-invitation="inv-9"/);
 
   const denied = renderTeamPanel(
     { status: "error", error: { code: "denied", message: "Brak uprawnień do tej operacji." } },

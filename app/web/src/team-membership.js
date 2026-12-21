@@ -162,6 +162,15 @@ export function createTeamClient(options = {}) {
       `select=id,team_id,invitee_id,created_at,expires_at,accepted_at,revoked_at&team_id=eq.${encodeURIComponent(teamId)}&order=created_at.desc`
     );
 
+  // ZARI-682 recipient-only RLS lets the invitee read invitations addressed to
+  // them; the explicit filter keeps the query scoped even before that policy
+  // is live and never asks for another person's rows.
+  const inviteeInvitations = async (userId) =>
+    select(
+      "product_team_invitations",
+      `select=id,team_id,created_at,expires_at&invitee_id=eq.${encodeURIComponent(userId)}&accepted_at=is.null&revoked_at=is.null&order=created_at.desc`
+    );
+
   const invite = async (email) => {
     const invitationId = await rpc("product_team_invite", { p_email: String(email) });
     if (typeof invitationId !== "string" || !invitationId) {
@@ -177,15 +186,21 @@ export function createTeamClient(options = {}) {
   };
 
   const load = async (knownTeamId) => {
+    const session = currentSession();
     const teamId = knownTeamId || (await bootstrap());
-    const [teamRow, memberRows, invitationRows] = await Promise.all([team(teamId), members(teamId), invitations(teamId)]);
-    return { teamId, team: teamRow, members: memberRows, invitations: invitationRows };
+    const [teamRow, memberRows, invitationRows, inboxRows] = await Promise.all([
+      team(teamId),
+      members(teamId),
+      invitations(teamId),
+      inviteeInvitations(session.userId),
+    ]);
+    return { teamId, team: teamRow, members: memberRows, invitations: invitationRows, inbox: inboxRows };
   };
 
   return { bootstrap, team, members, invitations, invite, accept, transferLeadership, load };
 }
 
-export function normalizeTeamData({ teamId, team, members, invitations, name } = {}) {
+export function normalizeTeamData({ teamId, team, members, invitations, inbox, name } = {}) {
   const normalizedMembers = (Array.isArray(members) ? members : [])
     .map((member) => ({
       userId: String(member?.user_id || member?.userId || ""),
@@ -205,6 +220,14 @@ export function normalizeTeamData({ teamId, team, members, invitations, name } =
         expiresAt: String(invitation?.expires_at || invitation?.expiresAt || ""),
         accepted: Boolean(invitation?.accepted_at || invitation?.accepted),
         revoked: Boolean(invitation?.revoked_at || invitation?.revoked),
+      }))
+      .filter((invitation) => invitation.id),
+    inbox: (Array.isArray(inbox) ? inbox : [])
+      .map((invitation) => ({
+        id: String(invitation?.id || ""),
+        teamId: String(invitation?.team_id || invitation?.teamId || ""),
+        createdAt: String(invitation?.created_at || invitation?.createdAt || ""),
+        expiresAt: String(invitation?.expires_at || invitation?.expiresAt || ""),
       }))
       .filter((invitation) => invitation.id),
   };
@@ -290,6 +313,12 @@ export function renderTeamPanel(state = {}, session = null) {
         return `<li><code>${escapeTeamHtml(invitation.id)}</code><span>${escapeTeamHtml(invitation.inviteeId.slice(0, 8))}${expires}${stateLabel}</span>${copy}</li>`;
       })
       .join("");
+    const inviteeInboxRows = data.inbox
+      .map(
+        (invitation) =>
+          `<li><span>Zaproszenie${invitation.createdAt ? ` z ${escapeTeamHtml(invitation.createdAt.slice(0, 10))}` : ""}${invitation.expiresAt ? ` · ważne do ${escapeTeamHtml(invitation.expiresAt.slice(0, 10))}` : ""}</span><button type="button" class="pt-button" data-tm-action="accept-invite" data-tm-invitation="${escapeTeamHtml(invitation.id)}" ${disabled}>Dołącz</button></li>`
+      )
+      .join("");
     const inviteForm = isLeader
       ? `<form class="tm-form" data-tm-form="invite">
           <label class="field"><span>Zaproś osobę (e-mail konta)</span><input type="email" data-tm-field="email" required autocomplete="off" placeholder="osoba@example.com"/></label>
@@ -314,6 +343,7 @@ export function renderTeamPanel(state = {}, session = null) {
       <ul class="tm-members">${memberRows}</ul>
       ${inviteForm}
       ${transferForm}
+      <section class="tm-invitations"><h3>Twoje zaproszenia</h3>${inviteeInboxRows ? `<ul>${inviteeInboxRows}</ul>` : `<p class="tm-muted">Brak oczekujących zaproszeń.</p>`}</section>
       <form class="tm-form" data-tm-form="accept">
         <label class="field"><span>Masz zaproszenie? Wklej jego identyfikator</span><input data-tm-field="invitation" required autocomplete="off" placeholder="identyfikator zaproszenia" value="${escapeTeamHtml(state.inviteCode || "")}"/></label>
         <button type="submit" class="pt-button secondary" ${disabled}>Dołącz do zastępu</button>
@@ -461,6 +491,14 @@ export class TeamMembershipPanel extends HTMLElementBase {
     const action = target.getAttribute("data-tm-action");
     if (action === "retry") void this.load();
     if (action === "copy-invite") void this.copyInvitation(target.getAttribute("data-tm-invitation"));
+    if (action === "accept-invite") {
+      const invitationId = target.getAttribute("data-tm-invitation");
+      void this.perform(async (client) => {
+        await client.accept(invitationId);
+        teamPanelState.inviteCode = "";
+        return "Dołączono do zastępu.";
+      });
+    }
   };
 
   async copyInvitation(invitationId) {
