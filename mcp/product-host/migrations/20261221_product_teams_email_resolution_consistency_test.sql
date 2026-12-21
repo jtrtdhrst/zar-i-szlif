@@ -2,7 +2,9 @@
 --
 -- Runs against a disposable PostgreSQL database that already has the Supabase
 -- shape the migration assumes: schema auth with auth.users(id, email,
--- email_confirmed_at), auth.uid() and auth.jwt() reading request.jwt.claims, and
+-- email_confirmed_at, is_sso_user), the partial unique email index of the real
+-- service (UNIQUE(email) WHERE is_sso_user = false), auth.uid() and auth.jwt()
+-- reading request.jwt.claims, and
 -- the anon/authenticated roles. 20261221_product_teams.sql, then
 -- 20261221_product_teams_confirmed_email.sql, then
 -- 20261221_product_teams_invite_current_email.sql and then this migration must
@@ -145,8 +147,11 @@ begin
                    where user_id = '11111111-1111-4111-8111-111111111111' and left_at is null);
 
   -- A second Product profile now shares the invitee's current Auth address.
+  -- The installed auth.users email index is UNIQUE(email) WHERE
+  -- is_sso_user = false, and GoTrue lets an SSO identity share an address, so
+  -- the synthetic duplicate is marked as an SSO user.
   update auth.users
-     set email = 'invitee-renamed@example.com', email_confirmed_at = now()
+     set email = 'invitee-renamed@example.com', email_confirmed_at = now(), is_sso_user = true
    where id = '77777777-7777-4777-8777-777777777777';
 
   perform set_config('role', 'authenticated', true);
@@ -164,7 +169,7 @@ begin
                        where user_id = '11111111-1111-4111-8111-111111111111' and left_at is null)) <> v_n then
     raise exception 'an ambiguous address must not create an invitation';
   end if;
-  update auth.users set email = 'partner@example.com'
+  update auth.users set email = 'partner@example.com', is_sso_user = false
    where id = '77777777-7777-4777-8777-777777777777';
 end $$;
 
