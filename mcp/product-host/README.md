@@ -203,6 +203,25 @@ idempotency and untouched first-party sessions. A genuine OAuth exchange with PK
 the installed Auth version and live positive/negative MCP calls with real OAuth clients are
 **not** covered by these tests and remain required before OAuth is production-ready.
 
+The owner-approved Auth plan (2026-12-21) uses `SITE_URL=https://panel.zariszlif.pl`,
+`GOTRUE_JWT_ISSUER=https://supabase-staging.51.89.174.58.sslip.io/auth/v1` (no trailing
+slash), `GOTRUE_OAUTH_SERVER_ENABLED=true`,
+`GOTRUE_OAUTH_SERVER_AUTHORIZATION_PATH=/oauth/consent/` and dynamic registration off.
+The issuer must be identical in Auth, the protected-resource metadata
+`authorization_servers` entry and `SUPABASE_JWT_ISSUER`; changing it changes `iss` on
+every newly issued access token, so pinned consumers move in the same window (refresh
+tokens and current sessions stay valid). The gateway exposes only
+`/auth/v1/.well-known/{oauth-authorization-server,openid-configuration,jwks.json}` and
+`/auth/v1/oauth/{authorize,clients/register,token,userinfo}` without an API key;
+`/auth/v1/oauth/authorizations/**` stays behind the publishable key plus the user session,
+and nothing else is opened.
+
+Rollback: restore the previous Auth env and restart, remove the gateway routes, revert the
+issuer pin, then run `..._rollback.sql`. Disabling the OAuth server stops new OAuth
+exchanges but does not invalidate already issued access/refresh tokens (they are ordinary
+Supabase sessions), so revoke the grants first when that is required; no signing key is
+rotated, so passwords and existing sign-ins are untouched.
+
 ### Asymmetric Supabase signing (ES256) during the Auth overlap
 
 Supabase's OAuth activation plan adds an EC P-256 signing key while keeping the legacy

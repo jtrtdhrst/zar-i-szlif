@@ -44,7 +44,8 @@ begin
   end if;
   if output -> 'claims' ->> 'sub' <> base_claims ->> 'sub'
      or output -> 'claims' ->> 'client_id' <> 'client-a'
-     or output -> 'claims' ->> 'exp' <> base_claims ->> 'exp' then
+     or output -> 'claims' ->> 'exp' <> base_claims ->> 'exp'
+     or output -> 'claims' ->> 'iss' <> base_claims ->> 'iss' then
     raise exception 'string aud: unrelated claims were not preserved: %', output -> 'claims';
   end if;
 
