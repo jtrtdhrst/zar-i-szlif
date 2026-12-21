@@ -42,6 +42,9 @@ test("forward enforces one active team per user and one leader per team", () => 
     forward,
     /create constraint trigger product_team_memberships_guard\s+after insert or update or delete on public\.product_team_memberships\s+deferrable initially deferred/,
   );
+  // Every mutating operation serializes on the caller, invite included, so a
+  // concurrent leadership transfer cannot race an authorization check.
+  assert.equal(forward.match(/pg_advisory_xact_lock\(hashtext\(v_user::text\)\)/g)?.length, 4);
 });
 
 test("every function is a definer with an empty search_path", () => {
@@ -92,6 +95,11 @@ test("fixture test covers the required positive and negative paths", () => {
     "a member must not transfer leadership",
     "a leader with other members must transfer first",
     "an expired invitation must not be acceptable",
+    "an emptied team must be retired",
+    "a retired team must not accept members",
+    "the guard must reject members in a retired team",
+    "the stale address must no longer resolve",
+    "a JWT without an email claim must be rejected",
     "demoting the only drużynowy must be rejected",
     "anon must not bootstrap",
     "PRODUCT_TEAMS_TEST_PASS",

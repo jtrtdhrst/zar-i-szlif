@@ -38,6 +38,9 @@ create table if not exists public.product_teams (
   name text not null,
   created_by uuid references auth.users (id) on delete set null,
   created_at timestamptz not null default now(),
+  -- Set when the last ACTIVE member leaves: the row stays as history but can
+  -- never accept members again.
+  retired_at timestamptz,
   constraint product_teams_name_bounded
     check (char_length(btrim(name)) between 1 and 80)
 );
@@ -220,11 +223,21 @@ declare
   v_team uuid := coalesce(new.team_id, old.team_id);
   v_members bigint;
   v_leaders bigint;
+  v_retired timestamptz;
 begin
   select count(*), count(*) filter (where role = 'druzynowy')
     into v_members, v_leaders
   from public.product_team_memberships
   where team_id = v_team and left_at is null;
+
+  select t.retired_at into v_retired
+  from public.product_teams t
+  where t.id = v_team;
+
+  if v_retired is not null and v_members > 0 then
+    raise exception 'team % is retired and cannot have active members', v_team
+      using errcode = '23514';
+  end if;
 
   if v_members > 0 and v_leaders <> 1 then
     raise exception 'team % must have exactly one active drużynowy', v_team
@@ -309,6 +322,7 @@ declare
   v_team uuid;
   v_invitee uuid;
   v_id uuid;
+  v_inserted bigint;
 begin
   if v_user is null then
     raise exception 'authentication required' using errcode = '42501';
@@ -317,9 +331,14 @@ begin
     raise exception 'a valid email address is required' using errcode = '22023';
   end if;
 
+  -- Serialize with leadership transfer on the same caller key: a transfer that
+  -- commits first makes this caller a plain member, so the check below denies.
+  perform pg_advisory_xact_lock(hashtext(v_user::text));
+
   select m.team_id into v_team
   from public.product_team_memberships m
-  where m.user_id = v_user and m.role = 'druzynowy' and m.left_at is null;
+  where m.user_id = v_user and m.role = 'druzynowy' and m.left_at is null
+  for update;
 
   if v_team is null then
     raise exception 'only the drużynowy may invite' using errcode = '42501';
@@ -346,21 +365,25 @@ begin
   values (v_team, v_invitee, v_user)
   on conflict (team_id, invitee_id) where accepted_at is null and revoked_at is null
   do nothing;
+  get diagnostics v_inserted = row_count;
 
   select i.id into v_id
   from public.product_team_invitations i
   where i.team_id = v_team and i.invitee_id = v_invitee
     and i.accepted_at is null and i.revoked_at is null;
 
-  insert into public.product_team_events (team_id, actor_id, invitee_id, action)
-  values (v_team, v_user, v_invitee, 'invite');
+  -- A retry returns the pending invitation without a second audit row.
+  if v_inserted > 0 then
+    insert into public.product_team_events (team_id, actor_id, invitee_id, action)
+    values (v_team, v_user, v_invitee, 'invite');
+  end if;
 
   return v_id;
 end $$;
 
 -- Accept an invitation addressed to the caller. The caller leaves a previous
 -- team in the same transaction; a drużynowy with other members must transfer
--- leadership first, and a solo leader's emptied team remains as history. A
+-- leadership first, and a solo leader's emptied team is retired as history. A
 -- retry after success returns the same team without a second membership.
 create or replace function public.product_team_accept_invitation(p_invitation_id uuid) returns uuid
 language plpgsql
@@ -389,6 +412,12 @@ begin
   end if;
   if v_inv.revoked_at is not null or v_inv.expires_at <= now() then
     raise exception 'invitation is no longer valid' using errcode = '22023';
+  end if;
+  if exists (
+    select 1 from public.product_teams t
+    where t.id = v_inv.team_id and t.retired_at is not null
+  ) then
+    raise exception 'the team is no longer active' using errcode = '22023';
   end if;
 
   select m.team_id into v_current
@@ -425,6 +454,20 @@ begin
 
     insert into public.product_team_events (team_id, actor_id, action)
     values (v_current, v_user, 'leave');
+
+    -- An emptied team is explicitly retired: kept as history, never reusable,
+    -- and its pending invitations are revoked.
+    if not exists (
+      select 1 from public.product_team_memberships m
+      where m.team_id = v_current and m.left_at is null
+    ) then
+      update public.product_teams
+         set retired_at = now()
+       where id = v_current and retired_at is null;
+      update public.product_team_invitations
+         set revoked_at = now()
+       where team_id = v_current and accepted_at is null and revoked_at is null;
+    end if;
   end if;
 
   insert into public.product_team_memberships (team_id, user_id)

@@ -90,6 +90,15 @@ begin
   v_c := public.product_team_bootstrap();
 
   if v_b = v_c then raise exception 'distinct users must not share a team'; end if;
+
+  -- A JWT without an email claim cannot provision or refresh the mirror.
+  perform set_config('request.jwt.claims',
+    '{"sub":"33333333-3333-4333-8333-333333333333"}', true);
+  begin
+    perform public.product_team_bootstrap();
+    raise exception 'a JWT without an email claim must be rejected';
+  exception when sqlstate '22023' then null;
+  end;
 end $$;
 
 -- 3. Invite by normalized email, join, retry idempotency, cross-team denial -
@@ -156,11 +165,6 @@ begin
     raise exception 'team must have two members and one drużynowy, got %, %', v_members, v_leaders;
   end if;
 
-  -- Leaving a solo team ends its active membership (the team stays as history).
-  if exists (select 1 from public.product_team_memberships where team_id = v_d and left_at is null) then
-    raise exception 'leaving a solo team must end its active membership';
-  end if;
-
   -- Invitations are visible to the drużynowy only.
   if (select count(*) from public.product_team_invitations) <> 0 then
     raise exception 'a member must not read team invitations';
@@ -177,6 +181,16 @@ begin
   if (select count(*) from public.product_teams) <> 1
      or (select count(*) from public.product_team_memberships) <> 1 then
     raise exception 'cross-team read must be denied by RLS';
+  end if;
+
+  -- Leaving a solo team ends its active membership and retires the team
+  -- (checked as the owner: the departed team is not visible through RLS).
+  execute 'reset role';
+  if exists (select 1 from public.product_team_memberships where team_id = v_d and left_at is null) then
+    raise exception 'leaving a solo team must end its active membership';
+  end if;
+  if (select retired_at from public.product_teams where id = v_d) is null then
+    raise exception 'an emptied team must be retired';
   end if;
 end $$;
 
@@ -261,6 +275,69 @@ begin
     raise exception 'an expired invitation must not be acceptable';
   exception when sqlstate '22023' then null;
   end;
+end $$;
+
+-- 5b. Email lifecycle: a confirmed change is mirrored on the next bootstrap -
+
+do $$
+begin
+  perform set_config('role', 'authenticated', true);
+
+  -- u3 changes their confirmed address (the signed JWT carries the new one).
+  perform set_config('request.jwt.claims',
+    '{"sub":"33333333-3333-4333-8333-333333333333","email":"third-renamed@example.com"}', true);
+  perform public.product_team_bootstrap();
+
+  -- u4 leads a team: the old address no longer resolves, the new one does.
+  perform set_config('request.jwt.claims',
+    '{"sub":"44444444-4444-4444-8444-444444444444","email":"invitee@example.com"}', true);
+  begin
+    perform public.product_team_invite('third@example.com');
+    raise exception 'the stale address must no longer resolve';
+  exception when sqlstate '22023' then null;
+  end;
+  perform public.product_team_invite('third-renamed@example.com');
+end $$;
+
+-- 5c. A retired team is closed: no member can join it, even via planted rows
+
+do $$
+declare
+  v_retired uuid;
+  v_inv uuid;
+begin
+  select id into v_retired from public.product_teams where retired_at is not null limit 1;
+  if v_retired is null then raise exception 'expected a retired team'; end if;
+
+  insert into public.product_team_invitations (team_id, invitee_id, invited_by)
+  values (v_retired, '33333333-3333-4333-8333-333333333333', '44444444-4444-4444-8444-444444444444')
+  returning id into v_inv;
+
+  perform set_config('role', 'authenticated', true);
+  perform set_config('request.jwt.claims',
+    '{"sub":"33333333-3333-4333-8333-333333333333","email":"third-renamed@example.com"}', true);
+  begin
+    perform public.product_team_accept_invitation(v_inv);
+    raise exception 'a retired team must not accept members';
+  exception when sqlstate '22023' then null;
+  end;
+
+  -- Even direct SQL cannot put an active member back into it.
+  execute 'reset role';
+  begin
+    update public.product_team_memberships set left_at = now()
+     where user_id = '33333333-3333-4333-8333-333333333333' and left_at is null;
+    insert into public.product_team_memberships (team_id, user_id)
+    values (v_retired, '33333333-3333-4333-8333-333333333333');
+    set constraints all immediate;
+    raise exception 'the guard must reject members in a retired team';
+  exception when check_violation then null;
+  end;
+
+  if not exists (select 1 from public.product_team_memberships
+                 where user_id = '33333333-3333-4333-8333-333333333333' and left_at is null) then
+    raise exception 'the rejected write must be rolled back';
+  end if;
 end $$;
 
 -- 6. The deferred guard rejects a leaderless team even for direct SQL ------

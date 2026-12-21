@@ -487,9 +487,15 @@ email keyed by `auth.users.id` for invite lookup and is never readable through t
 
 There is no bulk backfill of `auth.users`: the shared Auth database also holds accounts
 from other products, so membership is provisioned lazily per signed-in user instead of
-importing unrelated accounts. A confirmed caller has a verified JWT, so no
-`auth.users.email_confirmed_at` read is needed; the normalized email comes from the signed
-JWT claim, and an email change is reflected on the next call.
+importing unrelated accounts. `product_team_bootstrap()` is the entry point of every team
+operation and refreshes the email mirror from the signed JWT `email` claim (lowercased and
+trimmed), so a confirmed email change is reflected after the user's next sign-in and
+bootstrap — an invite to the previous address stops resolving, an invite to the new one
+works. A JWT without an email claim is rejected, and a second account claiming the same
+normalized address is rejected by the unique constraint (GoTrue's SSO duplicate-email
+exception is the documented boundary). Teams are never deleted: when the last ACTIVE member
+leaves, the team is marked `retired_at`, its pending invitations are revoked, and it can
+never accept a member again.
 
 Residual privacy note: the normalized address is stored (not encrypted) in the no-grant
 mirror table until the separate encryption/blind-index track lands; it is never returned by
