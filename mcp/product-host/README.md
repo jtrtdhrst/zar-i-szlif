@@ -538,6 +538,43 @@ membership/leadership changes, invite/accept retries, expired invitation, leader
 guard) plus concurrent bootstrap/transfer and rollback preservation only when
 `MIGRATION_TEAMS_TEST_URL` points at a disposable database with `psql` installed.
 
+### Team function grants (`20261221_product_teams_function_grants.sql`)
+
+Corrective migration for ZARI-677. Supabase's schema default privileges grant EXECUTE on
+new `public` functions explicitly to `anon`, `authenticated` and `service_role`, so the
+`revoke ... from public` in the teams migration left `anon` able to execute all seven team
+functions and `authenticated` able to execute the trigger helper directly. This migration
+revokes EXECUTE from `public`, `anon` and `authenticated` on exactly those seven functions
+and re-grants `authenticated` only the six intended entry points. `service_role`, the
+function owner and operator roles keep their access; shared default privileges, tables,
+policies, rows and unrelated functions are untouched. It must run after the teams
+migration:
+
+```bash
+psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 \
+  -f mcp/product-host/migrations/20261221_product_teams_function_grants.sql
+```
+
+Verify the effective privileges:
+
+```sql
+select p.proname,
+       has_function_privilege('anon', p.oid, 'EXECUTE') as anon,
+       has_function_privilege('authenticated', p.oid, 'EXECUTE') as authenticated,
+       has_function_privilege('service_role', p.oid, 'EXECUTE') as service_role
+from pg_proc p
+where p.pronamespace = 'public'::regnamespace and p.proname like 'product\_%'
+order by 1;
+```
+
+The rollback (`20261221_product_teams_function_grants_rollback.sql`) deliberately restores
+nothing: it preserves every row and the narrowed ACLs, and the documented restore of the
+broader grants requires explicit owner/security approval. `test/team-function-grants-migration.test.ts`
+pins all three SQL files and reproduces the Supabase default-privilege fixture, the effective
+ACL readback, intended/denied calls, idempotency, the original team invariants and rollback
+preservation when `MIGRATION_TEAMS_GRANTS_TEST_URL` points at a disposable database with
+`psql` installed.
+
 ## Deployment contract
 
 - Source: `jtrtdhrst/zar-i-szlif`, branch `main` after reviewed merge.
