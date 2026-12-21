@@ -483,7 +483,7 @@ Invariants are database-enforced:
   sees a leaderless team.
 
 `authenticated` gets `select` on the team tables only (RLS-scoped to the caller's team;
-invitations only for the team's `drużynowy`); every write is a `SECURITY DEFINER` function.
+invitations for the team's `drużynowy` or addressed to the caller); every write is a `SECURITY DEFINER` function.
 `public.product_user_profiles` has RLS, no policy and no grant: it mirrors the normalized
 email keyed by `auth.users.id` for invite lookup and is never readable through the API.
 `anon` gets nothing, and `auth.users` is never modified.
@@ -497,7 +497,7 @@ email keyed by `auth.users.id` for invite lookup and is never readable through t
 | `rpc/product_team_accept_invitation(p_invitation_id uuid)` | `team_id uuid` | invitee only; leaves a previous team; a leader with other members must transfer first; retry is idempotent |
 | `rpc/product_team_transfer_leadership(p_new_leader uuid)` | `void` | current `drużynowy` only; target must be an ACTIVE member |
 | `select` on `product_teams`, `product_team_memberships` | caller's team and members | no PII: opaque `user_id`s, role, dates |
-| `select` on `product_team_invitations` | team's pending invitations | `drużynowy` only; `invitee_id`, never an email |
+| `select` on `product_team_invitations` | team's invitations and the caller's own | `drużynowy` for the whole team, otherwise only rows with `invitee_id = auth.uid()`; never an email |
 
 There is no bulk backfill of `auth.users`: the shared Auth database also holds accounts
 from other products, so membership is provisioned lazily per signed-in user instead of
@@ -590,6 +590,46 @@ pins all three SQL files and reproduces the Supabase default-privilege fixture, 
 ACL readback, intended/denied calls, idempotency, the original team invariants and rollback
 preservation when `MIGRATION_TEAMS_GRANTS_TEST_URL` points at a disposable database with
 `psql` installed.
+
+### Invitation recipients (`20261221_product_teams_invitation_recipient.sql`)
+
+Additive migration for ZARI-682: an invited person could not discover an invitation
+addressed to them, so the Web had to ask for its UUID out of band. It adds one SELECT
+policy next to the unchanged leader policy, letting `authenticated` read only invitations
+whose `invitee_id` is `auth.uid()`. The row filter is identity, not state, so a recipient
+also sees their own expired, revoked or accepted invitation and the client can show why it
+is no longer actionable; acceptance stays `product_team_accept_invitation(uuid)`, which
+still re-checks the invitee, expiry and state. Every other policy, the select-only table
+grants and all rows are unchanged. It must run after the teams migration:
+
+```bash
+psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 \
+  -f mcp/product-host/migrations/20261221_product_teams_invitation_recipient.sql
+```
+
+Verify:
+
+```sql
+select polname, polcmd, pg_get_expr(polqual, polrelid)
+from pg_policy
+where polrelid = 'public.product_team_invitations'::regclass
+order by polname;
+```
+
+Rollback drops only the invitee policy and preserves every row and the leader policy:
+
+```bash
+psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 \
+  -f mcp/product-host/migrations/20261221_product_teams_invitation_recipient_rollback.sql
+```
+
+`test/team-invitation-recipient-migration.test.ts` pins all four SQL files and, when
+`MIGRATION_TEAMS_INVITATION_TEST_URL` points at a disposable database with `psql`
+installed, runs the fixture
+(`migrations/20261221_product_teams_invitation_recipient_test.sql`: two inviting teams and
+five identities, recipient visibility across teams, unrelated-user denial, leader
+visibility, expired and accepted invitations, write/anon denial, existing invariants) plus
+idempotency and rollback preservation.
 
 ## Deployment contract
 
