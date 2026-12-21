@@ -160,7 +160,8 @@ shared Supabase Auth service has its OAuth 2.1 server enabled
 routes. That is shared-Auth configuration owned outside this repository and requires
 explicit owner authorization. When `SUPABASE_JWT_ISSUER` is pinned it must match the exact
 `iss` claim Supabase issues (normally `<SUPABASE_PUBLIC_URL>/auth/v1`, including scheme);
-an origin-only or `http://` value rejects every genuine token.
+an origin-only or `http://` value rejects every genuine token. The only exception is the
+explicitly time-bounded cutover overlap described below, which never covers OAuth tokens.
 
 ### OAuth token binding
 
@@ -216,6 +217,35 @@ tokens and current sessions stay valid). The gateway exposes only
 `/auth/v1/oauth/authorizations/**` stays behind the publishable key plus the user session,
 and nothing else is opened.
 
+### Issuer cutover overlap
+
+Pinning the new issuer would otherwise reject every already-issued first-party token
+signed with the old one until the client refreshes. During the cutover window only, set
+both `SUPABASE_JWT_LEGACY_ISSUER` (the exact previous issuer) and
+`SUPABASE_JWT_LEGACY_ISSUER_UNTIL` (an absolute RFC 3339 deadline). The verifier then
+accepts the legacy issuer only for tokens **without** `client_id`, only before the
+deadline, and never as a substitute for the signature, `exp`/`nbf`, audience, subject or
+OAuth client/resource checks. Both issuers must name the same Supabase instance host, and
+an incomplete or contradictory pair refuses to start.
+
+Plan (access-token lifetime is Supabase Auth's `JWT_EXP`, default **3600 s**; confirm the
+deployed value before setting the deadline):
+
+1. Before cutover: deploy this change with the legacy pair unset. Behaviour is unchanged.
+2. At cutover: change the Auth issuer, `SUPABASE_JWT_ISSUER` and the metadata together,
+   and set `SUPABASE_JWT_LEGACY_ISSUER=<old>` plus
+   `SUPABASE_JWT_LEGACY_ISSUER_UNTIL=<cutover + JWT_EXP + clock tolerance>` (e.g. +3700 s
+   for the default). Sessions refresh against the new issuer and keep working; tokens
+   that do not refresh simply expire.
+3. After the deadline: old-issuer tokens are rejected by the deadline check even if the
+   variables are left set. Remove both variables (and redeploy) once no old-issuer token
+   can be live; `git revert` of this change is also safe at that point.
+
+Overlap rollback: restore the previous Auth issuer and `SUPABASE_JWT_ISSUER`; the legacy
+pair can stay until its deadline because it only widens the exact old issuer for
+first-party tokens. No signing key is rotated, so passwords, refresh tokens and sessions
+are untouched.
+
 Rollback: restore the previous Auth env and restart, remove the gateway routes, revert the
 issuer pin, then run `..._rollback.sql`. Disabling the OAuth server stops new OAuth
 exchanges but does not invalidate already issued access/refresh tokens (they are ordinary
@@ -269,6 +299,8 @@ no `SOURCE_COMMIT`, so provenance being unavailable must not take liveness down.
 | `SUPABASE_ANON_KEY`   | yes      | —                           | anon/publishable key (never the service-role key)           |
 | `SUPABASE_JWT_SECRET` | yes      | —                           | HS256 secret Supabase signs access tokens with              |
 | `SUPABASE_JWT_ISSUER` | no       | unset                       | when set, `iss` is pinned to this value                     |
+| `SUPABASE_JWT_LEGACY_ISSUER` | no | unset                     | previous issuer of the same instance, accepted for first-party tokens only during the cutover overlap |
+| `SUPABASE_JWT_LEGACY_ISSUER_UNTIL` | no | unset               | absolute RFC 3339 deadline for that overlap; required together with the legacy issuer |
 | `SUPABASE_JWKS_URL`  | no       | `<SUPABASE_PUBLIC_URL>/auth/v1/.well-known/jwks.json` | trusted JWKS used to verify ES256 access tokens; never taken from the token |
 | `MCP_RESOURCE_AUDIENCE` | no     | `<MCP_PUBLIC_ORIGIN>/mcp`    | exact `aud` entry an OAuth token must carry; also the metadata `resource` |
 | `MCP_OAUTH_CLIENT_IDS` | no      | unset (none trusted)        | comma/whitespace separated OAuth client ids allowed to call this MCP |
