@@ -477,3 +477,4 @@ document.addEventListener("keydown",e=>{const card=e.target.closest("[data-actio
 const restorePanelPick=async()=>{const oauth=window.__KOMPAS_OAUTH__||{};if(!oauth.panel)return;try{const r=await fetch(API+"/panel/context",{cache:"no-store"});if(!r.ok)return;const p=await r.json();if(p&&p.fileId){const picked={fileId:p.fileId,name:String(p.name||""),mimeType:String(p.mimeType||""),mode:p.mode||null};try{localStorage.setItem("kompas-picked-doc",JSON.stringify(picked))}catch(e){}S.picker.picked=picked;render()}}catch(e){}};
 render();
 void restorePanelPick();
+if (typeof ensureTeamEnrollment === "function") void ensureTeamEnrollment();

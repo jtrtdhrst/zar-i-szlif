@@ -176,8 +176,8 @@ export function createTeamClient(options = {}) {
     await rpc("product_team_transfer_leadership", { p_new_leader: String(newLeaderId) });
   };
 
-  const load = async () => {
-    const teamId = await bootstrap();
+  const load = async (knownTeamId) => {
+    const teamId = knownTeamId || (await bootstrap());
     const [teamRow, memberRows, invitationRows] = await Promise.all([team(teamId), members(teamId), invitations(teamId)]);
     return { teamId, team: teamRow, members: memberRows, invitations: invitationRows };
   };
@@ -213,6 +213,22 @@ export function normalizeTeamData({ teamId, team, members, invitations, name } =
 export function teamSessionKey(session) {
   if (!session) return "";
   return `${session.userId || ""}|${session.email || ""}`;
+}
+
+// The invitee can never list invitations (RLS exposes them to the leader only),
+// so the leader delivers the UUID as a link and the app prefills the accept form.
+export function invitationLink(baseUrl, invitationId) {
+  const url = new URL(baseUrl);
+  url.searchParams.set("invite", String(invitationId));
+  return url.href;
+}
+
+export function inviteCodeFromSearch(search) {
+  try {
+    return String(new URLSearchParams(search).get("invite") || "").trim();
+  } catch {
+    return "";
+  }
 }
 
 function teamSessionLabel(session) {
@@ -267,7 +283,11 @@ export function renderTeamPanel(state = {}, session = null) {
       .map((invitation) => {
         const stateLabel = invitation.accepted ? " · przyjęte" : invitation.revoked ? " · unieważnione" : "";
         const expires = invitation.expiresAt ? ` · ważne do ${escapeTeamHtml(invitation.expiresAt.slice(0, 10))}` : "";
-        return `<li><code>${escapeTeamHtml(invitation.id)}</code><span>${escapeTeamHtml(invitation.inviteeId.slice(0, 8))}${expires}${stateLabel}</span></li>`;
+        const copy =
+          invitation.accepted || invitation.revoked
+            ? ""
+            : `<button type="button" class="pt-button secondary" data-tm-action="copy-invite" data-tm-invitation="${escapeTeamHtml(invitation.id)}">Kopiuj link</button>`;
+        return `<li><code>${escapeTeamHtml(invitation.id)}</code><span>${escapeTeamHtml(invitation.inviteeId.slice(0, 8))}${expires}${stateLabel}</span>${copy}</li>`;
       })
       .join("");
     const inviteForm = isLeader
@@ -295,7 +315,7 @@ export function renderTeamPanel(state = {}, session = null) {
       ${inviteForm}
       ${transferForm}
       <form class="tm-form" data-tm-form="accept">
-        <label class="field"><span>Masz zaproszenie? Wklej jego identyfikator</span><input data-tm-field="invitation" required autocomplete="off" placeholder="identyfikator zaproszenia"/></label>
+        <label class="field"><span>Masz zaproszenie? Wklej jego identyfikator</span><input data-tm-field="invitation" required autocomplete="off" placeholder="identyfikator zaproszenia" value="${escapeTeamHtml(state.inviteCode || "")}"/></label>
         <button type="submit" class="pt-button secondary" ${disabled}>Dołącz do zastępu</button>
       </form>`;
   }
@@ -306,8 +326,9 @@ export function renderTeamPanel(state = {}, session = null) {
   </section>`;
 }
 
-const teamPanelState = { key: "", status: "idle", data: null, error: null, notice: "", busy: false };
+const teamPanelState = { key: "", status: "idle", data: null, error: null, notice: "", busy: false, inviteCode: "" };
 let teamConfigPromise = null;
+const teamEnrollments = new Map();
 
 function currentTeamSession() {
   try {
@@ -333,6 +354,28 @@ async function teamClient() {
   return teamConfigPromise;
 }
 
+// Authenticated app entry enrolls once per page load, independent of the team
+// page. Bootstrap is idempotent on the server, so repeated sessions never
+// create another team, and a failed attempt stays retryable.
+export async function ensureTeamEnrollment(options = {}) {
+  const session = options.session || currentTeamSession();
+  if (!session || session.expired) return null;
+  const cache = options.cache || teamEnrollments;
+  const key = teamSessionKey(session);
+  if (cache.has(key)) return cache.get(key);
+  const pending = Promise.resolve().then(async () => {
+    try {
+      const client = options.client || (await teamClient());
+      return await client.bootstrap();
+    } catch {
+      cache.delete(key);
+      return null;
+    }
+  });
+  cache.set(key, pending);
+  return pending;
+}
+
 const HTMLElementBase = typeof HTMLElement === "undefined" ? class {} : HTMLElement;
 
 export class TeamMembershipPanel extends HTMLElementBase {
@@ -341,6 +384,8 @@ export class TeamMembershipPanel extends HTMLElementBase {
     this.started = true;
     this.addEventListener("click", this.onClick);
     this.addEventListener("submit", this.onSubmit);
+    const inviteCode = typeof location === "undefined" ? "" : inviteCodeFromSearch(location.search);
+    if (inviteCode) teamPanelState.inviteCode = inviteCode;
     this.render();
     void this.load();
   }
@@ -381,7 +426,8 @@ export class TeamMembershipPanel extends HTMLElementBase {
       this.render();
     }
     try {
-      const data = await (await teamClient()).load();
+      const teamId = await ensureTeamEnrollment();
+      const data = await (await teamClient()).load(teamId || undefined);
       teamPanelState.status = "ready";
       teamPanelState.data = data;
       teamPanelState.error = null;
@@ -412,8 +458,22 @@ export class TeamMembershipPanel extends HTMLElementBase {
   onClick = (event) => {
     const target = event.target.closest("[data-tm-action]");
     if (!target || !this.contains(target)) return;
-    if (target.getAttribute("data-tm-action") === "retry") void this.load();
+    const action = target.getAttribute("data-tm-action");
+    if (action === "retry") void this.load();
+    if (action === "copy-invite") void this.copyInvitation(target.getAttribute("data-tm-invitation"));
   };
+
+  async copyInvitation(invitationId) {
+    if (!invitationId) return;
+    const link = invitationLink(location.href, invitationId);
+    try {
+      await navigator.clipboard.writeText(link);
+      teamPanelState.notice = `Link zaproszenia skopiowany: ${link}`;
+    } catch {
+      teamPanelState.notice = `Skopiuj link zaproszenia i wyślij go zaproszonej osobie: ${link}`;
+    }
+    this.render();
+  }
 
   onSubmit = (event) => {
     const form = event.target.closest("[data-tm-form]");
@@ -437,6 +497,7 @@ export class TeamMembershipPanel extends HTMLElementBase {
       const invitationId = field("invitation").trim();
       void this.perform(async (client) => {
         await client.accept(invitationId);
+        teamPanelState.inviteCode = "";
         return "Dołączono do zastępu.";
       });
     }

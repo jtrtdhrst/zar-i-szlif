@@ -3,6 +3,9 @@ import assert from "node:assert/strict";
 import {
   TeamApiError,
   createTeamClient,
+  ensureTeamEnrollment,
+  inviteCodeFromSearch,
+  invitationLink,
   mapTeamError,
   normalizeTeamData,
   renderTeamPanel,
@@ -359,6 +362,74 @@ test("a refreshed session is reused and keeps the panel key", async () => {
   await client.load();
   const lastRequest = fake.requests[fake.requests.length - 1];
   assert.equal(lastRequest.headers.authorization, `Bearer token-${alice.id}:refreshed`);
+});
+
+test("session entry enrolls once without mounting the team panel", async () => {
+  const { fake, alice } = seeded();
+  const storage = createStorage({ [SESSION_KEY]: sessionFor(alice) });
+  const client = clientFor(fake, storage);
+  const cache = new Map();
+  const session = { userId: alice.id, email: alice.email, expired: false };
+  const bootstrapCalls = () => fake.requests.filter((request) => request.path.endsWith("/product_team_bootstrap")).length;
+
+  assert.match(await ensureTeamEnrollment({ client, session, cache }), /^team-/);
+  assert.equal(bootstrapCalls(), 1);
+  assert.ok(fake.activeMembership(alice.id), "first authenticated access creates the one team");
+
+  // A refreshed token keeps the same session key: no second bootstrap.
+  await ensureTeamEnrollment({ client, session: { ...session, expiresAtMs: 999 }, cache });
+  assert.equal(bootstrapCalls(), 1);
+
+  // Expired or signed-out sessions never reach the network.
+  assert.equal(await ensureTeamEnrollment({ client, session: { ...session, expired: true }, cache }), null);
+  assert.equal(await ensureTeamEnrollment({ client, session: null, cache }), null);
+  assert.equal(bootstrapCalls(), 1);
+  assert.equal(storage.getItem(SESSION_KEY) !== null, true, "the existing session is preserved");
+});
+
+test("a failed enrollment stays retryable and keeps the existing team", async () => {
+  const { fake, alice } = seeded();
+  const storage = createStorage({ [SESSION_KEY]: sessionFor(alice) });
+  assert.match(await clientFor(fake, storage).bootstrap(), /^team-/);
+  let failNext = true;
+  const flakyFetch = async (...args) => {
+    if (failNext) {
+      failNext = false;
+      throw new Error("network down");
+    }
+    return fake.fetch(...args);
+  };
+  const client = createTeamClient({ fetchImpl: flakyFetch, storage, config: CONFIG, now: Date.now });
+  const cache = new Map();
+  const session = { userId: alice.id, email: alice.email, expired: false };
+
+  assert.equal(await ensureTeamEnrollment({ client, session, cache }), null);
+  assert.equal(cache.size, 0, "a failure is not cached");
+  const teamId = await ensureTeamEnrollment({ client, session, cache });
+  assert.equal(teamId, fake.activeMembership(alice.id).team_id, "the existing team is reused, not replaced");
+  assert.equal(fake.teams.size, 1);
+});
+
+test("invitation links deliver the UUID and prefill the accept form", () => {
+  const link = invitationLink("https://app.example/kompas/?tab=team", "inv-1234");
+  assert.equal(link, "https://app.example/kompas/?tab=team&invite=inv-1234");
+  assert.equal(inviteCodeFromSearch(new URL(link).search), "inv-1234");
+  assert.equal(inviteCodeFromSearch("?foo=1"), "");
+
+  const { alice, bob } = seeded();
+  const data = normalizeTeamData({
+    teamId: "team-1",
+    team: { name: "Zastęp" },
+    members: [{ user_id: alice.id, role: "druzynowy", joined_at: "2026-12-01T00:00:00Z" }],
+    invitations: [
+      { id: "inv-pending", invitee_id: bob.id, expires_at: "2026-12-30T00:00:00Z" },
+      { id: "inv-used", invitee_id: bob.id, accepted_at: "2026-12-02T00:00:00Z" },
+    ],
+  });
+  const view = renderTeamPanel({ status: "ready", data, inviteCode: "inv-1234" }, { userId: alice.id, email: alice.email });
+  assert.match(view, /value="inv-1234"/);
+  assert.match(view, /data-tm-action="copy-invite" data-tm-invitation="inv-pending"/);
+  assert.ok(!view.includes('data-tm-invitation="inv-used"'), "accepted invitations cannot be copied again");
 });
 
 test("render covers signed-out, loading, ready and denied states", () => {
