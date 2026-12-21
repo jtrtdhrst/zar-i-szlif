@@ -35,6 +35,7 @@ import {
   type ManageTaskCommand,
   type TaskService,
 } from "./tasks.ts";
+import { TeamEnrollmentError, type TeamService } from "./teams.ts";
 
 const MAX_BODY_BYTES = 256 * 1024;
 
@@ -58,6 +59,7 @@ export interface AppDeps {
   authenticate: Authenticator;
   repository: SprawnoscRepository;
   tasks: TaskService;
+  teams: TeamService;
 }
 
 class HttpError extends Error {
@@ -156,10 +158,50 @@ function intParam(raw: string | null, fallback: number, name: string): number {
 }
 
 export function createApp(deps: AppDeps): Server {
-  const { config, logger, authenticate, repository, tasks } = deps;
+  const { config, logger, authenticate, repository, tasks, teams } = deps;
   const challenge = `Bearer resource_metadata="${config.publicOrigin}/.well-known/oauth-protected-resource"`;
 
-  /** Authenticate and return the caller's raw token, or answer 401 and return null. */
+  /**
+   * Enroll the authenticated caller before any Product surface runs.
+   * product_team_bootstrap() is idempotent and database-enforced, so repeated
+   * and concurrent requests converge on one team; an identity it cannot enroll
+   * is refused instead of being served unenrolled.
+   */
+  async function enrollCaller(
+    accessToken: string,
+    res: ServerResponse,
+    surface: string,
+  ): Promise<boolean> {
+    try {
+      await teams.ensure(accessToken);
+      return true;
+    } catch (error) {
+      if (error instanceof TeamEnrollmentError) {
+        logger.warn("team enrollment failed", { surface, reason: error.reason });
+        if (error.reason === "identity") {
+          sendJson(res, 403, {
+            error: "team_enrollment_required",
+            error_description: "a confirmed email identity is required to join a team",
+          });
+        } else if (error.reason === "unauthorized") {
+          sendJson(res, 401, { error: "invalid_token" }, { "www-authenticate": challenge });
+        } else if (error.reason === "forbidden") {
+          sendJson(res, 403, { error: "forbidden" });
+        } else {
+          sendJson(res, 502, { error: "upstream_error" });
+        }
+        return false;
+      }
+      logger.error("unhandled team enrollment failure", {
+        surface,
+        reason: error instanceof Error ? error.name : typeof error,
+      });
+      sendJson(res, 500, { error: "internal_error" });
+      return false;
+    }
+  }
+
+  /** Authenticate and enroll the caller; returns the raw token, or null after answering. */
   async function authenticateCaller(
     req: IncomingMessage,
     res: ServerResponse,
@@ -168,7 +210,6 @@ export function createApp(deps: AppDeps): Server {
     try {
       const actor = await authenticate(req.headers.authorization);
       logger.debug(`${surface} request`, { actor: actor.sub, method: req.method });
-      return extractToken(req.headers.authorization);
     } catch (error) {
       const reason = error instanceof AuthError ? error.reason : "invalid_token";
       logger.warn(`rejected ${surface} request`, { reason });
@@ -180,6 +221,8 @@ export function createApp(deps: AppDeps): Server {
       );
       return null;
     }
+    const accessToken = extractToken(req.headers.authorization);
+    return (await enrollCaller(accessToken, res, surface)) ? accessToken : null;
   }
 
   async function handleMcp(req: IncomingMessage, res: ServerResponse): Promise<void> {

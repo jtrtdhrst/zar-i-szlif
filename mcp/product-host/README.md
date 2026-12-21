@@ -110,6 +110,20 @@ product API for the application, not a second data path. Invalid input is `400`
 `expectedVersion` is `409 {error:"version_conflict", current_version}`. Error bodies never
 carry database text or task content.
 
+### Team enrollment on first Product access
+
+Every authenticated Product entry path (`POST /mcp` and `/api/tasks[/<uuid>]`) calls
+`rpc/product_team_bootstrap()` with the caller's own token before serving the request, so a
+verified user has exactly one team even when the Web team panel never mounts. The call is
+idempotent and takes no argument: identity and email come only from the signed token, an
+existing membership is reused (never moved or re-provisioned), and concurrent first requests
+converge through the database's per-user lock and one-active-membership index. An identity the
+database cannot enroll (absent, unconfirmed or invalid email, normalized-address collision) is
+refused with `403 {error:"team_enrollment_required"}` before any tool or task query runs; a
+rejected token is `401` with the challenge below and a database outage is `502
+upstream_error`. The host never enumerates `auth.users` and never accepts a team id, member id
+or role from the request.
+
 ### CORS (Product Web only)
 
 Browser access to `/api/tasks` is limited to one exact origin, `PRODUCT_WEB_ORIGIN`
@@ -495,7 +509,9 @@ works. A JWT without an email claim is rejected, and a second account claiming t
 normalized address is rejected by the unique constraint (GoTrue's SSO duplicate-email
 exception is the documented boundary). Teams are never deleted: when the last ACTIVE member
 leaves, the team is marked `retired_at`, its pending invitations are revoked, and it can
-never accept a member again.
+never accept a member again. The Product MCP host calls `product_team_bootstrap()` on every
+authenticated entry path (see “Team enrollment on first Product access”), which is what gives
+a user a team without opening the Web panel; Web-side activation remains ZARI-671.
 
 Residual privacy note: the normalized address is stored (not encrypted) in the no-grant
 mirror table until the separate encryption/blind-index track lands; it is never returned by
