@@ -46,6 +46,14 @@ export interface Config {
   /** Optional expected `iss` claim. */
   jwtIssuer: string | undefined;
   /**
+   * Previous issuer of the same Supabase instance accepted only for
+   * first-party sessions until `jwtLegacyIssuerUntil` (Unix seconds), so a
+   * pinned-issuer cutover does not sign existing sessions out. Both are unset
+   * by default; the allowance is closed after the deadline.
+   */
+  jwtLegacyIssuer: string | undefined;
+  jwtLegacyIssuerUntil: number | undefined;
+  /**
    * Trusted Supabase JWKS endpoint used to verify ES256 access tokens during
    * the HS256 → ES256 overlap. Defaults to the standard Supabase Auth location
    * on the client-visible origin; it is never derived from a token.
@@ -254,6 +262,55 @@ function parseJwksUrl(env: NodeJS.ProcessEnv, supabasePublicUrl: string): string
   return parseHttpUrl("SUPABASE_JWKS_URL", stripTrailingSlash(raw));
 }
 
+/**
+ * Temporary issuer-overlap configuration for a pinned-issuer cutover.
+ *
+ * Both variables must be set together, only alongside a pinned
+ * `SUPABASE_JWT_ISSUER`, and the legacy issuer must be the same Supabase
+ * instance (same host) as the pinned one. A deadline is an absolute RFC 3339
+ * timestamp so it does not move with restarts; a past deadline is valid and
+ * simply closes the allowance.
+ */
+function parseLegacyIssuer(
+  env: NodeJS.ProcessEnv,
+  primaryIssuer: string | undefined,
+): { issuer: string | undefined; until: number | undefined } {
+  const issuerRaw = env.SUPABASE_JWT_LEGACY_ISSUER?.trim();
+  const untilRaw = env.SUPABASE_JWT_LEGACY_ISSUER_UNTIL?.trim();
+  if (!issuerRaw && !untilRaw) return { issuer: undefined, until: undefined };
+  if (!issuerRaw || !untilRaw) {
+    throw new ConfigError(
+      "SUPABASE_JWT_LEGACY_ISSUER and SUPABASE_JWT_LEGACY_ISSUER_UNTIL must be set together",
+    );
+  }
+  if (primaryIssuer === undefined) {
+    throw new ConfigError(
+      "SUPABASE_JWT_LEGACY_ISSUER requires SUPABASE_JWT_ISSUER: without a pinned issuer there is nothing to migrate from",
+    );
+  }
+  const issuer = stripTrailingSlash(parseHttpUrl("SUPABASE_JWT_LEGACY_ISSUER", issuerRaw));
+  if (issuer === primaryIssuer) {
+    throw new ConfigError("SUPABASE_JWT_LEGACY_ISSUER must differ from SUPABASE_JWT_ISSUER");
+  }
+  if (new URL(issuer).host !== new URL(primaryIssuer).host) {
+    throw new ConfigError(
+      "SUPABASE_JWT_LEGACY_ISSUER must name the same Supabase instance host as SUPABASE_JWT_ISSUER",
+    );
+  }
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/.test(untilRaw)) {
+    throw new ConfigError(
+      `SUPABASE_JWT_LEGACY_ISSUER_UNTIL must be an RFC 3339 timestamp, got ${untilRaw}`,
+    );
+  }
+  const untilMs = Date.parse(untilRaw);
+  if (!Number.isFinite(untilMs)) {
+    throw new ConfigError(
+      `SUPABASE_JWT_LEGACY_ISSUER_UNTIL must be an RFC 3339 timestamp, got ${untilRaw}`,
+    );
+  }
+  return { issuer, until: Math.floor(untilMs / 1000) };
+}
+
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const port = parsePort(env);
   const publicOrigin = parseHttpUrl(
@@ -266,6 +323,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   );
   const supabaseUrl = parseHttpUrl("SUPABASE_URL", stripTrailingSlash(required(env, "SUPABASE_URL")));
   const jwtIssuer = env.SUPABASE_JWT_ISSUER?.trim() || undefined;
+  const normalizedIssuer = jwtIssuer ? stripTrailingSlash(jwtIssuer) : undefined;
+  const legacyIssuer = parseLegacyIssuer(env, normalizedIssuer);
   const publicSupabase = resolvePublicSupabaseUrl(env, supabaseUrl);
 
   return {
@@ -277,7 +336,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     supabasePublicUrlSource: publicSupabase.source,
     supabaseAnonKey: required(env, "SUPABASE_ANON_KEY"),
     jwtSecret: required(env, "SUPABASE_JWT_SECRET"),
-    jwtIssuer: jwtIssuer ? stripTrailingSlash(jwtIssuer) : undefined,
+    jwtIssuer: normalizedIssuer,
+    jwtLegacyIssuer: legacyIssuer.issuer,
+    jwtLegacyIssuerUntil: legacyIssuer.until,
     jwksUrl: parseJwksUrl(env, publicSupabase.url),
     resourceAudience: parseResourceAudience(env, publicOrigin),
     oauthClientIds: parseOAuthClientIds(env.MCP_OAUTH_CLIENT_IDS),
