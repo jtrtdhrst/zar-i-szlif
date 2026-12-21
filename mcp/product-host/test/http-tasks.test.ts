@@ -7,7 +7,14 @@ import { createApp } from "../src/http.ts";
 import { createLogger } from "../src/logger.ts";
 import { createSprawnoscRepository } from "../src/supabase.ts";
 import { createPersonalTaskRepository, createTaskService } from "../src/tasks.ts";
-import { createFetchStub, type StubHandler } from "./helpers/postgrest.ts";
+import { createTeamService } from "../src/teams.ts";
+import {
+  createFetchStub,
+  isTeamBootstrap,
+  TEST_TEAM_ID,
+  withTeamBootstrap,
+  type StubHandler,
+} from "./helpers/postgrest.ts";
 import { TEST_SECRET, validToken } from "./helpers/jwt.ts";
 
 const taskId = "a1b2c3d4-0000-4000-8000-000000000001";
@@ -58,8 +65,9 @@ interface Harness {
 async function withApp(
   handler: StubHandler,
   run: (harness: Harness) => Promise<void>,
+  bootstrap: StubHandler = () => ({ body: JSON.stringify(TEST_TEAM_ID) }),
 ): Promise<void> {
-  const stub = createFetchStub(handler);
+  const stub = createFetchStub(withTeamBootstrap(handler, bootstrap));
   const logs: string[] = [];
   const app = createApp({
     config,
@@ -75,6 +83,10 @@ async function withApp(
         fetchImpl: stub.fetchImpl,
       }),
     ),
+    teams: createTeamService({
+      config: { url: config.supabaseUrl, anonKey: config.supabaseAnonKey },
+      fetchImpl: stub.fetchImpl,
+    }),
   });
   await new Promise<void>((resolve) => app.listen(0, "127.0.0.1", resolve));
   const { port } = app.address() as AddressInfo;
@@ -231,7 +243,10 @@ test("GET /api/tasks returns only the safe DTO and the exact count", async () =>
       assert.equal(json.items.length, 1);
       assert.equal("owner_id" in json.items[0]!, false);
       assert.equal("idempotency_key" in json.items[0]!, false);
-      assert.equal(new URL(calls[0]!.url).pathname, "/rest/v1/personal_tasks");
+      assert.equal(
+        new URL(calls.find((call) => !isTeamBootstrap(call.url))!.url).pathname,
+        "/rest/v1/personal_tasks",
+      );
     },
   );
 });
@@ -251,7 +266,9 @@ test("POST /api/tasks creates a task without ever sending an owner", async () =>
       assert.equal(json.task.id, taskId);
       assert.equal("owner_id" in json.task, false);
 
-      const sent = JSON.parse(String(calls[0]!.init.body)) as Record<string, unknown>;
+      const sent = JSON.parse(
+        String(calls.find((call) => !isTeamBootstrap(call.url))!.init.body),
+      ) as Record<string, unknown>;
       assert.deepEqual(sent, { title: "Kupić latarkę" });
       assert.equal("owner_id" in sent, false);
 
@@ -307,7 +324,7 @@ test("PATCH with no change fields is rejected before the network", async () => {
       assert.equal(response.status, 400);
       const json = (await response.json()) as { error: string };
       assert.equal(json.error, "invalid_request");
-      assert.equal(calls.length, 0);
+      assert.equal(calls.filter((call) => !isTeamBootstrap(call.url)).length, 0);
     },
   );
 });
@@ -373,7 +390,40 @@ test("MCP manage_task creates through the same owner-scoped service", async () =
       };
       assert.equal(payload.environment, "unit-test");
       assert.equal(payload.task.id, taskId);
-      assert.equal(new URL(calls[0]!.url).pathname, "/rest/v1/personal_tasks");
+      assert.equal(
+        new URL(calls.find((call) => !isTeamBootstrap(call.url))!.url).pathname,
+        "/rest/v1/personal_tasks",
+      );
     },
+  );
+});
+
+test("the task API enrolls on first use without the team panel, before the task query", async () => {
+  await withApp(
+    () => ({ body: [sampleTaskRow()], headers: { "content-range": "0-0/1" } }),
+    async ({ origin, calls }) => {
+      const response = await fetch(`${origin}/api/tasks`, { headers: authHeaders() });
+      assert.equal(response.status, 200);
+      assert.deepEqual(
+        calls.map((call) => (isTeamBootstrap(call.url) ? "team" : new URL(call.url).pathname)),
+        ["team", "/rest/v1/personal_tasks"],
+      );
+    },
+  );
+});
+
+test("an unenrollable task identity is refused before the task query", async () => {
+  await withApp(
+    () => ({ body: [sampleTaskRow()], headers: { "content-range": "0-0/1" } }),
+    async ({ origin, calls }) => {
+      const response = await fetch(`${origin}/api/tasks`, { headers: authHeaders() });
+      assert.equal(response.status, 403);
+      assert.deepEqual(await response.json(), {
+        error: "team_enrollment_required",
+        error_description: "a confirmed email identity is required to join a team",
+      });
+      assert.equal(calls.filter((call) => !isTeamBootstrap(call.url)).length, 0);
+    },
+    () => ({ status: 400, body: { code: "22023", message: "email required" } }),
   );
 });

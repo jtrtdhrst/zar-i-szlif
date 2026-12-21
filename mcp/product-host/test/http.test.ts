@@ -7,7 +7,15 @@ import { createApp } from "../src/http.ts";
 import { createLogger } from "../src/logger.ts";
 import { createSprawnoscRepository } from "../src/supabase.ts";
 import { createPersonalTaskRepository, createTaskService } from "../src/tasks.ts";
-import { createFetchStub, sampleRow, type StubHandler } from "./helpers/postgrest.ts";
+import { createTeamService } from "../src/teams.ts";
+import {
+  createFetchStub,
+  isTeamBootstrap,
+  sampleRow,
+  TEST_TEAM_ID,
+  withTeamBootstrap,
+  type StubHandler,
+} from "./helpers/postgrest.ts";
 import { TEST_SECRET, TEST_USER_ID, signToken, validClaims, validToken } from "./helpers/jwt.ts";
 
 const TEST_COMMIT = "0123456789abcdef0123456789abcdef01234567";
@@ -44,8 +52,9 @@ async function withApp(
   handler: StubHandler,
   run: (harness: Harness) => Promise<void>,
   configOverrides: Partial<Config> = {},
+  bootstrap: StubHandler = () => ({ body: JSON.stringify(TEST_TEAM_ID) }),
 ): Promise<void> {
-  const stub = createFetchStub(handler);
+  const stub = createFetchStub(withTeamBootstrap(handler, bootstrap));
   const logs: string[] = [];
   const appConfig: Config = { ...config, ...configOverrides };
   const app = createApp({
@@ -68,6 +77,10 @@ async function withApp(
         fetchImpl: stub.fetchImpl,
       }),
     ),
+    teams: createTeamService({
+      config: { url: appConfig.supabaseUrl, anonKey: appConfig.supabaseAnonKey },
+      fetchImpl: stub.fetchImpl,
+    }),
   });
   await new Promise<void>((resolve) => app.listen(0, "127.0.0.1", resolve));
   const { port } = app.address() as AddressInfo;
@@ -145,8 +158,9 @@ test("a valid Supabase token can initialize, list tools and read the catalog", a
       assert.equal(payload.offset, 0);
       assert.equal(payload.items[0]?.tytul, "Rozpalanie ognia");
 
-      assert.equal(calls.length, 1);
-      const forwarded = calls[0];
+      const dataCalls = calls.filter((call) => !isTeamBootstrap(call.url));
+      assert.equal(dataCalls.length, 1);
+      const forwarded = dataCalls[0];
       assert.ok(forwarded);
       assert.equal((forwarded.init.headers as Record<string, string>).authorization, `Bearer ${token}`);
       assert.match(forwarded.url, /tytul\.ilike\.\*ogie%C5%84\*/);
@@ -209,8 +223,9 @@ test("list_sprawnosci returns the exact total and fails closed without one", asy
       assert.equal(payload.items.length, 2, "items must stay a single page");
       assert.equal(payload.limit, 2);
       assert.equal(payload.offset, 0);
+      const dataCalls = calls.filter((call) => !isTeamBootstrap(call.url));
       assert.equal(
-        (calls[0]?.init.headers as Record<string, string>).prefer,
+        (dataCalls[0]?.init.headers as Record<string, string>).prefer,
         "count=exact",
         "the total only exists if the preference is sent",
       );
@@ -369,7 +384,8 @@ test("expired, forged, wrong-audience and alg:none tokens are all rejected", asy
       // proving the rejections above are about the token and not the endpoint.
       const ok = await mcpPost(origin, initializeBody, validToken());
       assert.equal(ok.status, 200);
-      assert.equal(calls.length, 0);
+      assert.equal(calls.filter((call) => !isTeamBootstrap(call.url)).length, 0);
+      assert.equal(calls.filter((call) => isTeamBootstrap(call.url)).length, 1);
     },
   );
 });
@@ -599,8 +615,15 @@ test("the caller subject is never the service identity: each request forwards it
       const second = validToken({ sub: "11111111-2222-4333-8444-555555555555" });
       await mcpPost(origin, { jsonrpc: "2.0", id: 6, method: "tools/call", params: { name: "list_sprawnosci", arguments: {} } }, first);
       await mcpPost(origin, { jsonrpc: "2.0", id: 7, method: "tools/call", params: { name: "list_sprawnosci", arguments: {} } }, second);
+      const dataCalls = calls.filter((call) => !isTeamBootstrap(call.url));
       assert.deepEqual(
-        calls.map((call) => (call.init.headers as Record<string, string>).authorization),
+        dataCalls.map((call) => (call.init.headers as Record<string, string>).authorization),
+        [`Bearer ${first}`, `Bearer ${second}`],
+      );
+      // Enrollment runs before every authenticated surface with that same
+      // caller token; it never becomes a data query.
+      assert.deepEqual(
+        calls.filter((call) => isTeamBootstrap(call.url)).map((call) => (call.init.headers as Record<string, string>).authorization),
         [`Bearer ${first}`, `Bearer ${second}`],
       );
       assert.equal(calls[0]?.url.includes(TEST_USER_ID), false, "actor id must not be injected into SQL-facing URLs");
@@ -684,3 +707,96 @@ test("both tool surfaces report MCP_ENVIRONMENT and keep every existing field", 
   );
 });
 
+
+test("first authenticated MCP access enrolls the caller before the tool, and repeats safely", async () => {
+  await withApp(
+    () => ({ body: [sampleRow()], headers: { "content-range": "0-0/1" } }),
+    async ({ origin, calls }) => {
+      const token = validToken();
+      const body = {
+        jsonrpc: "2.0",
+        id: 20,
+        method: "tools/call",
+        params: { name: "list_sprawnosci", arguments: {} },
+      };
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        assert.equal((await mcpPost(origin, body, token)).status, 200);
+      }
+
+      // No team-panel request exists in this flow: each stateless MCP request
+      // enrolls first, then runs exactly one catalog query.
+      assert.deepEqual(
+        calls.map((call) => (isTeamBootstrap(call.url) ? "team" : "data")),
+        ["team", "data", "team", "data"],
+      );
+      for (const call of calls) {
+        assert.equal((call.init.headers as Record<string, string>).authorization, `Bearer ${token}`);
+      }
+      const bootstrap = calls.filter((call) => isTeamBootstrap(call.url));
+      assert.equal(bootstrap[0]?.init.body, "{}");
+      assert.equal(bootstrap[0]?.url.includes(TEST_TEAM_ID), false);
+    },
+  );
+});
+
+test("an identity the team database refuses is denied before any tool runs", async () => {
+  await withApp(
+    () => ({ body: [sampleRow()], headers: { "content-range": "0-0/1" } }),
+    async ({ origin, calls, logs }) => {
+      // No email claim: the token cannot represent a confirmed Product identity.
+      const token = validToken({ email: undefined });
+      const response = await mcpPost(
+        origin,
+        {
+          jsonrpc: "2.0",
+          id: 21,
+          method: "tools/call",
+          params: { name: "list_sprawnosci", arguments: {} },
+        },
+        token,
+      );
+      assert.equal(response.status, 403);
+      assert.deepEqual(await response.json(), {
+        error: "team_enrollment_required",
+        error_description: "a confirmed email identity is required to join a team",
+      });
+      assert.equal(calls.filter((call) => !isTeamBootstrap(call.url)).length, 0);
+      assert.equal(logs.join("\n").includes(token), false);
+      assert.equal(logs.join("\n").includes("database detail"), false);
+    },
+    {},
+    () => ({ status: 400, body: { code: "22023", message: "database detail" } }),
+  );
+});
+
+test("enrollment upstream failures never fall through to the tool", async () => {
+  const call = {
+    jsonrpc: "2.0",
+    id: 22,
+    method: "tools/call",
+    params: { name: "list_sprawnosci", arguments: {} },
+  };
+
+  await withApp(
+    () => ({ body: [sampleRow()], headers: { "content-range": "0-0/1" } }),
+    async ({ origin, calls }) => {
+      const response = await mcpPost(origin, call, validToken());
+      assert.equal(response.status, 502);
+      assert.deepEqual(await response.json(), { error: "upstream_error" });
+      assert.equal(calls.filter((entry) => !isTeamBootstrap(entry.url)).length, 0);
+    },
+    {},
+    () => ({ status: 500, body: { message: "upstream down" } }),
+  );
+
+  await withApp(
+    () => ({ body: [sampleRow()], headers: { "content-range": "0-0/1" } }),
+    async ({ origin }) => {
+      const response = await mcpPost(origin, call, validToken());
+      assert.equal(response.status, 401);
+      assert.match(response.headers.get("www-authenticate") ?? "", /resource_metadata=/);
+    },
+    {},
+    () => ({ status: 401, body: { message: "token rejected by PostgREST" } }),
+  );
+});

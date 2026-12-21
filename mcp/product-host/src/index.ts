@@ -6,6 +6,7 @@ import { createLogger, type Logger } from "./logger.ts";
 import { createAuthenticator, createJwksKeySet } from "./auth.ts";
 import { createSprawnoscRepository } from "./supabase.ts";
 import { createPersonalTaskRepository, createTaskService } from "./tasks.ts";
+import { createTeamService } from "./teams.ts";
 import { createApp } from "./http.ts";
 
 function start(): void {
@@ -45,6 +46,9 @@ function start(): void {
       config: { url: config.supabaseUrl, anonKey: config.supabaseAnonKey },
     }),
   );
+  const teams = createTeamService({
+    config: { url: config.supabaseUrl, anonKey: config.supabaseAnonKey },
+  });
   const authenticate = createAuthenticator({
     secret: config.jwtSecret,
     issuer: config.jwtIssuer,
@@ -61,7 +65,7 @@ function start(): void {
       approvedClientIds: config.oauthClientIds,
     },
   });
-  const app = createApp({ config, logger, authenticate, repository, tasks });
+  const app = createApp({ config, logger, authenticate, repository, tasks, teams });
 
   app.listen(config.port, () => {
     logger.info("product host mcp listening", { port: config.port, origin: config.publicOrigin });
