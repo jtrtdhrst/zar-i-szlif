@@ -28,10 +28,11 @@ const testSql = read(TEST_SQL);
 // SQL without comments, so documentation examples are not mistaken for code.
 const code = (sql: string): string => sql.replace(/--.*$/gm, "");
 
-test("forward replaces only product_team_bootstrap", () => {
+test("forward replaces only the two team functions", () => {
   const sql = code(forward);
-  assert.equal(sql.match(/create or replace function /g)?.length, 1);
+  assert.equal(sql.match(/create or replace function /g)?.length, 2);
   assert.match(sql, /create or replace function public\.product_team_bootstrap\(\) returns uuid/);
+  assert.match(sql, /create or replace function public\.product_team_invite\(p_email text\) returns uuid/);
   assert.match(sql, /security definer/);
   assert.match(sql, /set search_path = ''/);
   assert.match(sql, /pg_advisory_xact_lock\(hashtext\(v_user::text\)\)/);
@@ -52,25 +53,36 @@ test("forward rejects unconfirmed and stale identities before writing", () => {
   assert.ok(confirmedAt > 0 && mirror > confirmedAt);
   assert.match(sql, /if not found then\s+raise exception 'authentication required' using errcode = '42501'/);
   assert.match(sql, /using errcode = '22023'/);
+  // Invite ambiguity is rejected before any invitation row is written.
+  const ambiguous = sql.indexOf("if v_matches > 1");
+  const inviteInsert = sql.indexOf("insert into public.product_team_invitations");
+  assert.ok(ambiguous > 0 && inviteInsert > ambiguous);
+  assert.match(sql, /join public\.product_user_profiles p on p\.user_id = u\.id/);
+  assert.match(sql, /using errcode = '23505'/);
   // The idempotent membership path is unchanged.
   assert.match(sql, /where m\.user_id = v_user and m\.left_at is null/);
   assert.match(sql, /on conflict \(user_id\) do update/);
 });
 
-test("forward keeps anon out of the function", () => {
+test("forward keeps anon out of both functions", () => {
   const sql = code(forward);
   assert.match(sql, /revoke all on function public\.product_team_bootstrap\(\) from public, anon, authenticated;/);
   assert.match(sql, /grant execute on function public\.product_team_bootstrap\(\) to authenticated;/);
+  assert.match(sql, /revoke all on function public\.product_team_invite\(text\) from public, anon, authenticated;/);
+  assert.match(sql, /grant execute on function public\.product_team_invite\(text\) to authenticated;/);
   assert.doesNotMatch(sql, /grant[^;]*to (anon|public)/);
 });
 
-test("rollback restores the JWT definition and keeps the narrowed grants", () => {
+test("rollback restores the previous definitions and keeps the narrowed grants", () => {
   const sql = code(rollback);
   assert.match(sql, /create or replace function public\.product_team_bootstrap\(\)/);
   assert.match(sql, /auth\.jwt\(\) ->> 'email'/);
-  assert.doesNotMatch(sql, /email_confirmed_at/);
+  assert.match(sql, /create or replace function public\.product_team_invite\(p_email text\)/);
+  assert.match(sql, /from public\.product_user_profiles p\s+where p\.email_normalized = v_email/);
   assert.match(sql, /revoke all on function public\.product_team_bootstrap\(\) from public, anon, authenticated;/);
   assert.match(sql, /grant execute on function public\.product_team_bootstrap\(\) to authenticated;/);
+  assert.match(sql, /revoke all on function public\.product_team_invite\(text\) from public, anon, authenticated;/);
+  assert.match(sql, /grant execute on function public\.product_team_invite\(text\) to authenticated;/);
   assert.doesNotMatch(sql, /drop table|delete from|truncate/i);
 });
 
@@ -86,6 +98,11 @@ test("fixture test covers the required positive and negative paths", () => {
     "the mirror must follow the changed auth.users email",
     "the stale address must no longer resolve",
     "the current address must resolve",
+    "the stale mirror address must not resolve before bootstrap",
+    "the current Auth address must resolve before bootstrap",
+    "the stale mirror address must not resolve after bootstrap",
+    "the current Auth address must still resolve after bootstrap",
+    "an ambiguous normalized address must be rejected",
     "an existing member must keep their team",
     "an existing member must keep exactly one active membership",
     "normalized email collision must be rejected",
@@ -171,7 +188,7 @@ test("live confirmed-email SQL: applies, enforces, rolls back preserving data", 
        create or replace function auth.uid() returns uuid language sql stable as $fn$
          select nullif(coalesce(current_setting('request.jwt.claims', true), '{}')::jsonb ->> 'sub', '')::uuid $fn$;
        create or replace function auth.jwt() returns jsonb language sql stable as $fn$
-         select coalesce(nullif(current_setting('request.jwt.claims', ''), ''), '{}')::jsonb $fn$;`,
+         select coalesce(nullif(current_setting('request.jwt.claims', true), ''), '{}')::jsonb $fn$;`,
     ]);
 
     apply(url, TEAMS);
@@ -222,11 +239,19 @@ test("live confirmed-email SQL: applies, enforces, rolls back preserving data", 
       psql(url, ["-c", "select pg_get_functiondef('public.product_team_bootstrap()'::regprocedure) like '%auth.jwt()%'"]),
       "t",
     );
+    assert.equal(
+      psql(url, ["-c", "select pg_get_functiondef('public.product_team_invite(text)'::regprocedure) like '%p.email_normalized = v_email%'"]),
+      "t",
+    );
 
     // The forward migration can be applied again after the rollback.
     apply(url, FORWARD);
     assert.equal(
       psql(url, ["-c", "select pg_get_functiondef('public.product_team_bootstrap()'::regprocedure) like '%email_confirmed_at%'"]),
+      "t",
+    );
+    assert.equal(
+      psql(url, ["-c", "select pg_get_functiondef('public.product_team_invite(text)'::regprocedure) like '%join public.product_user_profiles p on p.user_id = u.id%'"]),
       "t",
     );
   } finally {

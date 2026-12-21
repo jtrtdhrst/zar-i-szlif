@@ -209,7 +209,80 @@ begin
   end if;
 end $$;
 
--- 6. anon gets nothing -------------------------------------------------------
+-- 6. Invitations follow the invitee's current confirmed Auth address --------
+
+do $$
+declare
+  v_inv uuid;
+begin
+  perform set_config('role', 'authenticated', true);
+
+  -- u1 changes the confirmed address again and does NOT bootstrap, so the
+  -- email mirror still holds the previous address.
+  execute 'reset role';
+  update auth.users
+     set email = 'leader-next@example.com', email_confirmed_at = now()
+   where id = '11111111-1111-4111-8111-111111111111';
+  perform set_config('role', 'authenticated', true);
+  -- Caller u4 is a drużynowy of their own team.
+  perform set_config('request.jwt.claims',
+    '{"sub":"44444444-4444-4444-8444-444444444444","email":"invitee@example.com"}', true);
+
+  -- Before the invitee's next bootstrap.
+  begin
+    perform public.product_team_invite('leader-renamed@example.com');
+    raise exception 'the stale mirror address must not resolve before bootstrap';
+  exception when sqlstate '22023' then null;
+  end;
+  v_inv := public.product_team_invite('leader-next@example.com');
+  if v_inv is null then raise exception 'the current Auth address must resolve before bootstrap'; end if;
+
+  -- After the invitee's next bootstrap the mirror agrees; nothing regresses.
+  perform set_config('request.jwt.claims',
+    '{"sub":"11111111-1111-4111-8111-111111111111","email":"leader@example.com"}', true);
+  perform public.product_team_bootstrap();
+  execute 'reset role';
+  if (select email_normalized from public.product_user_profiles
+      where user_id = '11111111-1111-4111-8111-111111111111') is distinct from 'leader-next@example.com' then
+    raise exception 'the mirror must follow the confirmed Auth address';
+  end if;
+  perform set_config('role', 'authenticated', true);
+  perform set_config('request.jwt.claims',
+    '{"sub":"44444444-4444-4444-8444-444444444444","email":"invitee@example.com"}', true);
+  begin
+    perform public.product_team_invite('leader-renamed@example.com');
+    raise exception 'the stale mirror address must not resolve after bootstrap';
+  exception when sqlstate '22023' then null;
+  end;
+  v_inv := public.product_team_invite('leader-next@example.com');
+  if v_inv is null then raise exception 'the current Auth address must still resolve after bootstrap'; end if;
+end $$;
+
+-- 7. An ambiguous normalized address is rejected ------------------------------
+
+do $$
+begin
+  execute 'reset role';
+  -- u1's Auth address now equals u4's mirrored address while u1's own mirror
+  -- holds another one: two existing profiles behind one normalized address.
+  update auth.users
+     set email = 'invitee@example.com', email_confirmed_at = now()
+   where id = '11111111-1111-4111-8111-111111111111';
+  perform set_config('role', 'authenticated', true);
+  perform set_config('request.jwt.claims',
+    '{"sub":"44444444-4444-4444-8444-444444444444","email":"invitee@example.com"}', true);
+  begin
+    perform public.product_team_invite('invitee@example.com');
+    raise exception 'an ambiguous normalized address must be rejected';
+  exception when unique_violation then null;
+  end;
+  execute 'reset role';
+  update auth.users
+     set email = 'leader-next@example.com'
+   where id = '11111111-1111-4111-8111-111111111111';
+end $$;
+
+-- 8. anon gets nothing -------------------------------------------------------
 
 do $$
 begin
