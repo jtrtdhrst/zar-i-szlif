@@ -135,6 +135,119 @@ test("a Supabase OAuth user token is accepted only with the exact issuer pin", a
   );
 });
 
+test("a bounded legacy-issuer overlap keeps first-party sessions alive across a cutover", async () => {
+  const now = Math.floor(Date.now() / 1000);
+  const issuer = "https://supabase-staging.example.test/auth/v1";
+  const legacy = "http://supabase-staging.example.test";
+  const cutover = {
+    secret: TEST_SECRET,
+    issuer,
+    legacyIssuer: { issuer: legacy, until: now + 600 },
+    now,
+  };
+  const oldSession = signToken(validClaims({ iss: legacy, exp: now + 3600 }));
+  assert.equal((await verifyAccessToken(oldSession, cutover)).sub, TEST_USER_ID);
+
+  // A trailing slash on the token's iss is normalized for the legacy value too.
+  const withSlash = signToken(validClaims({ iss: `${legacy}/`, exp: now + 3600 }));
+  assert.equal((await verifyAccessToken(withSlash, cutover)).sub, TEST_USER_ID);
+
+  // The overlap is a deadline, not a grace period per token: at `until` it is closed.
+  await expectRejected(
+    verifyAccessToken(oldSession, { ...cutover, now: now + 600 }),
+    "wrong_issuer",
+  );
+  await expectRejected(
+    verifyAccessToken(oldSession, { ...cutover, now: now + 601 }),
+    "wrong_issuer",
+  );
+
+  // A refreshed session carries the new issuer and keeps working after the deadline.
+  const refreshed = signToken(validClaims({ iss: issuer, exp: now + 7200 }));
+  assert.equal((await verifyAccessToken(refreshed, { ...cutover, now: now + 600 })).sub, TEST_USER_ID);
+});
+
+test("without the overlap configuration the old issuer is rejected exactly as before", async () => {
+  const issuer = "https://supabase-staging.example.test/auth/v1";
+  const token = signToken(validClaims({ iss: "http://supabase-staging.example.test" }));
+  await expectRejected(verifyAccessToken(token, { secret: TEST_SECRET, issuer }), "wrong_issuer");
+});
+
+test("the legacy overlap never admits OAuth client tokens", async () => {
+  const now = Math.floor(Date.now() / 1000);
+  const issuer = "https://supabase-staging.example.test/auth/v1";
+  const legacy = "http://supabase-staging.example.test";
+  const overlap = { secret: TEST_SECRET, issuer, legacyIssuer: { issuer: legacy, until: now + 600 }, now };
+
+  const oldOAuth = signToken(
+    validClaims({
+      iss: legacy,
+      client_id: "approved-client",
+      aud: ["authenticated", oauth.resourceAudience],
+      exp: now + 3600,
+    }),
+  );
+  await expectRejected(verifyAccessToken(oldOAuth, { ...overlap, oauth }), "wrong_issuer");
+
+  // The same OAuth token under the pinned issuer is still accepted.
+  const newOAuth = signToken(
+    validClaims({
+      iss: issuer,
+      client_id: "approved-client",
+      aud: ["authenticated", oauth.resourceAudience],
+      exp: now + 3600,
+    }),
+  );
+  assert.equal((await verifyAccessToken(newOAuth, { ...overlap, oauth })).clientId, "approved-client");
+});
+
+test("the legacy overlap does not bypass signature, audience or expiry checks", async () => {
+  const now = Math.floor(Date.now() / 1000);
+  const issuer = "https://supabase-staging.example.test/auth/v1";
+  const legacy = "http://supabase-staging.example.test";
+  const overlap = { secret: TEST_SECRET, issuer, legacyIssuer: { issuer: legacy, until: now + 600 }, now };
+
+  await expectRejected(
+    verifyAccessToken(signToken(validClaims({ iss: legacy }), { secret: "a-different-secret" }), overlap),
+    "bad_signature",
+  );
+  await expectRejected(
+    verifyAccessToken(signToken(validClaims({ iss: legacy, aud: "anon" })), overlap),
+    "wrong_audience",
+  );
+  await expectRejected(
+    verifyAccessToken(signToken(validClaims({ iss: legacy, iat: now - 7200, exp: now - 60 })), overlap),
+    "expired",
+  );
+  await expectRejected(
+    verifyAccessToken(signToken(validClaims({ iss: "https://attacker.example.test" })), overlap),
+    "wrong_issuer",
+  );
+});
+
+test("the legacy overlap applies to ES256 sessions from the trusted JWKS", async () => {
+  const now = Math.floor(Date.now() / 1000);
+  const key = await generateEs256Key("supabase-es256-a");
+  const issuer = "https://supabase.example.test/auth/v1";
+  const legacy = "http://supabase.example.test";
+  const options = {
+    secret: TEST_SECRET,
+    jwks: localJwks(key.jwk),
+    issuer,
+    legacyIssuer: { issuer: legacy, until: now + 600 },
+    now,
+  };
+  const oldSession = await signEs256(validClaims({ iss: legacy }), key);
+  assert.equal((await verifyAccessToken(oldSession, options)).sub, TEST_USER_ID);
+  await expectRejected(verifyAccessToken(oldSession, { ...options, now: now + 600 }), "wrong_issuer");
+
+  const impostor = await generateEs256Key("supabase-es256-a");
+  await expectRejected(
+    verifyAccessToken(await signEs256(validClaims({ iss: legacy }), impostor), options),
+    "bad_signature",
+  );
+});
+
 test("malformed tokens are rejected without throwing anything else", async () => {
   for (const token of ["", "abc", "a.b", "a.b.c.d", "!!!.???.###"]) {
     await assert.rejects(verifyAccessToken(token, options), (error: unknown) => error instanceof AuthError, token);

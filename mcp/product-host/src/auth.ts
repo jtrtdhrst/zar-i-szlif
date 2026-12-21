@@ -70,6 +70,13 @@ export interface OAuthResourceBinding {
 export interface VerifyOptions {
   secret: string;
   issuer?: string | undefined;
+  /**
+   * Temporary, explicit overlap for a pinned-issuer cutover: the same Supabase
+   * instance's previous issuer is accepted for first-party sessions (no
+   * `client_id`) only while `now < until` (Unix seconds). OAuth client tokens
+   * are never allowed under it. Unset means no allowance.
+   */
+  legacyIssuer?: { issuer: string; until: number } | undefined;
   /** Allowed clock skew in seconds. Defaults to 0. */
   clockToleranceSec?: number;
   /** Injectable clock (seconds since epoch) for deterministic tests. */
@@ -223,7 +230,18 @@ function validateClaims(
 
   if (options.issuer !== undefined) {
     const iss = payload.iss;
-    if (typeof iss !== "string" || iss.replace(/\/+$/, "") !== options.issuer) {
+    const matchesPinned = typeof iss === "string" && iss.replace(/\/+$/, "") === options.issuer;
+    // The overlap is first-party only: an OAuth token (client_id present) must
+    // always match the pinned issuer, and the deadline is checked on every
+    // request so the allowance closes even for an already-issued token.
+    const matchesLegacy =
+      !matchesPinned &&
+      options.legacyIssuer !== undefined &&
+      now < options.legacyIssuer.until &&
+      payload.client_id === undefined &&
+      typeof iss === "string" &&
+      iss.replace(/\/+$/, "") === options.legacyIssuer.issuer;
+    if (!matchesPinned && !matchesLegacy) {
       throw new AuthError("wrong_issuer", "token issuer does not match the pinned issuer");
     }
   }

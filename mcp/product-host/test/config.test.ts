@@ -219,3 +219,55 @@ test("approved OAuth client ids are parsed, deduplicated and empty by default", 
     );
   }
 });
+
+const pinnedIssuer = "https://supabase-staging.example.test/auth/v1";
+const cutoverEnv: NodeJS.ProcessEnv = {
+  ...baseEnv,
+  SUPABASE_JWT_ISSUER: pinnedIssuer,
+  SUPABASE_JWT_LEGACY_ISSUER: "http://supabase-staging.example.test/",
+  SUPABASE_JWT_LEGACY_ISSUER_UNTIL: "2026-12-21T16:00:00Z",
+};
+
+test("the legacy-issuer overlap is unset by default", () => {
+  const config = loadConfig({ ...baseEnv });
+  assert.equal(config.jwtLegacyIssuer, undefined);
+  assert.equal(config.jwtLegacyIssuerUntil, undefined);
+});
+
+test("the legacy-issuer overlap parses to a normalized issuer and an absolute deadline", () => {
+  const config = loadConfig(cutoverEnv);
+  assert.equal(config.jwtIssuer, pinnedIssuer);
+  assert.equal(config.jwtLegacyIssuer, "http://supabase-staging.example.test");
+  assert.equal(config.jwtLegacyIssuerUntil, Date.parse("2026-12-21T16:00:00Z") / 1000);
+  // Offset timestamps are the same instant.
+  assert.equal(
+    loadConfig({ ...cutoverEnv, SUPABASE_JWT_LEGACY_ISSUER_UNTIL: "2026-12-21T17:00:00+01:00" })
+      .jwtLegacyIssuerUntil,
+    Date.parse("2026-12-21T16:00:00Z") / 1000,
+  );
+});
+
+test("an incomplete or ambiguous legacy-issuer overlap fails closed", () => {
+  const cases: NodeJS.ProcessEnv[] = [
+    { ...cutoverEnv, SUPABASE_JWT_LEGACY_ISSUER_UNTIL: "" },
+    { ...cutoverEnv, SUPABASE_JWT_LEGACY_ISSUER: "" },
+    (() => {
+      const env = { ...cutoverEnv };
+      delete env.SUPABASE_JWT_ISSUER;
+      return env;
+    })(),
+    { ...cutoverEnv, SUPABASE_JWT_LEGACY_ISSUER: pinnedIssuer },
+    { ...cutoverEnv, SUPABASE_JWT_LEGACY_ISSUER: "http://other-instance.example.test" },
+    { ...cutoverEnv, SUPABASE_JWT_LEGACY_ISSUER: "not a url" },
+    { ...cutoverEnv, SUPABASE_JWT_LEGACY_ISSUER_UNTIL: "tomorrow" },
+    { ...cutoverEnv, SUPABASE_JWT_LEGACY_ISSUER_UNTIL: "2026-12-21 16:00:00" },
+    { ...cutoverEnv, SUPABASE_JWT_LEGACY_ISSUER_UNTIL: "2026-13-21T16:00:00Z" },
+  ];
+  for (const env of cases) {
+    assert.throws(
+      () => loadConfig(env),
+      (error: unknown) => error instanceof ConfigError,
+      JSON.stringify(env),
+    );
+  }
+});

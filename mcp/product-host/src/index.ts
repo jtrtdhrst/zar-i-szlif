@@ -48,6 +48,10 @@ function start(): void {
   const authenticate = createAuthenticator({
     secret: config.jwtSecret,
     issuer: config.jwtIssuer,
+    legacyIssuer:
+      config.jwtLegacyIssuer !== undefined && config.jwtLegacyIssuerUntil !== undefined
+        ? { issuer: config.jwtLegacyIssuer, until: config.jwtLegacyIssuerUntil }
+        : undefined,
     // Legacy HS256 and Supabase's asymmetric ES256 keys are both accepted
     // during the documented overlap; the JWKS endpoint is configuration, never
     // a URL taken from the token.
