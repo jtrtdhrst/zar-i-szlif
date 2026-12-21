@@ -3,12 +3,14 @@ import assert from "node:assert/strict";
 import {
   TeamApiError,
   createTeamClient,
+  currentTeamEnrollment,
   ensureTeamEnrollment,
   inviteCodeFromSearch,
   invitationLink,
   mapTeamError,
   normalizeTeamData,
   renderTeamPanel,
+  retryTeamEnrollment,
   teamSessionKey,
 } from "../src/team-membership.js";
 
@@ -411,8 +413,11 @@ test("session entry enrolls once without mounting the team panel", async () => {
   const session = { userId: alice.id, email: alice.email, expired: false };
   const bootstrapCalls = () => fake.requests.filter((request) => request.path.endsWith("/product_team_bootstrap")).length;
 
-  assert.match(await ensureTeamEnrollment({ client, session, cache }), /^team-/);
+  const teamId = await ensureTeamEnrollment({ client, session, cache });
+  assert.match(teamId, /^team-/);
   assert.equal(bootstrapCalls(), 1);
+  assert.equal(currentTeamEnrollment().status, "ready");
+  assert.equal(currentTeamEnrollment().teamId, teamId);
   assert.ok(fake.activeMembership(alice.id), "first authenticated access creates the one team");
 
   // A refreshed token keeps the same session key: no second bootstrap.
@@ -444,9 +449,69 @@ test("a failed enrollment stays retryable and keeps the existing team", async ()
 
   assert.equal(await ensureTeamEnrollment({ client, session, cache }), null);
   assert.equal(cache.size, 0, "a failure is not cached");
+  assert.equal(currentTeamEnrollment().status, "error", "the failure is surfaced, not discarded");
+  assert.equal(currentTeamEnrollment().error.code, "network_error");
   const teamId = await ensureTeamEnrollment({ client, session, cache });
   assert.equal(teamId, fake.activeMembership(alice.id).team_id, "the existing team is reused, not replaced");
   assert.equal(fake.teams.size, 1);
+  assert.equal(currentTeamEnrollment().status, "ready");
+  assert.equal(currentTeamEnrollment().teamId, teamId);
+});
+
+test("duplicate enrollment calls share one idempotent bootstrap", async () => {
+  const { fake, alice } = seeded();
+  const storage = createStorage({ [SESSION_KEY]: sessionFor(alice) });
+  const client = clientFor(fake, storage);
+  const cache = new Map();
+  const session = { userId: alice.id, email: alice.email, expired: false };
+  const [first, second] = await Promise.all([
+    ensureTeamEnrollment({ client, session, cache }),
+    ensureTeamEnrollment({ client, session, cache }),
+  ]);
+  assert.equal(first, second);
+  assert.equal(fake.requests.filter((request) => request.path.endsWith("/product_team_bootstrap")).length, 1);
+});
+
+test("a denied enrollment stays retryable and never renders team actions as ready", async () => {
+  const { alice } = seeded();
+  const session = { userId: alice.id, email: alice.email, expired: false };
+  let deny = true;
+  const client = {
+    bootstrap: async () => {
+      if (deny) throw new TeamApiError("Tylko drużynowy może przekazać przewodzenie.", { status: 403, code: "denied" });
+      return "team-1";
+    },
+  };
+  const cache = new Map();
+  assert.equal(await ensureTeamEnrollment({ client, session, cache }), null);
+  const state = currentTeamEnrollment();
+  assert.equal(state.status, "error");
+  assert.equal(state.error.code, "denied");
+  assert.match(state.error.message, /drużynowy/);
+  const html = renderTeamPanel({ status: "error", error: state.error }, session);
+  assert.match(html, /Spróbuj ponownie/);
+  assert.doesNotMatch(html, /data-tm-form="invite"/);
+  assert.doesNotMatch(html, /data-tm-form="transfer"/);
+
+  deny = false;
+  assert.equal(await retryTeamEnrollment({ client, session, cache }), "team-1");
+  assert.equal(currentTeamEnrollment().status, "ready");
+  assert.equal(currentTeamEnrollment().teamId, "team-1");
+});
+
+test("a session change enrolls the new identity instead of reusing the old state", async () => {
+  const { fake, alice, bob } = seeded();
+  const storage = createStorage({ [SESSION_KEY]: sessionFor(alice) });
+  const client = clientFor(fake, storage);
+  const cache = new Map();
+  const first = await ensureTeamEnrollment({ client, session: { userId: alice.id, email: alice.email, expired: false }, cache });
+  assert.match(first, /^team-/);
+  storage.setItem(SESSION_KEY, sessionFor(bob));
+  const second = await ensureTeamEnrollment({ client, session: { userId: bob.id, email: bob.email, expired: false }, cache });
+  assert.match(second, /^team-/);
+  assert.notEqual(second, first);
+  assert.equal(currentTeamEnrollment().key, `${bob.id}|${bob.email}`);
+  assert.equal(currentTeamEnrollment().teamId, second);
 });
 
 test("invitation links deliver the UUID and prefill the accept form", () => {

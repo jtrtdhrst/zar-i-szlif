@@ -359,6 +359,7 @@ export function renderTeamPanel(state = {}, session = null) {
 const teamPanelState = { key: "", status: "idle", data: null, error: null, notice: "", busy: false, inviteCode: "" };
 let teamConfigPromise = null;
 const teamEnrollments = new Map();
+let teamEnrollmentState = { key: "", status: "idle", teamId: null, error: null };
 
 function currentTeamSession() {
   try {
@@ -384,26 +385,53 @@ async function teamClient() {
   return teamConfigPromise;
 }
 
+export function currentTeamEnrollment() {
+  return { ...teamEnrollmentState, error: teamEnrollmentState.error ? { ...teamEnrollmentState.error } : null };
+}
+
 // Authenticated app entry enrolls once per page load, independent of the team
 // page. Bootstrap is idempotent on the server, so repeated sessions never
-// create another team, and a failed attempt stays retryable.
+// create another team; a failure is recorded (not cached) so the next retry or
+// session transition runs the same idempotent bootstrap again.
 export async function ensureTeamEnrollment(options = {}) {
   const session = options.session || currentTeamSession();
   if (!session || session.expired) return null;
   const cache = options.cache || teamEnrollments;
   const key = teamSessionKey(session);
   if (cache.has(key)) return cache.get(key);
+  // A late result from an older session must not overwrite the current one.
+  const settle = (next) => {
+    if (teamEnrollmentState.key === key) teamEnrollmentState = next;
+  };
+  teamEnrollmentState = { key, status: "pending", teamId: null, error: null };
   const pending = Promise.resolve().then(async () => {
     try {
       const client = options.client || (await teamClient());
-      return await client.bootstrap();
-    } catch {
+      const teamId = await client.bootstrap();
+      settle({ key, status: "ready", teamId, error: null });
+      return teamId;
+    } catch (error) {
       cache.delete(key);
+      settle({
+        key,
+        status: "error",
+        teamId: null,
+        error: { code: error?.code || "enrollment_failed", message: error?.message || "Nie udało się przypisać do zastępu. Spróbuj ponownie." },
+      });
       return null;
     }
   });
   cache.set(key, pending);
   return pending;
+}
+
+export async function retryTeamEnrollment(options = {}) {
+  const session = options.session || currentTeamSession();
+  if (!session || session.expired) return null;
+  const cache = options.cache || teamEnrollments;
+  cache.delete(teamSessionKey(session));
+  teamEnrollmentState = { key: teamSessionKey(session), status: "idle", teamId: null, error: null };
+  return ensureTeamEnrollment({ ...options, session });
 }
 
 const HTMLElementBase = typeof HTMLElement === "undefined" ? class {} : HTMLElement;
@@ -457,6 +485,11 @@ export class TeamMembershipPanel extends HTMLElementBase {
     }
     try {
       const teamId = await ensureTeamEnrollment();
+      const enrollment = currentTeamEnrollment();
+      // A failed enrollment is a retryable state, never a ready team view.
+      if (!teamId && enrollment.status === "error" && enrollment.key === key) {
+        throw new TeamApiError(enrollment.error.message, { code: enrollment.error.code });
+      }
       const data = await (await teamClient()).load(teamId || undefined);
       teamPanelState.status = "ready";
       teamPanelState.data = data;
