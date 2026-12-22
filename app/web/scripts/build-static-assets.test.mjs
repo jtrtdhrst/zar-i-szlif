@@ -8,7 +8,7 @@ import { join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import "./personal-tasks.test.mjs";
-import { PRODUCT_SUPABASE_ORIGIN } from "../public/auth/session.js";
+import { PRODUCT_SUPABASE_ORIGIN, parseAuthConfig } from "../public/auth/session.js";
 
 const run = promisify(execFile);
 const source = new URL("../public/", import.meta.url);
@@ -45,10 +45,22 @@ test("static builder copies all other public files byte-for-byte", async () => {
   }
 });
 
-test("generated auth configs stay fail-closed without build inputs", async () => {
+// The shared dist is built with whatever inputs the deploy provides, so this
+// test must not assume empty ones: it accepts the fail-closed default or an
+// already validated configuration, and rejects anything else (partial,
+// secret, unexpected origin) even if the build that produced it was wrong.
+test("generated auth configs are identical and either fail-closed or validated", async () => {
+  const configs = [];
   for (const file of generatedConfigs) {
-    const config = JSON.parse(await readFile(new URL(file, output), "utf8"));
-    assert.deepEqual(config, { supabaseUrl: "", supabaseAnonKey: "" }, file);
+    configs.push(JSON.parse(await readFile(new URL(file, output), "utf8")));
+  }
+  const [auth, consent] = configs;
+  assert.deepEqual(auth, consent, "both pages must receive the same configuration");
+  const empty = { supabaseUrl: "", supabaseAnonKey: "" };
+  if (auth.supabaseUrl === "" && auth.supabaseAnonKey === "") {
+    assert.deepEqual(auth, empty);
+  } else {
+    assert.deepEqual(parseAuthConfig(auth), auth, "the rendered configuration must be valid");
   }
 });
 
