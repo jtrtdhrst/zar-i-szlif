@@ -49,19 +49,25 @@ test("static builder copies all other public files byte-for-byte", async () => {
 // test must not assume empty ones: it accepts the fail-closed default or an
 // already validated configuration, and rejects anything else (partial,
 // secret, unexpected origin) even if the build that produced it was wrong.
+// Boolean-only assertions with constant messages: a failure must never print
+// the rendered configuration (which may carry the provisioned production
+// values) into the build log.
 test("generated auth configs are identical and either fail-closed or validated", async () => {
   const configs = [];
   for (const file of generatedConfigs) {
     configs.push(JSON.parse(await readFile(new URL(file, output), "utf8")));
   }
   const [auth, consent] = configs;
-  assert.deepEqual(auth, consent, "both pages must receive the same configuration");
-  const empty = { supabaseUrl: "", supabaseAnonKey: "" };
-  if (auth.supabaseUrl === "" && auth.supabaseAnonKey === "") {
-    assert.deepEqual(auth, empty);
-  } else {
-    assert.deepEqual(parseAuthConfig(auth), auth, "the rendered configuration must be valid");
-  }
+  assert.ok(
+    auth.supabaseUrl === consent.supabaseUrl && auth.supabaseAnonKey === consent.supabaseAnonKey,
+    "both pages must receive the same configuration"
+  );
+  if (auth.supabaseUrl === "" && auth.supabaseAnonKey === "") return;
+  const parsed = parseAuthConfig(auth);
+  assert.ok(
+    parsed !== null && parsed.supabaseUrl === auth.supabaseUrl && parsed.supabaseAnonKey === auth.supabaseAnonKey,
+    "the rendered configuration must be valid"
+  );
 });
 
 test("native delivery marker is a valid public JSON artifact", async () => {
