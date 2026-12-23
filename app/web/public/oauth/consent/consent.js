@@ -4,9 +4,28 @@ import {
   ensureProductSession,
   parseAuthConfig,
 } from "../../auth/session.js";
-import { describeScope, parseAuthorizationId, safeRedirectTarget, scopeList } from "./consent-core.js";
+import {
+  consentRequestUrl,
+  describeScope,
+  parseAuthorizationId,
+  parseConsentCallback,
+  safeOAuthTarget,
+  safeRedirectTarget,
+  scopeList,
+} from "./consent-core.js";
 
-export async function mountConsent({ document, pageUrl, fetchImpl, storage, navigate, createClient, now = Date.now }) {
+const GOOGLE_FAILED = "Nie udało się zalogować przez Google. Spróbuj ponownie.";
+
+export async function mountConsent({
+  document,
+  pageUrl,
+  fetchImpl,
+  storage,
+  navigate,
+  createClient,
+  history,
+  now = Date.now,
+}) {
   const el = (id) => document.getElementById(id);
   const root = el("consent-root");
   const setState = (state) => {
@@ -75,6 +94,35 @@ export async function mountConsent({ document, pageUrl, fetchImpl, storage, navi
   let expectedRedirectUri = null;
   let signingIn = false;
   let busy = false;
+  let callbackMessage = "";
+
+  // Complete a Google/OAuth redirect before reading the stored session. The
+  // code is single-use, so callback parameters are removed from the URL at
+  // once, whether the exchange succeeds or not; authorization_id is kept so a
+  // refresh still resumes the same consent request.
+  const callback = parseConsentCallback(pageUrl);
+  if (callback) {
+    if (callback.kind === "code") {
+      try {
+        const { error } = await client.auth.exchangeCodeForSession(callback.code);
+        if (error) callbackMessage = GOOGLE_FAILED;
+      } catch {
+        callbackMessage = GOOGLE_FAILED;
+      }
+    } else if (callback.kind === "invalid") {
+      callbackMessage = "Nieprawidłowy link logowania. Spróbuj ponownie.";
+    } else if (callback.error === "access_denied") {
+      callbackMessage = "Logowanie przez Google zostało anulowane.";
+    } else {
+      callbackMessage = GOOGLE_FAILED;
+    }
+    try {
+      const clean = consentRequestUrl(pageUrl);
+      if (clean) history?.replaceState?.(null, "", clean);
+    } catch {
+      // A spent code left in the URL is harmless; the session state is unaffected.
+    }
+  }
 
   function showSignIn(message) {
     setState("signin");
@@ -91,7 +139,8 @@ export async function mountConsent({ document, pageUrl, fetchImpl, storage, navi
       session = result.session;
     }
     if (!session) {
-      showSignIn("Zaloguj się, aby zatwierdzić dostęp dla aplikacji.");
+      showSignIn(callbackMessage || "Zaloguj się, aby zatwierdzić dostęp dla aplikacji.");
+      callbackMessage = "";
       return;
     }
     setState("loading");
@@ -165,6 +214,33 @@ export async function mountConsent({ document, pageUrl, fetchImpl, storage, navi
     navigate(target);
   }
 
+  el("google-signin")?.addEventListener("click", async () => {
+    if (signingIn) return;
+    signingIn = true;
+    text("signin-error", "");
+    disable("google-signin", true);
+    try {
+      // Return to this exact consent request (same origin, authorization_id
+      // preserved) so the approval resumes after the Google round trip.
+      const redirectTo = consentRequestUrl(pageUrl);
+      const { data, error } = await client.auth.signInWithOAuth({
+        provider: "google",
+        options: { redirectTo, skipBrowserRedirect: true },
+      });
+      const target = safeOAuthTarget(data?.url, authConfig.supabaseUrl);
+      if (error || !target) {
+        text("signin-error", GOOGLE_FAILED);
+        return;
+      }
+      navigate(target);
+    } catch {
+      text("signin-error", GOOGLE_FAILED);
+    } finally {
+      signingIn = false;
+      disable("google-signin", false);
+    }
+  });
+
   el("signin-form")?.addEventListener("submit", async (event) => {
     event.preventDefault();
     if (signingIn) return;
@@ -203,6 +279,7 @@ if (typeof document !== "undefined" && typeof window !== "undefined") {
     storage: window.localStorage,
     navigate: (href) => window.location.assign(href),
     createClient: globalThis.supabase?.createClient,
+    history: window.history,
   }).catch(() => {
     const status = document.getElementById("consent-status");
     if (status) status.textContent = "Nie udało się wczytać strony autoryzacji.";
