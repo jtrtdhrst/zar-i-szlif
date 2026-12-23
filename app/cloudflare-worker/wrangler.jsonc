@@ -17,6 +17,9 @@
     "GOOGLE_CLOUD_PROJECT_NUMBER": "450955230972",
     "SENDER_ONBOARDING_ENABLED": "false",
     "SENDER_ONBOARDING_GROUP": "onboarding-sekwencja",
+    // Mautic contact upsert stays inert until the identity and the durable
+    // outbox are verified; the credentials are wrangler secrets.
+    "MAUTIC_ONBOARDING_ENABLED": "false",
     "MCP_PUBLIC_ORIGIN": "https://mcp-kompas.kompaszbiorek.pl",
     // Allowlist redirect_uri dla DCR (RFC 7591) — fail-closed. Patrz src/dcr.ts.
     "MCP_ALLOWED_REDIRECT_URIS": "https://chatgpt.com/connector/oauth/,https://chatgpt.com/connector_platform_oauth_redirect"
@@ -29,5 +32,10 @@
       "binding": "OAUTH_KV",
       "id": "2a0acb7d28e249a989ca9ca8ffeca24e"
     }
-  ]
+  ],
+  // Durable Mautic retry drain. It is a no-op while MAUTIC_ONBOARDING_ENABLED
+  // is not "true", and it shares OAUTH_KV with OAuth state under its own prefix.
+  "triggers": {
+    "crons": ["*/10 * * * *"]
+  }
 }

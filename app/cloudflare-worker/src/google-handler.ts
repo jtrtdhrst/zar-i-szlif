@@ -29,6 +29,10 @@ import {
 import { getGoogleAppId, injectWidgetAuth } from "./widget-auth";
 import { createPanelHandler, resolvePanelSession } from "./panel-handler";
 import { syncContactToSender, type SenderEnv } from "./sender";
+import {
+  handleMauticRegistrationWebhook,
+  syncRegistrationToMautic,
+} from "./mautic";
 
 export interface AuthProps {
   googleSub: string;
@@ -52,6 +56,11 @@ export interface GoogleAuthHandlerEnv {
   SENDER_API_TOKEN?: string;
   SENDER_ONBOARDING_ENABLED?: string;
   SENDER_ONBOARDING_GROUP?: string;
+  MAUTIC_ONBOARDING_ENABLED?: string;
+  MAUTIC_BASE_URL?: string;
+  MAUTIC_USERNAME?: string;
+  MAUTIC_PASSWORD?: string;
+  MAUTIC_WEBHOOK_SECRET?: string;
 }
 
 const GOOGLE_SCOPES = ["openid", "email", "profile", "https://www.googleapis.com/auth/drive.file"];
@@ -316,6 +325,13 @@ export function createGoogleAuthHandler(options: { widgetHtml: string }): Export
         return proxyCatalog("skills", request, ctx);
       }
 
+      if (pathname === "/api/registration/mautic") {
+        return handleMauticRegistrationWebhook(request, env, ctx, {
+          kv: env.OAUTH_KV,
+          fetchImpl: fetch,
+        });
+      }
+
       if (pathname === "/ui") {
         const panelAuth = await resolvePanelSession(request, env);
         const previewHtml = injectWidgetAuth(widgetHtml, panelAuth
@@ -542,6 +558,7 @@ async function handleCallback(request: Request, env: GoogleAuthHandlerEnv, ctx: 
     });
 
     syncContactToSender(props, env, ctx);
+    await syncRegistrationToMautic(props, env, ctx, { kv: env.OAUTH_KV, fetchImpl: fetch });
 
     const headers = new Headers({ location: redirectTo });
     if (clearSessionCookie) {

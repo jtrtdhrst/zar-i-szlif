@@ -34,5 +34,10 @@
       "binding": "OAUTH_KV",
       "id": "2a0acb7d28e249a989ca9ca8ffeca24e"
     }
-  ]
+  ],
+  // Durable Mautic retry drain. It is a no-op while MAUTIC_ONBOARDING_ENABLED
+  // is not "true", and it shares OAUTH_KV with OAuth state under its own prefix.
+  "triggers": {
+    "crons": ["*/10 * * * *"]
+  }
 }

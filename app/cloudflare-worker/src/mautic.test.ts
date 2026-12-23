@@ -1,0 +1,324 @@
+import { describe, it, expect } from "vitest";
+import type { KVNamespace } from "@cloudflare/workers-types";
+import {
+  MAUTIC_OUTBOX_PREFIX,
+  drainMauticOutbox,
+  enqueueMauticContact,
+  handleMauticRegistrationWebhook,
+  maskEmail,
+  mauticContactKey,
+  normalizeEmail,
+  syncRegistrationToMautic,
+  upsertMauticContact,
+  type MauticEnv,
+} from "./mautic";
+
+const NOW = 1_800_000_000_000;
+const CONFIG = { baseUrl: "https://mautic.example", authorization: "Basic dXNlcjpwYXNz" };
+
+const ENV: MauticEnv = {
+  MAUTIC_ONBOARDING_ENABLED: "true",
+  MAUTIC_BASE_URL: "https://mautic.example",
+  MAUTIC_USERNAME: "user",
+  MAUTIC_PASSWORD: "pass",
+  MAUTIC_WEBHOOK_SECRET: "hook-secret",
+};
+
+function fakeKv(initial: Record<string, string> = {}) {
+  const store = new Map(Object.entries(initial));
+  const kv = {
+    store,
+    async get(key: string) {
+      return store.has(key) ? store.get(key) : null;
+    },
+    async put(key: string, value: string) {
+      store.set(key, value);
+    },
+    async delete(key: string) {
+      store.delete(key);
+    },
+    async list({ prefix = "", limit = 1000 }: { prefix?: string; limit?: number } = {}) {
+      const keys = [...store.keys()]
+        .filter((key) => key.startsWith(prefix))
+        .slice(0, limit)
+        .map((name) => ({ name }));
+      return { keys, list_complete: true, cursor: undefined };
+    },
+  };
+  return kv as unknown as KVNamespace & { store: Map<string, string> };
+}
+
+function json(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+}
+
+function fakeFetch(handler: (call: { url: string; method: string; body?: string }) => Response) {
+  const calls: Array<{ url: string; method: string; body?: string }> = [];
+  const impl = async (input: RequestInfo | URL, init: RequestInit = {}) => {
+    const call = { url: String(input), method: String(init.method ?? "GET"), body: init.body as string | undefined };
+    calls.push(call);
+    return handler(call);
+  };
+  return Object.assign(impl, { calls }) as unknown as typeof fetch & { calls: typeof calls };
+}
+
+function fakeCtx() {
+  const pending: Array<Promise<unknown>> = [];
+  return {
+    pending,
+    waitUntil(promise: Promise<unknown>) {
+      pending.push(promise);
+    },
+  };
+}
+
+async function settle(ctx: { pending: Array<Promise<unknown>> }) {
+  await Promise.all(ctx.pending);
+}
+
+describe("mautic helpers", () => {
+  it("normalizes a valid e-mail and rejects malformed input", () => {
+    expect(normalizeEmail("  User@Example.COM ")).toBe("user@example.com");
+    for (const bad of ["", "no-at", "a@b", "a b@example.com", "x".repeat(250) + "@example.com", null, 42]) {
+      expect(normalizeEmail(bad)).toBeNull();
+    }
+  });
+
+  it("masks the local part of an e-mail for logs", () => {
+    expect(maskEmail("user@example.com")).toBe("u**r@example.com");
+    expect(maskEmail("ab@example.com")).toBe("**@example.com");
+    expect(maskEmail("not-an-email")).toBe("***");
+  });
+
+  it("derives one deterministic key per normalized e-mail", async () => {
+    const a = await mauticContactKey("user@example.com");
+    const b = await mauticContactKey("user@example.com");
+    const c = await mauticContactKey("other@example.com");
+    expect(a).toBe(b);
+    expect(a).not.toBe(c);
+    expect(a.startsWith(MAUTIC_OUTBOX_PREFIX)).toBe(true);
+    // The key never contains the e-mail itself.
+    expect(a.includes("user")).toBe(false);
+  });
+});
+
+describe("mautic contact upsert", () => {
+  it("creates a contact when the dedupe search finds none", async () => {
+    const fetchImpl = fakeFetch(({ url }) => {
+      if (url.includes("/api/contacts?")) return json({ total: "0", contacts: {} });
+      if (url.endsWith("/api/contacts/new")) return json({ contact: { id: 7 } }, 201);
+      return json({}, 500);
+    });
+    const result = await upsertMauticContact("user@example.com", CONFIG, fetchImpl);
+    expect(result).toMatchObject({ ok: true, action: "created" });
+    expect(fetchImpl.calls.map((call) => call.method)).toEqual(["GET", "POST"]);
+    expect(JSON.parse(fetchImpl.calls[1].body ?? "{}")).toEqual({ email: "user@example.com" });
+  });
+
+  it("treats an existing contact as success without a second write", async () => {
+    const fetchImpl = fakeFetch(({ url }) =>
+      url.includes("/api/contacts?") ? json({ total: "1", contacts: { "7": { id: 7 } } }) : json({}, 500),
+    );
+    const result = await upsertMauticContact("user@example.com", CONFIG, fetchImpl);
+    expect(result).toMatchObject({ ok: true, action: "existing" });
+    expect(fetchImpl.calls).toHaveLength(1);
+  });
+
+  it("never creates blind when the dedupe search fails", async () => {
+    const fetchImpl = fakeFetch(() => json({}, 500));
+    const result = await upsertMauticContact("user@example.com", CONFIG, fetchImpl);
+    expect(result).toMatchObject({ ok: false, retryable: true, status: 500 });
+    expect(fetchImpl.calls).toHaveLength(1);
+  });
+
+  it("classifies rate limits and auth failures", async () => {
+    const limited = fakeFetch(() => json({}, 429));
+    expect(await upsertMauticContact("user@example.com", CONFIG, limited)).toMatchObject({ ok: false, retryable: true });
+
+    const denied = fakeFetch(() => json({}, 401));
+    expect(await upsertMauticContact("user@example.com", CONFIG, denied)).toMatchObject({ ok: false, retryable: false });
+
+    const network = fakeFetch(() => {
+      throw new Error("cold start");
+    });
+    expect(await upsertMauticContact("user@example.com", CONFIG, network)).toMatchObject({ ok: false, retryable: true, status: 0 });
+  });
+});
+
+describe("mautic outbox", () => {
+  it("collapses repeated registrations into one entry and preserves backoff", async () => {
+    const kv = fakeKv();
+    const now = () => NOW;
+    const first = await enqueueMauticContact(kv, "user@example.com", now);
+    const stored = JSON.parse(kv.store.get(first!) ?? "{}");
+    kv.store.set(first!, JSON.stringify({ ...stored, attempts: 3, nextAttemptAt: NOW + 900_000 }));
+    const second = await enqueueMauticContact(kv, "USER@example.com", now);
+    expect(second).toBe(first);
+    expect(kv.store.size).toBe(1);
+    const entry = JSON.parse(kv.store.get(first!) ?? "{}");
+    expect(entry.attempts).toBe(3);
+    expect(entry.nextAttemptAt).toBe(NOW + 900_000);
+  });
+
+  it("retries a failed drain with backoff and succeeds on a later tick", async () => {
+    const kv = fakeKv();
+    let clock = NOW;
+    let fail = true;
+    const fetchImpl = fakeFetch(({ url }) => {
+      if (url.includes("/api/contacts?")) return fail ? json({}, 503) : json({ total: "0", contacts: {} });
+      return json({ contact: { id: 1 } }, 201);
+    });
+    await enqueueMauticContact(kv, "user@example.com", () => clock);
+
+    const first = await drainMauticOutbox({ kv, env: ENV, fetchImpl, now: () => clock });
+    expect(first.retried).toBe(1);
+    const key = [...kv.store.keys()][0];
+    const entry = JSON.parse(kv.store.get(key) ?? "{}");
+    expect(entry.attempts).toBe(1);
+    expect(entry.nextAttemptAt).toBe(clock + 60_000);
+
+    // Not due yet: untouched, no request.
+    const callsBefore = fetchImpl.calls.length;
+    const early = await drainMauticOutbox({ kv, env: ENV, fetchImpl, now: () => clock });
+    expect(early.attempted).toBe(1);
+    expect(fetchImpl.calls.length).toBe(callsBefore);
+
+    fail = false;
+    clock = entry.nextAttemptAt;
+    const later = await drainMauticOutbox({ kv, env: ENV, fetchImpl, now: () => clock });
+    expect(later.succeeded).toBe(1);
+    expect(kv.store.size).toBe(0);
+  });
+
+  it("drops a permanently denied contact instead of retrying forever", async () => {
+    const kv = fakeKv();
+    await enqueueMauticContact(kv, "user@example.com", () => NOW);
+    const fetchImpl = fakeFetch(() => json({}, 403));
+    const result = await drainMauticOutbox({ kv, env: ENV, fetchImpl, now: () => NOW });
+    expect(result.dropped).toBe(1);
+    expect(kv.store.size).toBe(0);
+  });
+
+  it("does nothing when disabled or unconfigured", async () => {
+    const kv = fakeKv();
+    await enqueueMauticContact(kv, "user@example.com", () => NOW);
+    const fetchImpl = fakeFetch(() => json({}, 500));
+    const disabled = await drainMauticOutbox({ kv, env: { ...ENV, MAUTIC_ONBOARDING_ENABLED: "false" }, fetchImpl, now: () => NOW });
+    expect(disabled.skipped).toBe("disabled");
+    const unconfigured = await drainMauticOutbox({ kv, env: { ...ENV, MAUTIC_PASSWORD: "" }, fetchImpl, now: () => NOW });
+    expect(unconfigured.skipped).toBe("unconfigured");
+    expect(fetchImpl.calls).toHaveLength(0);
+    expect(kv.store.size).toBe(1);
+  });
+});
+
+describe("mautic registration entry points", () => {
+  it("does not touch KV while the integration is disabled", async () => {
+    const kv = fakeKv();
+    const ctx = fakeCtx();
+    await syncRegistrationToMautic({ email: "user@example.com", googleSub: "sub-1" }, { ...ENV, MAUTIC_ONBOARDING_ENABLED: "false" }, ctx, { kv });
+    expect(kv.store.size).toBe(0);
+    expect(ctx.pending).toHaveLength(0);
+  });
+
+  it("requires a verified provider subject before syncing", async () => {
+    const kv = fakeKv();
+    const ctx = fakeCtx();
+    await syncRegistrationToMautic({ email: "user@example.com", googleSub: "" }, ENV, ctx, { kv });
+    expect(kv.store.size).toBe(0);
+  });
+
+  it("enqueues and promptly upserts a verified registration", async () => {
+    const kv = fakeKv();
+    const ctx = fakeCtx();
+    const fetchImpl = fakeFetch(({ url }) =>
+      url.includes("/api/contacts?") ? json({ total: "0", contacts: {} }) : json({ contact: { id: 1 } }, 201),
+    );
+    await syncRegistrationToMautic({ email: "User@Example.com", googleSub: "sub-1" }, ENV, ctx, { kv, fetchImpl, now: () => NOW });
+    await settle(ctx);
+    expect(fetchImpl.calls.some((call) => call.url.includes("search=email:user%40example.com"))).toBe(true);
+    expect(kv.store.size).toBe(0);
+  });
+});
+
+describe("mautic registration webhook", () => {
+  const confirmed = {
+    type: "INSERT",
+    schema: "auth",
+    table: "users",
+    record: { email: "user@example.com", email_confirmed_at: "2026-12-23T00:00:00Z" },
+  };
+
+  function request(body: unknown, secret = "hook-secret"): Request {
+    return new Request("https://worker.example/api/registration/mautic", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-mautic-webhook-secret": secret },
+      body: JSON.stringify(body),
+    });
+  }
+
+  it("denies a wrong or missing secret before reading the payload", async () => {
+    const kv = fakeKv();
+    const deps = { kv };
+    const wrong = await handleMauticRegistrationWebhook(request(confirmed, "nope"), ENV, fakeCtx(), deps);
+    expect(wrong.status).toBe(401);
+    const missing = await handleMauticRegistrationWebhook(request(confirmed, ""), ENV, fakeCtx(), deps);
+    expect(missing.status).toBe(401);
+    expect(kv.store.size).toBe(0);
+  });
+
+  it("fails closed when no secret is configured", async () => {
+    const kv = fakeKv();
+    const response = await handleMauticRegistrationWebhook(request(confirmed), { ...ENV, MAUTIC_WEBHOOK_SECRET: "" }, fakeCtx(), { kv });
+    expect(response.status).toBe(503);
+    expect(kv.store.size).toBe(0);
+  });
+
+  it("rejects non-registration payloads", async () => {
+    const kv = fakeKv();
+    for (const body of [{ ...confirmed, table: "other" }, { ...confirmed, schema: "public" }, { ...confirmed, type: "DELETE" }, { nope: true }, { ...confirmed, record: { email: "bad" } }]) {
+      const response = await handleMauticRegistrationWebhook(request(body), ENV, fakeCtx(), { kv });
+      expect(response.status).toBe(400);
+    }
+    expect(kv.store.size).toBe(0);
+  });
+
+  it("acknowledges an unconfirmed registration without syncing it", async () => {
+    const kv = fakeKv();
+    const ctx = fakeCtx();
+    const response = await handleMauticRegistrationWebhook(
+      request({ ...confirmed, record: { email: "user@example.com", email_confirmed_at: null } }),
+      ENV,
+      ctx,
+      { kv },
+    );
+    expect(response.status).toBe(202);
+    expect(await response.json()).toMatchObject({ ok: true, queued: false });
+    expect(kv.store.size).toBe(0);
+    expect(ctx.pending).toHaveLength(0);
+  });
+
+  it("queues a confirmed registration and drains it", async () => {
+    const kv = fakeKv();
+    const ctx = fakeCtx();
+    const fetchImpl = fakeFetch(({ url }) =>
+      url.includes("/api/contacts?") ? json({ total: "0", contacts: {} }) : json({ contact: { id: 1 } }, 201),
+    );
+    const response = await handleMauticRegistrationWebhook(request(confirmed), ENV, ctx, { kv, fetchImpl, now: () => NOW });
+    expect(response.status).toBe(202);
+    expect(await response.json()).toMatchObject({ ok: true, queued: true });
+    await settle(ctx);
+    expect(kv.store.size).toBe(0);
+    expect(fetchImpl.calls).toHaveLength(2);
+  });
+
+  it("rejects a non-POST method", async () => {
+    const response = await handleMauticRegistrationWebhook(
+      new Request("https://worker.example/api/registration/mautic", { method: "GET" }),
+      ENV,
+      fakeCtx(),
+      { kv: fakeKv() },
+    );
+    expect(response.status).toBe(405);
+  });
+});

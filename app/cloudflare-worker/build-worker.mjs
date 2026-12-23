@@ -21,6 +21,7 @@ const source = `// Wygenerowano przez build-worker.mjs — nie edytuj ręcznie.
 // logika MCP (Streamable HTTP + RAG) w src/mcp.ts.
 import { createKompasOAuthProvider } from "./src/oauth.ts";
 import { canonicalOrigin, createKompasMcpHandler } from "./src/mcp.ts";
+import { drainMauticOutbox } from "./src/mautic.ts";
 
 const WIDGET_HTML = ${JSON.stringify(widget)};
 const apiHandler = createKompasMcpHandler({ widgetHtml: WIDGET_HTML });
@@ -45,6 +46,14 @@ export default {
       return Response.redirect(target.href, 308);
     }
     return _provider.fetch(request, env, ctx);
+  },
+  // Durable Mautic retry: drains the KV outbox written by the registration
+  // paths. A no-op unless MAUTIC_ONBOARDING_ENABLED is exactly "true" and the
+  // Mautic credentials are configured.
+  async scheduled(_event, env, ctx) {
+    ctx.waitUntil(
+      drainMauticOutbox({ kv: env.OAUTH_KV, env, fetchImpl: fetch, now: Date.now }).catch(() => undefined),
+    );
   }
 };
 `;
