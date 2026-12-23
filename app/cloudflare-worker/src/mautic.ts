@@ -43,6 +43,8 @@ export interface MauticUpsertResult {
   retryable: boolean;
   status: number;
   action?: "existing" | "created";
+  /** PII-free diagnosis of a fail-closed result. */
+  reason?: "malformed" | "ambiguous" | "mismatch" | "create_unverified";
 }
 
 export interface MauticDrainResult {
@@ -167,9 +169,104 @@ async function fetchWithTimeout(
   }
 }
 
+interface MauticContactPayload {
+  id?: unknown;
+  email?: unknown;
+  fields?: unknown;
+}
+
+/** Normalized e-mail from a Mautic contact payload in any documented shape. */
+function contactEmail(contact: MauticContactPayload | null | undefined): string | null {
+  if (!contact || typeof contact !== "object") return null;
+  if (typeof contact.email === "string") return normalizeEmail(contact.email);
+  const fields = contact.fields;
+  if (fields && typeof fields === "object") {
+    const all = (fields as { all?: unknown }).all;
+    if (Array.isArray(all)) {
+      for (const field of all) {
+        if (field && typeof field === "object" && (field as { alias?: unknown }).alias === "email") {
+          return normalizeEmail((field as { value?: unknown }).value);
+        }
+      }
+    }
+    const direct = (fields as { email?: unknown }).email;
+    if (typeof direct === "string") return normalizeEmail(direct);
+  }
+  return null;
+}
+
+type ContactSearch =
+  | { kind: "none" }
+  | { kind: "one"; id: number }
+  | { kind: "invalid"; reason: "malformed" | "ambiguous" | "mismatch" };
+
 /**
- * Idempotent find-then-create by normalized e-mail. A failed dedupe search
- * never falls through to a blind create, which could fork a duplicate contact.
+ * Strict parser for the dedupe search. A malformed or ambiguous body is never
+ * treated as "no contact" (that would issue a blind create), and the single
+ * returned contact must carry exactly the normalized e-mail.
+ */
+async function parseContactSearch(response: Response, expectedEmail: string): Promise<ContactSearch> {
+  let body: unknown;
+  try {
+    body = await response.json();
+  } catch {
+    return { kind: "invalid", reason: "malformed" };
+  }
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return { kind: "invalid", reason: "malformed" };
+  }
+  const totalRaw = (body as { total?: unknown }).total;
+  const total =
+    typeof totalRaw === "number"
+      ? totalRaw
+      : typeof totalRaw === "string" && /^\d+$/.test(totalRaw.trim())
+        ? Number(totalRaw.trim())
+        : NaN;
+  if (!Number.isInteger(total) || total < 0) return { kind: "invalid", reason: "malformed" };
+  const contactsRaw = (body as { contacts?: unknown }).contacts;
+  if (
+    contactsRaw !== undefined &&
+    contactsRaw !== null &&
+    (typeof contactsRaw !== "object" || Array.isArray(contactsRaw))
+  ) {
+    return { kind: "invalid", reason: "malformed" };
+  }
+  const entries = Object.entries((contactsRaw ?? {}) as Record<string, MauticContactPayload>);
+  if (total === 0) {
+    return entries.length === 0 ? { kind: "none" } : { kind: "invalid", reason: "malformed" };
+  }
+  if (total > 1 || entries.length > 1) return { kind: "invalid", reason: "ambiguous" };
+  if (entries.length !== 1) return { kind: "invalid", reason: "malformed" };
+  const [key, contact] = entries[0];
+  const id = Number(contact?.id ?? key);
+  if (!Number.isInteger(id) || id <= 0) return { kind: "invalid", reason: "malformed" };
+  if (contactEmail(contact) !== expectedEmail) return { kind: "invalid", reason: "mismatch" };
+  return { kind: "one", id };
+}
+
+/**
+ * The create response must prove the contact id and our exact e-mail. When it
+ * does not, the failure stays retryable: the next attempt's search is the
+ * readback and finds the contact instead of creating a second one.
+ */
+async function parseCreatedContact(response: Response, expectedEmail: string): Promise<number | null> {
+  let body: unknown;
+  try {
+    body = await response.json();
+  } catch {
+    return null;
+  }
+  const contact = (body as { contact?: MauticContactPayload } | null)?.contact;
+  const id = Number(contact?.id);
+  if (!Number.isInteger(id) || id <= 0) return null;
+  if (contactEmail(contact) !== expectedEmail) return null;
+  return id;
+}
+
+/**
+ * Idempotent find-then-create by normalized e-mail. A failed, malformed or
+ * ambiguous dedupe search never falls through to a blind create, which could
+ * fork a duplicate contact.
  */
 export async function upsertMauticContact(
   email: unknown,
@@ -191,12 +288,11 @@ export async function upsertMauticContact(
   }
   if (!search.ok) return { ok: false, retryable: false, status: search.status };
 
-  const found = (await search.json().catch(() => null)) as {
-    total?: string | number;
-    contacts?: Record<string, { id?: number }>;
-  } | null;
-  const existingId = Number(Object.keys(found?.contacts ?? {})[0]);
-  if (String(found?.total ?? "") !== "0" && Number.isFinite(existingId)) {
+  const parsed = await parseContactSearch(search, normalized);
+  if (parsed.kind === "invalid") {
+    return { ok: false, retryable: true, status: search.status, reason: parsed.reason };
+  }
+  if (parsed.kind === "one") {
     // Nothing to update: the entry carries e-mail only and consent is never
     // inferred here, so an existing contact is already the desired state.
     return { ok: true, retryable: false, status: search.status, action: "existing" };
@@ -212,6 +308,10 @@ export async function upsertMauticContact(
     return { ok: false, retryable: true, status: created.status };
   }
   if (!created.ok) return { ok: false, retryable: false, status: created.status };
+  const createdId = await parseCreatedContact(created, normalized);
+  if (createdId === null) {
+    return { ok: false, retryable: true, status: created.status, reason: "create_unverified" };
+  }
   return { ok: true, retryable: false, status: created.status, action: "created" };
 }
 
@@ -252,7 +352,7 @@ async function attemptKey(
     updatedAt: deps.now(),
   };
   await kv.put(key, JSON.stringify(next));
-  deps.log(`mautic: retry ${attempts} for ${maskEmail(entry.email)} after status ${result.status}`);
+  deps.log(`mautic: retry ${attempts} for ${maskEmail(entry.email)} after status ${result.status}${result.reason ? ` (${result.reason})` : ""}`);
   return "retried";
 }
 

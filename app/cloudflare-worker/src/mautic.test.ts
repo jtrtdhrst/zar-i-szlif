@@ -105,7 +105,7 @@ describe("mautic contact upsert", () => {
   it("creates a contact when the dedupe search finds none", async () => {
     const fetchImpl = fakeFetch(({ url }) => {
       if (url.includes("/api/contacts?")) return json({ total: "0", contacts: {} });
-      if (url.endsWith("/api/contacts/new")) return json({ contact: { id: 7 } }, 201);
+      if (url.endsWith("/api/contacts/new")) return json({ contact: { id: 7, email: "user@example.com" } }, 201);
       return json({}, 500);
     });
     const result = await upsertMauticContact("user@example.com", CONFIG, fetchImpl);
@@ -116,7 +116,7 @@ describe("mautic contact upsert", () => {
 
   it("treats an existing contact as success without a second write", async () => {
     const fetchImpl = fakeFetch(({ url }) =>
-      url.includes("/api/contacts?") ? json({ total: "1", contacts: { "7": { id: 7 } } }) : json({}, 500),
+      url.includes("/api/contacts?") ? json({ total: "1", contacts: { "7": { id: 7, email: "user@example.com" } } }) : json({}, 500),
     );
     const result = await upsertMauticContact("user@example.com", CONFIG, fetchImpl);
     expect(result).toMatchObject({ ok: true, action: "existing" });
@@ -128,6 +128,86 @@ describe("mautic contact upsert", () => {
     const result = await upsertMauticContact("user@example.com", CONFIG, fetchImpl);
     expect(result).toMatchObject({ ok: false, retryable: true, status: 500 });
     expect(fetchImpl.calls).toHaveLength(1);
+  });
+
+  it("fails closed on a 200 search with invalid JSON or missing fields", async () => {
+    const bodies = [
+      new Response("not json", { status: 200 }),
+      json({}),
+      json({ total: "one" }),
+      json({ total: "1" }),
+      json({ total: "0", contacts: { "7": { id: 7, email: "user@example.com" } } }),
+      json({ total: "1", contacts: { "7": { id: 7 } } }),
+    ];
+    for (const body of bodies) {
+      const fetchImpl = fakeFetch(({ url }) => (url.includes("/api/contacts?") ? body.clone() : json({ contact: { id: 1, email: "user@example.com" } }, 201)));
+      const result = await upsertMauticContact("user@example.com", CONFIG, fetchImpl);
+      expect(result).toMatchObject({ ok: false, retryable: true });
+      expect(["malformed", "mismatch"]).toContain(result.reason);
+      expect(fetchImpl.calls).toHaveLength(1);
+    }
+  });
+
+  it("fails closed on an ambiguous search result instead of picking the first id", async () => {
+    const fetchImpl = fakeFetch(() =>
+      json({
+        total: "2",
+        contacts: {
+          "7": { id: 7, email: "user@example.com" },
+          "8": { id: 8, email: "user@example.com" },
+        },
+      }),
+    );
+    const result = await upsertMauticContact("user@example.com", CONFIG, fetchImpl);
+    expect(result).toMatchObject({ ok: false, retryable: true, reason: "ambiguous" });
+    expect(fetchImpl.calls).toHaveLength(1);
+  });
+
+  it("never accepts a returned contact whose normalized e-mail differs", async () => {
+    const fetchImpl = fakeFetch(() =>
+      json({ total: "1", contacts: { "7": { id: 7, fields: { all: [{ alias: "email", value: "Other@Example.com " }] } } } }),
+    );
+    const result = await upsertMauticContact("user@example.com", CONFIG, fetchImpl);
+    expect(result).toMatchObject({ ok: false, retryable: true, reason: "mismatch" });
+    expect(fetchImpl.calls).toHaveLength(1);
+  });
+
+  it("rejects an unproven create response and lets the retry read it back", async () => {
+    let createCalls = 0;
+    const fetchImpl = fakeFetch(({ url }) => {
+      if (url.includes("/api/contacts?")) {
+        return createCalls === 0
+          ? json({ total: "0", contacts: {} })
+          : json({ total: "1", contacts: { "7": { id: 7, email: "user@example.com" } } });
+      }
+      createCalls += 1;
+      return json({ contact: { id: 7 } }, 201); // no e-mail proof
+    });
+    const first = await upsertMauticContact("user@example.com", CONFIG, fetchImpl);
+    expect(first).toMatchObject({ ok: false, retryable: true, reason: "create_unverified" });
+    const retry = await upsertMauticContact("user@example.com", CONFIG, fetchImpl);
+    expect(retry).toMatchObject({ ok: true, action: "existing" });
+    expect(createCalls).toBe(1);
+  });
+
+  it("is idempotent across retries of one registration", async () => {
+    const kv = fakeKv();
+    let mauticUp = false;
+    const fetchImpl = fakeFetch(({ url }) => {
+      if (url.includes("/api/contacts?")) return mauticUp ? json({ total: "1", contacts: { "7": { id: 7, email: "user@example.com" } } }) : json({}, 503);
+      return json({ contact: { id: 7, email: "user@example.com" } }, 201);
+    });
+    let clock = NOW;
+    await enqueueMauticContact(kv, "user@example.com", () => clock);
+    const first = await drainMauticOutbox({ kv, env: ENV, fetchImpl, now: () => clock });
+    expect(first.retried).toBe(1);
+    const entry = JSON.parse(kv.store.get([...kv.store.keys()][0]) ?? "{}");
+    mauticUp = true;
+    clock = entry.nextAttemptAt;
+    const second = await drainMauticOutbox({ kv, env: ENV, fetchImpl, now: () => clock });
+    expect(second.succeeded).toBe(1);
+    expect(kv.store.size).toBe(0);
+    expect(fetchImpl.calls.filter((call) => call.method === "POST")).toHaveLength(0);
   });
 
   it("classifies rate limits and auth failures", async () => {
@@ -165,7 +245,7 @@ describe("mautic outbox", () => {
     let fail = true;
     const fetchImpl = fakeFetch(({ url }) => {
       if (url.includes("/api/contacts?")) return fail ? json({}, 503) : json({ total: "0", contacts: {} });
-      return json({ contact: { id: 1 } }, 201);
+      return json({ contact: { id: 1, email: "user@example.com" } }, 201);
     });
     await enqueueMauticContact(kv, "user@example.com", () => clock);
 
@@ -272,7 +352,7 @@ describe("mautic registration webhook", () => {
     const kv = fakeKv();
     const ctx = fakeCtx();
     const fetchImpl = fakeFetch(({ url }) =>
-      url.includes("/api/contacts?") ? json({ total: "0", contacts: {} }) : json({ contact: { id: 1 } }, 201),
+      url.includes("/api/contacts?") ? json({ total: "0", contacts: {} }) : json({ contact: { id: 1, email: "user@example.com" } }, 201),
     );
     const response = await handleMauticRegistrationWebhook(request(confirmed), ENV, ctx, { kv, fetchImpl, now: () => NOW });
     expect(response.status).toBe(202);
@@ -286,7 +366,7 @@ describe("mautic registration webhook", () => {
     const kv = fakeKv();
     const ctx = fakeCtx();
     const fetchImpl = fakeFetch(({ url }) =>
-      url.includes("/api/contacts?") ? json({ total: "0", contacts: {} }) : json({ contact: { id: 1 } }, 201),
+      url.includes("/api/contacts?") ? json({ total: "0", contacts: {} }) : json({ contact: { id: 1, email: "user@example.com" } }, 201),
     );
     const firstConfirmation = {
       ...confirmed,
@@ -332,7 +412,7 @@ describe("mautic registration webhook", () => {
     let mauticUp = false;
     const fetchImpl = fakeFetch(({ url }) => {
       if (url.includes("/api/contacts?")) return mauticUp ? json({ total: "0", contacts: {} }) : json({}, 503);
-      return json({ contact: { id: 1 } }, 201);
+      return json({ contact: { id: 1, email: "user@example.com" } }, 201);
     });
     const firstConfirmation = {
       ...confirmed,
