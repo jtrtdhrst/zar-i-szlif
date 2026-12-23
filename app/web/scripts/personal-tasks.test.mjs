@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   IMPORT_LINKS_KEY,
   LOCAL_DRAFT_KEY,
+  PANEL_LOGIN_PATH,
   createIdempotencyKey,
   createTaskClient,
   importDraftTask,
@@ -10,6 +11,7 @@ import {
   localDraftTasks,
   readImportLinks,
   renderTaskRow,
+  sessionEntry,
   taskFingerprint,
   undoDraftImport,
 } from "../src/personal-tasks.js";
@@ -288,6 +290,13 @@ test("undo retries a stale import version and clears a missing task link", async
     (error) => error.code === "not_found",
   );
   assert.equal(importLinksForOwner(second, "user-a")[secondDraft.fingerprint], undefined);
+});
+
+test("the signed-out Product entry routes through the Plasmic panel with an auth fallback", () => {
+  assert.equal(PANEL_LOGIN_PATH, "/panel-login/");
+  assert.match(sessionEntry(false), /href="\/panel-login\/"/);
+  assert.doesNotMatch(sessionEntry(false), /href="\/auth\/"/);
+  assert.equal(sessionEntry(true), "");
 });
 
 test("task rows escape account content and idempotency keys stay in the API alphabet", () => {

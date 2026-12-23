@@ -97,7 +97,31 @@ const FALLBACK_STYLE = `
     font-weight: 800; text-decoration: none; border-radius: 999px;
   }
   .fallback a.button:hover { background: #93221e; }
+  .panel-login-auth-entry {
+    position: fixed; right: 12px; bottom: 12px; margin: 0;
+    padding: 8px 12px; background: rgba(245, 240, 223, .95);
+    border: 1px solid rgba(32, 48, 30, .18); font-size: 13px;
+  }
+  .panel-login-auth-entry a { color: #be302a; font-weight: 700; }
 `;
+
+// Always offer the code-owned password/session surface next to the published
+// design: the Plasmic panel is presentational and must never be the only way
+// to reach the real auth implementation.
+const AUTH_ENTRY_LINK = `<p class="panel-login-auth-entry"><a href="/auth/">Logowanie hasłem lub sesją</a></p>`;
+
+/**
+ * A published design is safe to embed only when it is static presentation:
+ * no credential-collecting controls, no script or inline handler, and at
+ * least one navigation link to the same-origin auth entry.
+ */
+export function isSafePublishedPanel(html) {
+  if (typeof html !== "string" || !html.trim()) return false;
+  if (/<(?:form|input|textarea|select|script)\b/i.test(html)) return false;
+  if (/\btype\s*=\s*["']?password/i.test(html)) return false;
+  if (/\bon[a-z]+\s*=/i.test(html)) return false;
+  return /\bhref\s*=\s*["'](?:https:\/\/panel\.zariszlif\.pl)?\/auth\/(?:[?#][^"']*)?["']/i.test(html);
+}
 
 const FALLBACK_BODY = `
   <main class="fallback">
@@ -121,9 +145,8 @@ const FALLBACK_BODY = `
  * ({ html, component, path }); anything else falls back to the sign-in card.
  */
 export function renderPanelLoginPage({ design = null } = {}) {
-  const body = design && typeof design.html === "string" && design.html.trim()
-    ? design.html
-    : FALLBACK_BODY;
+  const rendered = design && isSafePublishedPanel(design.html);
+  const body = rendered ? `${design.html}\n${AUTH_ENTRY_LINK}` : FALLBACK_BODY;
   return `<!doctype html>
 <html lang="pl">
   <head>
@@ -157,6 +180,9 @@ export async function buildPanelLogin({ env = {}, render } = {}) {
   }
   if (!design || typeof design.html !== "string" || !design.html.trim()) {
     return { status: "fallback_render_failed", html: renderPanelLoginPage() };
+  }
+  if (!isSafePublishedPanel(design.html)) {
+    return { status: "fallback_unsafe_design", html: renderPanelLoginPage() };
   }
   return { status: "rendered", html: renderPanelLoginPage({ design }) };
 }

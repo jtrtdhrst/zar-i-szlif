@@ -5,6 +5,7 @@ import {
   DEFAULT_PROJECT_ID,
   PLASMIC_HOST,
   buildPanelLogin,
+  isSafePublishedPanel,
   parsePlasmicConfig,
   renderPanelLoginPage,
 } from "./panel-login.mjs";
@@ -96,12 +97,45 @@ test("a successful render is embedded as static markup", async () => {
     env: { PRODUCT_PLASMIC_API_TOKEN: TOKEN },
     render: (config) => {
       assert.equal(config.host, PLASMIC_HOST);
-      return { html: "<section id=\"published-panel\">Kontynuuj z Google</section>", component: "NewPage", path: "/" };
+      return {
+        html: '<section id="published-panel"><a href="/auth/?provider=google">Kontynuuj z Google</a></section>',
+        component: "NewPage",
+        path: "/",
+      };
     },
   });
   assert.equal(result.status, "rendered");
   assert.match(result.html, /<section id="published-panel">/);
+  // The code-owned password/session surface stays reachable next to the design.
+  assert.match(result.html, /href="\/auth\/"/);
   assert.doesNotMatch(result.html, new RegExp(TOKEN));
+});
+
+test("an unsafe published design falls back instead of exposing credential controls", async () => {
+  const unsafe = [
+    '<div><a href="/auth/">Zaloguj</a><form><input type="password"/></form></div>',
+    '<div><a href="/auth/">Zaloguj</a><input type="email"/></div>',
+    '<div><a href="/auth/">Zaloguj</a><script>alert(1)</script></div>',
+    '<div><a href="/auth/">Zaloguj</a><button onclick="steal()">Send</button></div>',
+    '<div><a href="https://evil.example/auth/">Zaloguj</a></div>',
+    '<div>Kontynuuj z Google</div>',
+  ];
+  for (const html of unsafe) {
+    assert.equal(isSafePublishedPanel(html), false, html);
+    const result = await buildPanelLogin({
+      env: { PRODUCT_PLASMIC_API_TOKEN: TOKEN },
+      render: () => ({ html, component: "NewPage", path: "/" }),
+    });
+    assert.equal(result.status, "fallback_unsafe_design", html);
+    assert.doesNotMatch(result.html, /<form|<input|<script|onclick=/, html);
+    assert.match(result.html, /href="\/auth\/"/);
+  }
+  for (const html of [
+    '<a href="/auth/">Zaloguj</a>',
+    '<a href="https://panel.zariszlif.pl/auth/?provider=google">Google</a>',
+  ]) {
+    assert.equal(isSafePublishedPanel(html), true, html);
+  }
 });
 
 test("a failed or empty render falls back without leaking the error or the token", async () => {
