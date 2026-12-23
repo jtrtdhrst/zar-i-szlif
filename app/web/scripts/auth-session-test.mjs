@@ -638,6 +638,120 @@ test("malformed OAuth code is rejected before any token exchange", async () => {
   assert.ok(!fetchImpl.calls.some((call) => call.url.includes("/auth/v1/token")));
 });
 
+// ---- fixed Plasmic Google entry and safe return ------------------------------
+
+function fakeLocation() {
+  const assigned = [];
+  const replaced = [];
+  return { assigned, replaced, assign: (url) => assigned.push(url), replace: (url) => replaced.push(url) };
+}
+
+test("the fixed /auth/?provider=google entry starts Google once after the session check", async () => {
+  const document = fakeDocument();
+  const location = fakeLocation();
+  const fetchImpl = fakeFetch(authHandler());
+  await mountAuthPage({
+    document,
+    pageUrl: new URL(`${GOOGLE_REDIRECT}?provider=google`),
+    sdk,
+    storage: memoryStorage(),
+    fetchImpl,
+    location,
+    now: () => NOW_MS,
+  });
+  assert.equal(location.assigned.length, 1);
+  const url = new URL(location.assigned[0]);
+  assert.equal(url.pathname, "/auth/v1/authorize");
+  assert.equal(url.searchParams.get("provider"), "google");
+  assert.equal(url.searchParams.get("redirect_to"), GOOGLE_REDIRECT);
+});
+
+test("the entry does not start for another provider value", async () => {
+  for (const query of ["provider=github", "provider=GOOGLE", "provider=", "provider=google%20", ""]) {
+    const location = fakeLocation();
+    await mountAuthPage({
+      document: fakeDocument(),
+      pageUrl: new URL(`${GOOGLE_REDIRECT}?${query}`),
+      sdk,
+      storage: memoryStorage(),
+      fetchImpl: fakeFetch(authHandler()),
+      location,
+      now: () => NOW_MS,
+    });
+    assert.equal(location.assigned.length, 0, query);
+  }
+});
+
+test("the entry does not loop for an existing session", async () => {
+  const document = fakeDocument();
+  const location = fakeLocation();
+  const storage = memoryStorage({ [SUPABASE_SESSION_KEY]: sessionJson() });
+  await mountAuthPage({
+    document,
+    pageUrl: new URL(`${GOOGLE_REDIRECT}?provider=google`),
+    sdk,
+    storage,
+    fetchImpl: fakeFetch(authHandler()),
+    location,
+    now: () => NOW_MS,
+  });
+  assert.equal(location.assigned.length, 0);
+  assert.equal(document.elements.get("session-view").hidden, false);
+});
+
+test("the entry does not loop after an OAuth error redirect", async () => {
+  const location = fakeLocation();
+  await mountAuthPage({
+    document: fakeDocument(),
+    pageUrl: new URL(`${GOOGLE_REDIRECT}?provider=google&error=access_denied`),
+    sdk,
+    storage: memoryStorage(),
+    fetchImpl: fakeFetch(authHandler()),
+    location,
+    now: () => NOW_MS,
+  });
+  assert.equal(location.assigned.length, 0);
+  assert.equal(location.replaced.length, 0);
+});
+
+test("a successful exchange returns to / and ignores an untrusted redirect parameter", async () => {
+  const storage = memoryStorage();
+  const fetchImpl = fakeFetch(authHandler());
+  await seedPkce(storage, fetchImpl);
+
+  const document = fakeDocument();
+  const location = fakeLocation();
+  const history = { replaceState: () => {} };
+  await mountAuthPage({
+    document,
+    pageUrl: new URL(`${GOOGLE_REDIRECT}?code=abcd1234-efgh-5678&redirect_to=https%3A%2F%2Fevil.example%2F`),
+    sdk,
+    storage,
+    fetchImpl,
+    location,
+    history,
+    now: () => NOW_MS,
+  });
+  assert.deepEqual(location.replaced, ["/"]);
+  assert.equal(document.elements.get("session-view").hidden, false);
+});
+
+test("a rejected exchange stays on the page and never returns to /", async () => {
+  const document = fakeDocument();
+  const location = fakeLocation();
+  await mountAuthPage({
+    document,
+    pageUrl: new URL(`${GOOGLE_REDIRECT}?code=abcd1234-efgh-5678`),
+    sdk,
+    storage: memoryStorage(),
+    fetchImpl: fakeFetch(authHandler()),
+    location,
+    now: () => NOW_MS,
+  });
+  assert.deepEqual(location.replaced, []);
+  assert.equal(document.elements.get("session-view").hidden, true);
+});
+
 test("authErrorMessage maps SDK errors without echoing their text", () => {
   assert.equal(authErrorMessage({ code: "invalid_credentials", message: "Invalid login credentials" }), AUTH_MESSAGES.invalidCredentials);
   assert.equal(authErrorMessage({ code: "email_not_confirmed", message: "Email not confirmed" }), AUTH_MESSAGES.unconfirmed);

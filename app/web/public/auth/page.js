@@ -25,6 +25,25 @@ export const AUTH_MESSAGES = {
   googleFailed: "Nie udało się zalogować przez Google. Spróbuj ponownie.",
 };
 
+// Fixed same-origin entry used by the Plasmic login CTA:
+// /auth/?provider=google starts the Google flow once, after the configuration
+// and session checks. Any other provider value is ignored.
+export const GOOGLE_ENTRY_PARAM = "provider";
+export const GOOGLE_ENTRY_VALUE = "google";
+export const AUTH_CANONICAL_PATH = "/auth/";
+// Fixed same-origin destination after a successful PKCE exchange. A redirect
+// parameter from the URL is never read.
+export const PRODUCT_PANEL_PATH = "/";
+
+function googleEntryRequested(pageUrl) {
+  try {
+    const url = pageUrl instanceof URL ? pageUrl : new URL(String(pageUrl));
+    return url.searchParams.get(GOOGLE_ENTRY_PARAM) === GOOGLE_ENTRY_VALUE;
+  } catch {
+    return false;
+  }
+}
+
 // Map SDK errors to short Polish messages; never echo the error body, the
 // password or a token back to the page.
 export function authErrorMessage(error) {
@@ -147,16 +166,16 @@ export async function mountAuthPage({
     }
   });
 
-  googleButton?.addEventListener?.("click", async () => {
-    if (busy) return;
+  const startGoogleSignIn = async () => {
+    if (busy) return false;
     busy = true;
     setError("");
     setDisabled(googleButton, true);
     try {
       // The redirect target must be an exact allowed URL in Supabase Auth
-      // (URL Configuration); it is the canonical /auth/ page, never the
-      // current URL with an OAuth code still in it.
-      const redirectTo = new URL(".", pageUrl).href;
+      // (URL Configuration); it is the fixed canonical /auth/ URL, never the
+      // current URL with an OAuth code or an untrusted redirect parameter.
+      const redirectTo = new URL(AUTH_CANONICAL_PATH, pageUrl).href;
       // skipBrowserRedirect keeps the SDK out of the navigation so this page
       // controls it (and tests can observe the URL without a browser).
       const { data, error } = await client.auth.signInWithOAuth({
@@ -165,15 +184,21 @@ export async function mountAuthPage({
       });
       if (error || !data?.url) {
         setError(AUTH_MESSAGES.googleFailed);
-        return;
+        return false;
       }
       location?.assign?.(data.url);
+      return true;
     } catch {
       setError(AUTH_MESSAGES.googleFailed);
+      return false;
     } finally {
       busy = false;
       setDisabled(googleButton, false);
     }
+  };
+
+  googleButton?.addEventListener?.("click", async () => {
+    await startGoogleSignIn();
   });
 
   signOutButton?.addEventListener?.("click", async () => {
@@ -193,11 +218,13 @@ export async function mountAuthPage({
   // Complete an OAuth redirect before reading the stored session. The code is
   // single-use, so the URL is cleaned immediately whether it succeeded or not.
   const callback = parseOAuthCallback(pageUrl);
+  let exchanged = false;
   if (callback) {
     if (callback.kind === "code") {
       try {
         const { error } = await client.auth.exchangeCodeForSession(callback.code);
         if (error) setError(authErrorMessage(error));
+        else exchanged = true;
       } catch {
         setError(AUTH_MESSAGES.generic);
       }
@@ -217,14 +244,25 @@ export async function mountAuthPage({
       // A failed URL cleanup only leaves a spent code visible; the session
       // state itself is unaffected.
     }
+    // Only a successful exchange returns to the Product panel, at the fixed
+    // same-origin path. Rejections and errors stay on the page for a retry.
+    if (exchanged) location?.replace?.(PRODUCT_PANEL_PATH);
   }
 
+  let session = null;
   try {
-    const { session } = await ensureProductSession(client, { storage, now });
-    if (session) showSignedIn(session);
-    else showSignedOut(AUTH_MESSAGES.signedOut);
+    ({ session } = await ensureProductSession(client, { storage, now }));
   } catch {
+    session = null;
+  }
+  if (session) {
+    showSignedIn(session);
+  } else {
     showSignedOut(AUTH_MESSAGES.signedOut);
+    // One automatic start for the fixed Plasmic entry, only with a valid
+    // configuration, no OAuth callback (no loop after an error), and no
+    // existing session (no loop for a signed-in visitor).
+    if (!callback && googleEntryRequested(pageUrl)) await startGoogleSignIn();
   }
   return client;
 }

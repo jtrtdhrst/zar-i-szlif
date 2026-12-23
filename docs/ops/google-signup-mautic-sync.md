@@ -13,15 +13,28 @@ Date: 2026-12-23 (ZARI-722). Scope: `jtrtdhrst/zar-i-szlif`.
   are unchanged. An existing e-mail keeps its Supabase identity; Google is
   linked to the same `auth.users` row by Supabase Auth, not a second account
   system.
+- Fixed Plasmic entry and return: `/auth/?provider=google` starts the same
+  Google flow automatically, once, and only after the public Auth
+  configuration loaded and the stored-session check found no session. Any
+  other `provider` value is ignored, and an OAuth callback, error redirect or
+  existing session never auto-starts (no loop). The OAuth `redirect_to` is the
+  fixed canonical `/auth/` URL; a successful PKCE exchange returns to the
+  Product panel at the fixed same-origin `/` (a `redirect_to` query parameter
+  is never read), while a rejected exchange stays on the page. ZARI-724 owns
+  the Plasmic anchor (`https://panel.zariszlif.pl/auth/?provider=google`) and
+  ZARI-740 the panel host integration.
 - `app/cloudflare-worker/src/mautic.ts`: server-side Mautic contact upsert for
-  verified registrations. It finds the contact by normalized e-mail and only
-  creates it when the search returned none; a failed search never falls
-  through to a blind create. It writes **no** segment, tag or e-mail, so
-  contact creation is not marketing consent. Failures are kept in the worker
-  KV outbox under a deterministic per-e-mail key and retried by the scheduled
-  handler with exponential backoff (1 min … 6 h, 12 attempts); 429/5xx/network
-  are retried, 4xx auth/validation failures are dropped. Entries carry the
-  e-mail only and logs mask it.
+  verified registrations. The dedupe search is parsed strictly: a malformed
+  body, a missing/ambiguous identity or a returned contact whose normalized
+  e-mail differs from ours fails closed and is retried; it is never treated as
+  "no contact" and never falls through to a blind create. The create response
+  must prove the contact id and the exact e-mail, otherwise the retry's search
+  is the readback. It writes **no** segment, tag or e-mail, so contact creation
+  is not marketing consent. Failures are kept in the worker KV outbox under a
+  deterministic per-e-mail key and retried by the scheduled handler with
+  exponential backoff (1 min … 6 h, 12 attempts); 429/5xx/network are retried,
+  4xx auth/validation failures are dropped. Entries carry the e-mail only and
+  logs mask it.
 - Registration input: `POST /api/registration/mautic`, a Supabase
   `auth.users` webhook authenticated by `x-mautic-webhook-secret`. It accepts
   only `auth.users` `INSERT`/`UPDATE` for a confirmed e-mail and syncs only the
@@ -88,6 +101,13 @@ Supabase configuration). Owner of Mautic: the Mautic infrastructure owner.
 - A real Mautic contact create/readback needs the Mautic API identity; none is
   available to this task. The upsert is proven only against a controlled HTTP
   fixture.
+- Mautic's actual unique-identifier behavior for contacts (whether the live
+  instance guarantees one contact per e-mail) is not verifiable from this
+  checkout. No extra serialization mechanism was added: the outbox key
+  collapses events per e-mail and the upsert is find-then-create with exact
+  e-mail verification. If live verification shows duplicates are possible, the
+  smallest native serialization (for example a Durable Object per e-mail) is
+  the next step.
 - The Supabase webhook trigger and the Cloudflare deployment are external
   configuration; their live behavior is unverified until the owners apply and
   read back steps 1–5.
