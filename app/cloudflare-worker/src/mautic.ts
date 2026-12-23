@@ -295,6 +295,9 @@ async function enqueueAndAttempt(
   ctx: Pick<ExecutionContext, "waitUntil">,
   deps: { kv: KVNamespace; fetchImpl?: typeof fetch; now?: () => number },
 ): Promise<boolean> {
+  // Single choke point for both registration entry points: disabled means
+  // zero KV writes and zero Mautic requests, whatever else is configured.
+  if (!isMauticEnabled(env)) return false;
   const config = mauticConfig(env);
   if (!config) return false;
   const now = deps.now ?? Date.now;
@@ -391,6 +394,6 @@ export async function handleMauticRegistrationWebhook(
     return jsonResponse({ ok: true, queued: false, reason: "unconfirmed" }, 202);
   }
 
-  await enqueueAndAttempt(email, env, ctx, deps);
-  return jsonResponse({ ok: true, queued: true }, 202);
+  const queued = await enqueueAndAttempt(email, env, ctx, deps);
+  return jsonResponse({ ok: true, queued }, 202);
 }

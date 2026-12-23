@@ -312,6 +312,23 @@ describe("mautic registration webhook", () => {
     expect(fetchImpl.calls).toHaveLength(2);
   });
 
+  it("stays inert for a confirmed, authenticated webhook while disabled", async () => {
+    const kv = fakeKv();
+    const ctx = fakeCtx();
+    const fetchImpl = fakeFetch(() => json({}, 500));
+    const response = await handleMauticRegistrationWebhook(
+      request(confirmed),
+      { ...ENV, MAUTIC_ONBOARDING_ENABLED: "false" },
+      ctx,
+      { kv, fetchImpl, now: () => NOW },
+    );
+    expect(response.status).toBe(202);
+    expect(await response.json()).toMatchObject({ ok: true, queued: false });
+    expect(kv.store.size).toBe(0);
+    expect(ctx.pending).toHaveLength(0);
+    expect(fetchImpl.calls).toHaveLength(0);
+  });
+
   it("rejects a non-POST method", async () => {
     const response = await handleMauticRegistrationWebhook(
       new Request("https://worker.example/api/registration/mautic", { method: "GET" }),

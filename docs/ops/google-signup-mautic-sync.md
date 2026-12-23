@@ -26,7 +26,9 @@ Date: 2026-12-23 (ZARI-722). Scope: `jtrtdhrst/zar-i-szlif`.
   (`googleSub` present) and `POST /api/registration/mautic`, a Supabase
   `auth.users` webhook authenticated by `x-mautic-webhook-secret`. It accepts
   only `auth.users` `INSERT`/`UPDATE` for a confirmed e-mail; an unconfirmed
-  registration is acknowledged and not synced.
+  registration is acknowledged and not synced. Both inputs share one gate:
+  while `MAUTIC_ONBOARDING_ENABLED` is not `true` they write no KV entry and
+  make no Mautic request, and the webhook reports `queued: false`.
 - Inert by default: `MAUTIC_ONBOARDING_ENABLED=false` means zero requests and
   zero KV writes.
 
