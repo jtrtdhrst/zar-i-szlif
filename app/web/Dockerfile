@@ -13,14 +13,15 @@ ARG PRODUCT_SUPABASE_URL=""
 ARG PRODUCT_SUPABASE_PUBLISHABLE_KEY=""
 # Published Plasmic panel rendered to /panel-login/. Only non-secret
 # selectors are build args. The project token is a BuildKit secret, never an
-# ARG or ENV:
-#   docker build --secret id=product_plasmic_api_token,src=<protected file>
+# ARG or ENV. Coolify matches the secret id to the exact case-sensitive
+# variable name:
+#   docker build --secret id=PRODUCT_PLASMIC_API_TOKEN,src=<protected file>
 # Without the secret the page keeps the /auth/ fallback.
 ARG PRODUCT_PLASMIC_PROJECT_ID=""
 ARG PRODUCT_PLASMIC_COMPONENT=""
 ARG PRODUCT_PLASMIC_REVISION=""
-RUN --mount=type=secret,id=product_plasmic_api_token \
-    PRODUCT_PLASMIC_API_TOKEN_FILE=/run/secrets/product_plasmic_api_token \
+RUN --mount=type=secret,id=PRODUCT_PLASMIC_API_TOKEN \
+    PRODUCT_PLASMIC_API_TOKEN_FILE=/run/secrets/PRODUCT_PLASMIC_API_TOKEN \
     node web/scripts/build-static.mjs && test -s web/dist/index.html
 
 FROM nginx:alpine AS runtime

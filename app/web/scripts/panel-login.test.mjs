@@ -44,9 +44,9 @@ test("configuration is validated before it can reach the renderer", () => {
 
 test("the project token can come from a BuildKit secret file", () => {
   const config = parsePlasmicConfig(
-    { PRODUCT_PLASMIC_API_TOKEN_FILE: "/run/secrets/product_plasmic_api_token" },
+    { PRODUCT_PLASMIC_API_TOKEN_FILE: "/run/secrets/PRODUCT_PLASMIC_API_TOKEN" },
     (path) => {
-      assert.equal(path, "/run/secrets/product_plasmic_api_token");
+      assert.equal(path, "/run/secrets/PRODUCT_PLASMIC_API_TOKEN");
       return `${TOKEN}\n`;
     }
   );

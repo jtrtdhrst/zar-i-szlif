@@ -16,7 +16,7 @@ Provenance:
   two bundled error-message strings and a license comment; re-run
   `sed -i 's/[[:space:]]*$//' panel-ssr.mjs` after regenerating.
 - The project API token is never passed to this bundle through an ARG or ENV:
-  Docker mounts it as the BuildKit secret `product_plasmic_api_token` and the
+  Docker mounts it as the BuildKit secret `PRODUCT_PLASMIC_API_TOKEN` and the
   build reads `PRODUCT_PLASMIC_API_TOKEN_FILE`.
 - Licenses: React is MIT; `@plasmicapp/loader-react` and its `@plasmicapp/*`
   dependencies are MIT. The upstream license texts apply to the bundled code.

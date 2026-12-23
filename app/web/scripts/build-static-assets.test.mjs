@@ -223,13 +223,13 @@ test("the Plasmic project token is a BuildKit secret, never an ARG or ENV", asyn
   for (const path of dockerfiles) {
     const sourceText = await readFile(new URL(path, import.meta.url), "utf8");
     assert.doesNotMatch(sourceText, /^(ARG|ENV) PRODUCT_PLASMIC_API_TOKEN(=|$)/m, `${path} must not declare the token`);
-    assert.match(sourceText, /--mount=type=secret,id=product_plasmic_api_token/, path);
+    assert.match(sourceText, /--mount=type=secret,id=PRODUCT_PLASMIC_API_TOKEN/, path);
     assert.match(
       sourceText,
-      /PRODUCT_PLASMIC_API_TOKEN_FILE=\/run\/secrets\/product_plasmic_api_token/,
+      /PRODUCT_PLASMIC_API_TOKEN_FILE=\/run\/secrets\/PRODUCT_PLASMIC_API_TOKEN/,
       path
     );
-    const mountAt = sourceText.indexOf("--mount=type=secret,id=product_plasmic_api_token");
+    const mountAt = sourceText.indexOf("--mount=type=secret,id=PRODUCT_PLASMIC_API_TOKEN");
     const buildAt = Math.max(
       sourceText.lastIndexOf("node web/scripts/build-static.mjs"),
       sourceText.lastIndexOf("npm --prefix app run build")
