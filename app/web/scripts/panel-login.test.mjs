@@ -41,6 +41,39 @@ test("configuration is validated before it can reach the renderer", () => {
   for (const env of invalid) assert.equal(parsePlasmicConfig(env), null, JSON.stringify(Object.keys(env)));
 });
 
+test("the project token can come from a BuildKit secret file", () => {
+  const config = parsePlasmicConfig(
+    { PRODUCT_PLASMIC_API_TOKEN_FILE: "/run/secrets/product_plasmic_api_token" },
+    (path) => {
+      assert.equal(path, "/run/secrets/product_plasmic_api_token");
+      return `${TOKEN}\n`;
+    }
+  );
+  assert.equal(config.apiToken, TOKEN);
+});
+
+test("an unreadable or empty secret file falls back instead of throwing", () => {
+  for (const read of [
+    () => {
+      throw new Error("ENOENT: no such file");
+    },
+    () => "   ",
+  ]) {
+    assert.equal(parsePlasmicConfig({ PRODUCT_PLASMIC_API_TOKEN_FILE: "/run/secrets/x" }, read), null);
+  }
+});
+
+test("the secret file takes precedence over a local token variable", () => {
+  const config = parsePlasmicConfig(
+    {
+      PRODUCT_PLASMIC_API_TOKEN_FILE: "/run/secrets/x",
+      PRODUCT_PLASMIC_API_TOKEN: "local-token-12345678",
+    },
+    () => TOKEN
+  );
+  assert.equal(config.apiToken, TOKEN);
+});
+
 test("an authorized project, component and revision are passed through with a pinned host", () => {
   const config = parsePlasmicConfig({
     PRODUCT_PLASMIC_API_TOKEN: TOKEN,

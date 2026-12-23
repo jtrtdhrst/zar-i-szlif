@@ -3,11 +3,14 @@
 // The Product repo has no Plasmic runtime, so the published page is rendered
 // to static HTML during the web build by `vendor/panel-ssr.mjs` and shipped as
 // `dist/panel-login/index.html`. The project API token is a protected build
-// input: it is read from the environment, used only in the build process and
-// never written to the artifact, the HTML or a log line.
+// input: Docker mounts it as a BuildKit secret file, it is used only in the
+// build process and it is never written to the artifact, the HTML or a log
+// line.
 //
 // Any missing/invalid configuration or render failure keeps the existing
 // sign-in surface reachable through the `/auth/` fallback.
+
+import { readFileSync } from "node:fs";
 
 // The only authorized Plasmic host for this project. Never make it
 // configurable: the project token must not be sent to another origin.
@@ -20,12 +23,30 @@ const COMPONENT = /^[A-Za-z0-9_/-]{1,128}$/;
 const REVISION = /^\d{1,9}$/;
 
 /**
+ * The project token is a protected build input. Docker passes it as a BuildKit
+ * secret file (PRODUCT_PLASMIC_API_TOKEN_FILE), never as an ARG or ENV. The
+ * plain environment variable is only for local/test use.
+ */
+function readProjectToken(env, readSecret) {
+  const secretFile = String(env.PRODUCT_PLASMIC_API_TOKEN_FILE ?? "").trim();
+  if (!secretFile) return String(env.PRODUCT_PLASMIC_API_TOKEN ?? "").trim();
+  try {
+    return String(readSecret(secretFile)).trim();
+  } catch {
+    return "";
+  }
+}
+
+/**
  * Resolve the Plasmic build configuration from the environment.
  * Returns null unless a token and a valid project id are present, so an
  * unconfigured build fails closed to the `/auth/` fallback.
  */
-export function parsePlasmicConfig(env = {}) {
-  const apiToken = String(env.PRODUCT_PLASMIC_API_TOKEN ?? "").trim();
+export function parsePlasmicConfig(
+  env = {},
+  readSecret = (path) => readFileSync(path, "utf8")
+) {
+  const apiToken = readProjectToken(env, readSecret);
   if (!apiToken) return null;
   const projectId = String(env.PRODUCT_PLASMIC_PROJECT_ID ?? "").trim() || DEFAULT_PROJECT_ID;
   const component = String(env.PRODUCT_PLASMIC_COMPONENT ?? "").trim();
