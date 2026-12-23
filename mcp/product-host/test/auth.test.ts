@@ -334,6 +334,64 @@ test("first-party sessions without client_id keep working and carry no clientId"
   }
 });
 
+test("a Google-backed Supabase session is first-party in both signing modes", async () => {
+  // GoTrue marks a Google sign-in in the provider metadata but sets no
+  // client_id: it is the same kind of session as password or OTP, not an OAuth
+  // client token, and must not be rejected by the OAuth binding.
+  const issuer = "https://supabase-staging.example.test/auth/v1";
+  const googleClaims = {
+    iss: issuer,
+    app_metadata: { provider: "google", providers: ["google"] },
+    user_metadata: {
+      iss: "https://accounts.google.com",
+      email_verified: true,
+      provider_id: "105555555555555555555",
+    },
+    identities: [{ provider: "google", identity_data: { email_verified: true } }],
+    session_id: "3d2f4c5b-6a79-4081-92a3-b4c5d6e7f809",
+    is_anonymous: false,
+    aal: "aal1",
+    amr: [{ method: "oauth", timestamp: 1766000000 }],
+  };
+  const googleOptions = { secret: TEST_SECRET, issuer, oauth };
+
+  const hs = await verifyAccessToken(signToken(validClaims(googleClaims)), googleOptions);
+  assert.deepEqual(hs, { sub: TEST_USER_ID });
+
+  const key = await generateEs256Key("supabase-es256-google");
+  const es = await verifyAccessToken(await signEs256(validClaims(googleClaims), key), {
+    ...googleOptions,
+    jwks: localJwks(key.jwk),
+  });
+  assert.deepEqual(es, { sub: TEST_USER_ID });
+});
+
+test("an OAuth token from Google-backed consent is the same user, bound to its client", async () => {
+  // After the user signs in with Google at the consent page, the authorization
+  // server issues a token for that same Supabase user (`sub`) whose
+  // `client_id` identifies the approved MCP client.
+  const googleMetadata = { provider: "google", providers: ["google"] };
+  const firstParty = await verifyAccessToken(
+    signToken(validClaims({ app_metadata: googleMetadata })),
+    { ...options, oauth },
+  );
+  const consented = await verifyAccessToken(
+    signToken(
+      validClaims({
+        app_metadata: googleMetadata,
+        client_id: "approved-client",
+        aud: ["authenticated", oauth.resourceAudience],
+        scope: "openid email profile",
+      }),
+    ),
+    { ...options, oauth },
+  );
+
+  assert.equal(consented.sub, firstParty.sub);
+  assert.equal(firstParty.clientId, undefined);
+  assert.equal(consented.clientId, "approved-client");
+});
+
 test("an expired OAuth token is rejected before binding is considered", async () => {
   const now = Math.floor(Date.now() / 1000);
   const token = signToken(
