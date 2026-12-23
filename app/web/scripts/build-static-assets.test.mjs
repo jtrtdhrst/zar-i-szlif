@@ -77,6 +77,19 @@ test("native delivery marker is a valid public JSON artifact", async () => {
   assert.equal(marker.component, "product-web");
 });
 
+// The build input is deployment-specific: no token means the /auth fallback,
+// a token means the published design. Both must be a complete document and
+// neither may carry the project token into the artifact.
+test("generated Plasmic panel login page is safe with or without the published design", async () => {
+  const html = await readFile(new URL("panel-login/index.html", output), "utf8");
+  assert.match(html, /^<!doctype html>/);
+  assert.match(html, /lang="pl"/);
+  assert.doesNotMatch(html, /PRODUCT_PLASMIC_API_TOKEN|x-plasmic-api-project-tokens/);
+  if (html.includes("Panel użytkownika jest chwilowo niedostępny")) {
+    assert.match(html, /href="\/auth\/"/);
+  }
+});
+
 test("concatenated application bundle is one parseable classic script", async () => {
   const html = await readFile(new URL("index.html", output), "utf8");
   const script = /<script>([\s\S]*)<\/script>/.exec(html)?.[1];
@@ -193,10 +206,34 @@ test("Docker build arguments for the public auth configuration are inert by defa
     assert.match(sourceText, /^ARG PRODUCT_SUPABASE_PUBLISHABLE_KEY=""$/m, path);
     assert.doesNotMatch(sourceText, /^ENV PRODUCT_SUPABASE_/m, `${path} must not persist the values into the image`);
     const buildAt = Math.max(
-      sourceText.search(/^RUN node web\/scripts\/build-static\.mjs/m),
-      sourceText.search(/^RUN npm --prefix app run build/m)
+      sourceText.lastIndexOf("node web/scripts/build-static.mjs"),
+      sourceText.lastIndexOf("npm --prefix app run build")
     );
     assert.ok(buildAt > 0, `${path} must run the static build`);
     assert.ok(sourceText.indexOf("ARG PRODUCT_SUPABASE_URL") < buildAt, `${path} must declare the arguments before the build`);
+  }
+});
+
+// The Plasmic project token grants read access to the published design, so it
+// must travel as a temporary BuildKit secret. A Docker ARG or ENV would be
+// retained in image history/provenance, and the rendered artifact must never
+// carry it either.
+test("the Plasmic project token is a BuildKit secret, never an ARG or ENV", async () => {
+  const dockerfiles = ["../Dockerfile", "../../../ops/coolify/Dockerfile"];
+  for (const path of dockerfiles) {
+    const sourceText = await readFile(new URL(path, import.meta.url), "utf8");
+    assert.doesNotMatch(sourceText, /^(ARG|ENV) PRODUCT_PLASMIC_API_TOKEN(=|$)/m, `${path} must not declare the token`);
+    assert.match(sourceText, /--mount=type=secret,id=PRODUCT_PLASMIC_API_TOKEN/, path);
+    assert.match(
+      sourceText,
+      /PRODUCT_PLASMIC_API_TOKEN_FILE=\/run\/secrets\/PRODUCT_PLASMIC_API_TOKEN/,
+      path
+    );
+    const mountAt = sourceText.indexOf("--mount=type=secret,id=PRODUCT_PLASMIC_API_TOKEN");
+    const buildAt = Math.max(
+      sourceText.lastIndexOf("node web/scripts/build-static.mjs"),
+      sourceText.lastIndexOf("npm --prefix app run build")
+    );
+    assert.ok(mountAt > 0 && mountAt < buildAt, `${path} must mount the secret on the build step`);
   }
 });

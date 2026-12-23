@@ -368,6 +368,14 @@ function errorMessage(error) {
   return "Nie udało się wykonać operacji na zadaniach.";
 }
 
+// The signed-out entry goes through the hosted Plasmic login surface first;
+// that page always keeps /auth/ as the safe fallback.
+export const PANEL_LOGIN_PATH = "/panel-login/";
+
+export function sessionEntry(sessionOk) {
+  return sessionOk ? "" : ` <a href="${PANEL_LOGIN_PATH}">Zaloguj się</a>`;
+}
+
 function panelHtml() {
   const session = currentSession();
   const sessionOk = Boolean(session && !session.expired);
@@ -388,7 +396,7 @@ function panelHtml() {
   }).join("");
   return `<section class="dashboard-card personal-tasks-card" aria-labelledby="personal-tasks-title">
     <div class="todo-heading"><div><p class="dashboard-kicker">Konto</p><h2 id="personal-tasks-title">Zadania osobiste</h2></div><div class="pt-heading-actions"><button type="button" class="pt-button secondary" data-pt-action="toggle-archived"${panelState.busy ? " disabled" : ""}>${panelState.showArchived ? "Pokaż aktywne" : "Pokaż zarchiwizowane"}</button><button type="button" class="pt-button secondary" data-pt-action="refresh"${panelState.busy ? " disabled" : ""}>Odśwież</button></div></div>
-    <p class="pt-session ${sessionOk ? "is-ok" : "is-off"}">${escapeHtml(sessionLabel(session))}${sessionOk ? "" : ' <a href="/auth/">Zaloguj się</a>'}</p>
+    <p class="pt-session ${sessionOk ? "is-ok" : "is-off"}">${escapeHtml(sessionLabel(session))}${sessionEntry(sessionOk)}</p>
     ${panelState.error ? `<div class="pt-error" role="alert"><span>${escapeHtml(panelState.error)}</span><button type="button" class="pt-button secondary" data-pt-action="refresh">Odśwież</button></div>` : ""}
     <form class="pt-create" data-pt-form="create">
       <label><span class="sr-only">Nowe zadanie osobiste</span><input data-pt-create-title value="${escapeHtml(panelState.createTitle)}" placeholder="Nowe zadanie osobiste"${disabled}/></label>

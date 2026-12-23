@@ -20,6 +20,15 @@ COPY . .
 # secret or service-role key: the build rejects it.
 ARG PRODUCT_SUPABASE_URL=""
 ARG PRODUCT_SUPABASE_PUBLISHABLE_KEY=""
+# Published Plasmic panel rendered to /panel-login/. Only non-secret
+# selectors are build args. The project token is a BuildKit secret, never an
+# ARG or ENV. Coolify matches the secret id to the exact case-sensitive
+# variable name:
+#   docker build --secret id=PRODUCT_PLASMIC_API_TOKEN,src=<protected file>
+# Without the secret the page keeps the /auth/ fallback.
+ARG PRODUCT_PLASMIC_PROJECT_ID=""
+ARG PRODUCT_PLASMIC_COMPONENT=""
+ARG PRODUCT_PLASMIC_REVISION=""
 
 # Dev dependencies are required: the app build also type-checks app/plugin.
 RUN npm ci --include=dev
@@ -28,8 +37,11 @@ RUN npm ci --include=dev
 # the full product build/test contract succeeds. No Worker is deployed here.
 RUN npm run lint && npm run typecheck && npm test
 
-# Produces app/web/dist (index.html + kompas-logo.png).
-RUN npm --prefix app run build
+# Produces app/web/dist (index.html + kompas-logo.png). The Plasmic project
+# token, when configured, arrives only as a BuildKit secret file.
+RUN --mount=type=secret,id=PRODUCT_PLASMIC_API_TOKEN \
+    PRODUCT_PLASMIC_API_TOKEN_FILE=/run/secrets/PRODUCT_PLASMIC_API_TOKEN \
+    npm --prefix app run build
 
 # The official nginx entrypoint writes the exact runtime SOURCE_COMMIT into
 # the served static artifact; it is present even when Coolify excludes source
