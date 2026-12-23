@@ -51,6 +51,12 @@ RUN npm --prefix app run build
 # ZARI-540: the smoke runs twice over real HTTP — first with no
 # __release.json (explicit no-store 404, never the SPA shell), then with an
 # entrypoint-shaped fixture file (required 200 application/json, no-store).
+#
+# ZARI-741: a third run points the exact Google callback route at a loopback
+# GoTrue fixture and checks query/redirect/cookie pass-through, stripped
+# panel cookies and caller credentials, non-callback fallback, safe failure
+# when the upstream is gone, and that the OAuth code/state never reach the
+# access log. Only the smoke copy rewrites the reviewed upstream origin.
 RUN printf '#!/bin/sh\nexit 101\n' > /usr/sbin/policy-rc.d \
     && chmod +x /usr/sbin/policy-rc.d \
     && apt-get update \
@@ -60,9 +66,10 @@ RUN printf '#!/bin/sh\nexit 101\n' > /usr/sbin/policy-rc.d \
     && rm -f /etc/nginx/sites-enabled/default \
     && mkdir -p /usr/share/nginx/html \
     && cp -a app/web/dist/. /usr/share/nginx/html/ \
-    && sed 's/^    listen 80;$/    listen 127.0.0.1:18999;/' ops/coolify/nginx.conf > /etc/nginx/conf.d/healthz.conf \
+    && sed -e 's/^    listen 80;$/    listen 127.0.0.1:18999;/' -e 's#proxy_pass https://supabase-staging.51.89.174.58.sslip.io;#proxy_pass http://127.0.0.1:18741;#' ops/coolify/nginx.conf > /etc/nginx/conf.d/healthz.conf \
     && test "$(grep -c 'listen 127.0.0.1:18999;' /etc/nginx/conf.d/healthz.conf)" -eq 1 \
     && test "$(grep -c 'listen 80;' /etc/nginx/conf.d/healthz.conf)" -eq 0 \
+    && test "$(grep -c 'proxy_pass http://127.0.0.1:18741;' /etc/nginx/conf.d/healthz.conf)" -eq 1 \
     && ! grep -rqsE 'listen[[:space:]]+80([[:space:]]|;)' /etc/nginx/conf.d /etc/nginx/sites-enabled \
     && nginx -t \
     && nginx \
@@ -70,6 +77,7 @@ RUN printf '#!/bin/sh\nexit 101\n' > /usr/sbin/policy-rc.d \
     && zero40=$(printf '0%.0s' $(seq 1 40)) \
     && printf '{"commit":"%s","source":"jtrtdhrst/zar-i-szlif"}\n' "$zero40" > /usr/share/nginx/html/__release.json \
     && RELEASE_PROVENANCE_REQUIRED=1 EXPECTED_RELEASE_SHA="$zero40" node scripts/coolify-healthz-smoke.mjs http://127.0.0.1:18999 \
+    && AUTH_CALLBACK_UPSTREAM_PORT=18741 NGINX_ACCESS_LOG=/var/log/nginx/access.log node scripts/coolify-healthz-smoke.mjs http://127.0.0.1:18999 \
     && nginx -s quit
 
 FROM nginx:alpine AS runtime

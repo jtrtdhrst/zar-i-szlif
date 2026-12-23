@@ -11,6 +11,15 @@
 // the HTML shell. Release provenance (ZARI-540) is likewise fail-closed: the
 // exact /__release.json route must be no-store JSON or an explicit 404,
 // never the SPA shell.
+//
+// ZARI-741: with AUTH_CALLBACK_UPSTREAM_PORT set, the script also runs a local
+// fixture upstream for the Google OAuth callback proxy and checks the exact
+// route, query pass-through, redirect/cookie pass-through, header stripping,
+// non-callback fallback, safe failure when the upstream is gone, and that the
+// OAuth code/state never reach the access log.
+
+import http from "node:http";
+import { readFileSync } from "node:fs";
 
 const baseUrl = (process.argv[2] || process.env.COOLIFY_SMOKE_BASE_URL || "").replace(/\/+$/, "");
 if (!baseUrl) {
@@ -22,10 +31,19 @@ const READY_TIMEOUT_MS = 30_000;
 const SPA_MARKER = '<div id="root"></div>';
 const PANEL_HOST = "https://panel.kompaszbiorek.pl";
 
-function get(path) {
+// The callback proxy is tested against the exact upstream hostname the
+// production config uses; the fixture answers on loopback instead.
+const CALLBACK_UPSTREAM_PORT = Number(process.env.AUTH_CALLBACK_UPSTREAM_PORT || 0);
+const CALLBACK_UPSTREAM_HOST = "supabase-staging.51.89.174.58.sslip.io";
+const CALLBACK_CODE = "fixture-code";
+const CALLBACK_STATE = "fixture-state";
+const ACCESS_LOG = process.env.NGINX_ACCESS_LOG || "";
+
+function get(path, init = {}) {
   return fetch(`${baseUrl}${path}`, {
     redirect: "manual",
     signal: AbortSignal.timeout(5_000),
+    ...init,
   });
 }
 
@@ -45,6 +63,42 @@ async function waitForSite() {
   throw new Error(`site did not become ready within ${READY_TIMEOUT_MS}ms: ${lastError}`);
 }
 
+// Minimal GoTrue stand-in on loopback. It records what nginx forwarded and
+// answers with the redirect/cookie shape the real callback contract needs.
+function startCallbackFixture() {
+  const requests = [];
+  const server = http.createServer((request, response) => {
+    requests.push({
+      url: request.url ?? "",
+      host: request.headers.host ?? null,
+      forwardedHost: request.headers["x-forwarded-host"] ?? null,
+      cookie: request.headers.cookie ?? null,
+      authorization: request.headers.authorization ?? null,
+    });
+    response.writeHead(302, {
+      location: `https://panel.zariszlif.pl/auth/?code=${CALLBACK_CODE}&state=${CALLBACK_STATE}`,
+      "set-cookie": "sb-fixture=1; Path=/; HttpOnly; SameSite=Lax",
+      "content-type": "text/html; charset=utf-8",
+      "x-fixture-received-url": request.url ?? "",
+      "x-fixture-host": request.headers.host ?? "",
+      "x-fixture-forwarded-host": request.headers["x-forwarded-host"] ?? "",
+      "x-fixture-cookie": request.headers.cookie ?? "",
+      "x-fixture-authorization": request.headers.authorization ?? "",
+    });
+    response.end("redirect");
+  });
+  return new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(CALLBACK_UPSTREAM_PORT, "127.0.0.1", () => resolve({ server, requests }));
+  });
+}
+
+const stopServer = (server) =>
+  new Promise((resolve) => {
+    if (!server.listening) return resolve();
+    server.close(() => resolve());
+  });
+
 const failures = [];
 function check(name, condition, detail) {
   if (condition) {
@@ -59,7 +113,10 @@ const contentType = (res) => res.headers.get("content-type") ?? "";
 const isPlainText = (res) => /^text\/plain\b/i.test(contentType(res));
 const isHtml = (res) => /^text\/html\b/i.test(contentType(res));
 
+let callbackFixture = null;
 try {
+  if (CALLBACK_UPSTREAM_PORT) callbackFixture = await startCallbackFixture();
+
   const root = await waitForSite();
   const rootBody = await root.text();
   check("/ is a healthy HTML app shell", isHtml(root) && rootBody.includes(SPA_MARKER), `${root.status} ${contentType(root)}`);
@@ -153,9 +210,99 @@ try {
     panelUsers.status === 302 && panelUsers.headers.get("location") === `${PANEL_HOST}/panel/users`,
     `${panelUsers.status} ${panelUsers.headers.get("location")}`,
   );
+
+  // ZARI-741: exact Google OAuth callback proxy.
+  if (callbackFixture) {
+    const authPage = await get("/auth/");
+    const authBody = await authPage.text();
+    check(
+      "/auth/ keeps serving the static sign-in page",
+      authPage.status === 200 && isHtml(authPage) && authBody.includes('id="auth-root"') && !authBody.includes(SPA_MARKER),
+      `${authPage.status} ${contentType(authPage)}`,
+    );
+
+    const callbackPath = `/auth/v1/callback?code=${CALLBACK_CODE}&state=${CALLBACK_STATE}`;
+    const callback = await get(callbackPath, {
+      headers: { cookie: "sb-panel=must-not-leak", authorization: "Bearer must-not-leak" },
+    });
+    const callbackBody = await callback.text();
+    check(
+      "/auth/v1/callback forwards the exact path and query",
+      callback.headers.get("x-fixture-received-url") === `/auth/v1/callback?code=${CALLBACK_CODE}&state=${CALLBACK_STATE}`,
+      `${callback.status} ${callback.headers.get("x-fixture-received-url")}`,
+    );
+    check(
+      "/auth/v1/callback preserves GoTrue's redirect",
+      callback.status === 302 &&
+        callback.headers.get("location") === `https://panel.zariszlif.pl/auth/?code=${CALLBACK_CODE}&state=${CALLBACK_STATE}`,
+      `${callback.status} ${callback.headers.get("location")}`,
+    );
+    check(
+      "/auth/v1/callback preserves GoTrue's cookie",
+      (callback.headers.get("set-cookie") ?? "").startsWith("sb-fixture=1;"),
+      JSON.stringify(callback.headers.get("set-cookie")),
+    );
+    check(
+      "/auth/v1/callback preserves the upstream body and content type",
+      callbackBody === "redirect" && /^text\/html\b/i.test(contentType(callback)),
+      `${JSON.stringify(callbackBody.slice(0, 40))} ${contentType(callback)}`,
+    );
+    check(
+      "/auth/v1/callback presents the Supabase host upstream",
+      callback.headers.get("x-fixture-host") === CALLBACK_UPSTREAM_HOST,
+      JSON.stringify(callback.headers.get("x-fixture-host")),
+    );
+    check(
+      "/auth/v1/callback does not forward the panel host as X-Forwarded-Host",
+      callback.headers.get("x-fixture-forwarded-host") === "",
+      JSON.stringify(callback.headers.get("x-fixture-forwarded-host")),
+    );
+    check(
+      "/auth/v1/callback does not forward panel cookies or caller credentials",
+      callback.headers.get("x-fixture-cookie") === "" && callback.headers.get("x-fixture-authorization") === "",
+      `cookie=${JSON.stringify(callback.headers.get("x-fixture-cookie"))} authorization=${JSON.stringify(callback.headers.get("x-fixture-authorization"))}`,
+    );
+
+    const requestsBefore = callbackFixture.requests.length;
+    const nearMiss = await get("/auth/v1/callback/extra");
+    const nearMissBody = await nearMiss.text();
+    check(
+      "/auth/v1/callback/extra does not match the exact callback route",
+      nearMiss.status === 200 && isHtml(nearMiss) && nearMissBody.includes(SPA_MARKER) && callbackFixture.requests.length === requestsBefore,
+      `${nearMiss.status} ${contentType(nearMiss)} upstream=${callbackFixture.requests.length - requestsBefore}`,
+    );
+
+    const otherAuthPath = await get("/auth/v1/other");
+    const otherAuthBody = await otherAuthPath.text();
+    check(
+      "/auth/v1/other does not match the exact callback route",
+      otherAuthPath.status === 200 && isHtml(otherAuthPath) && otherAuthBody.includes(SPA_MARKER) && callbackFixture.requests.length === requestsBefore,
+      `${otherAuthPath.status} ${contentType(otherAuthPath)} upstream=${callbackFixture.requests.length - requestsBefore}`,
+    );
+
+    await stopServer(callbackFixture.server);
+    const unavailable = await get(callbackPath);
+    const unavailableBody = await unavailable.text();
+    check(
+      "/auth/v1/callback fails safely when GoTrue is unreachable",
+      unavailable.status === 502 && !unavailableBody.includes(SPA_MARKER),
+      `${unavailable.status} ${contentType(unavailable)}`,
+    );
+
+    if (ACCESS_LOG) {
+      const log = readFileSync(ACCESS_LOG, "utf8");
+      check(
+        "the callback code and state never reach the access log",
+        !log.includes(CALLBACK_CODE) && !log.includes(CALLBACK_STATE),
+        "access log contains the OAuth code or state",
+      );
+    }
+  }
 } catch (error) {
   failures.push(`smoke run aborted — ${error.message}`);
   console.error(`[coolify-smoke] FAIL ${error.message}`);
+} finally {
+  if (callbackFixture) await stopServer(callbackFixture.server);
 }
 
 if (failures.length > 0) {
