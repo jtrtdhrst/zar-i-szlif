@@ -1,5 +1,6 @@
 import { cp, lstat, mkdir, readFile, writeFile } from "node:fs/promises";
 import { parseAuthConfig } from "../public/auth/session.js";
+import { buildPanelLogin } from "./panel-login.mjs";
 await mkdir("web/dist", { recursive: true });
 const runtimeParts = [
   "../registry/kompas/ui/kompas-button.js",
@@ -63,3 +64,26 @@ await Promise.all([
   writeFile("web/dist/auth/config.json", renderedConfig),
   writeFile("web/dist/oauth/consent/config.json", renderedConfig)
 ]);
+
+// The published Plasmic panel is rendered to static HTML at build time, so its
+// project token stays in the build environment and never reaches the browser.
+// Missing configuration or a failed render keeps /auth/ reachable.
+const panelLogin = await buildPanelLogin({
+  env: process.env,
+  render: async (config) => {
+    const { renderPlasmicPage } = await import("../vendor/panel-ssr.mjs");
+    // Bound the loader's network calls: a slow or unreachable Plasmic host must
+    // not hang the build. The loader uses global fetch without a signal.
+    const fetchImpl = globalThis.fetch;
+    globalThis.fetch = (input, init = {}) =>
+      fetchImpl(input, { ...init, signal: init.signal ?? AbortSignal.timeout(15_000) });
+    try {
+      return await renderPlasmicPage(config);
+    } finally {
+      globalThis.fetch = fetchImpl;
+    }
+  },
+});
+await mkdir("web/dist/panel-login", { recursive: true });
+await writeFile("web/dist/panel-login/index.html", panelLogin.html);
+console.log(`[panel-login] ${panelLogin.status}`);

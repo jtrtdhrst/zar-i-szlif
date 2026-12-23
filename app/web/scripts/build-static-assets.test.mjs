@@ -77,6 +77,19 @@ test("native delivery marker is a valid public JSON artifact", async () => {
   assert.equal(marker.component, "product-web");
 });
 
+// The build input is deployment-specific: no token means the /auth fallback,
+// a token means the published design. Both must be a complete document and
+// neither may carry the project token into the artifact.
+test("generated Plasmic panel login page is safe with or without the published design", async () => {
+  const html = await readFile(new URL("panel-login/index.html", output), "utf8");
+  assert.match(html, /^<!doctype html>/);
+  assert.match(html, /lang="pl"/);
+  assert.doesNotMatch(html, /PRODUCT_PLASMIC_API_TOKEN|x-plasmic-api-project-tokens/);
+  if (html.includes("Panel użytkownika jest chwilowo niedostępny")) {
+    assert.match(html, /href="\/auth\/"/);
+  }
+});
+
 test("concatenated application bundle is one parseable classic script", async () => {
   const html = await readFile(new URL("index.html", output), "utf8");
   const script = /<script>([\s\S]*)<\/script>/.exec(html)?.[1];

@@ -11,6 +11,13 @@ COPY --from=registry / /workspace/registry/
 # secret or service-role key: the build rejects it.
 ARG PRODUCT_SUPABASE_URL=""
 ARG PRODUCT_SUPABASE_PUBLISHABLE_KEY=""
+# Published Plasmic panel rendered to /panel-login/. The project token is a
+# protected build input: it is used only by this build process and is never
+# written to the artifact. Empty values keep the /auth/ fallback.
+ARG PRODUCT_PLASMIC_PROJECT_ID=""
+ARG PRODUCT_PLASMIC_API_TOKEN=""
+ARG PRODUCT_PLASMIC_COMPONENT=""
+ARG PRODUCT_PLASMIC_REVISION=""
 RUN node web/scripts/build-static.mjs && test -s web/dist/index.html
 
 FROM nginx:alpine AS runtime
