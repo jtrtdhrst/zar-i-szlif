@@ -5,7 +5,15 @@ import { readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { createClient } from "@supabase/supabase-js";
 import { mountConsent } from "../public/oauth/consent/consent.js";
-import { describeScope, parseAuthorizationId, safeRedirectTarget, scopeList } from "../public/oauth/consent/consent-core.js";
+import {
+  consentRequestUrl,
+  describeScope,
+  parseAuthorizationId,
+  parseConsentCallback,
+  safeOAuthTarget,
+  safeRedirectTarget,
+  scopeList,
+} from "../public/oauth/consent/consent-core.js";
 import { PRODUCT_SUPABASE_ORIGIN, PRODUCT_SUPABASE_PROJECT_REF, SUPABASE_SESSION_KEY } from "../public/auth/session.js";
 
 const NOW = 1_800_000_000_000;
@@ -42,6 +50,7 @@ const ELEMENT_IDS = [
   "consent-scopes",
   "consent-redirect",
   "signin-form",
+  "google-signin",
   "signin-email",
   "signin-password",
   "signin-submit",
@@ -140,10 +149,23 @@ const tokenRoute = (
   },
 ) => ({ match: "/token?grant_type=", response: spec });
 
+function makeHistory() {
+  const replaced = [];
+  return {
+    replaced,
+    replaceState(state, title, url) {
+      replaced.push(String(url));
+    },
+  };
+}
+
 async function runConsent({
   routes,
   pageUrl = PAGE_URL,
   storage = makeStorage({ [SUPABASE_SESSION_KEY]: JSON.stringify(SESSION) }),
+  createClient: createClientImpl = createClient,
+  history = makeHistory(),
+  now = () => NOW,
 }) {
   const document = makeDocument();
   const navigations = [];
@@ -154,10 +176,11 @@ async function runConsent({
     fetchImpl,
     storage,
     navigate: (href) => navigations.push(href),
-    createClient,
-    now: () => NOW,
+    createClient: createClientImpl,
+    history,
+    now,
   });
-  return { document, elements: document.elements, navigations, fetchImpl, storage };
+  return { document, elements: document.elements, navigations, fetchImpl, storage, history };
 }
 
 test("approving a valid request uses the SDK, keeps the shared session format and redirects", async () => {
@@ -266,6 +289,7 @@ test("an unavailable session is cleared, never rendered, and asks for sign-in", 
     ],
   });
   assert.equal(elements.get("signin-form").hidden, false);
+  assert.equal(elements.get("google-signin").hidden, false);
   assert.equal(elements.get("decision-form").hidden, true);
   assert.equal(storage.getItem(SUPABASE_SESSION_KEY), null);
   const rendered = [...elements.values()].map((element) => element.textContent).join("\n");
@@ -343,6 +367,129 @@ test("a failed sign-in shows one generic message and keeps the request hidden", 
   assert.equal(elements.get("decision-form").hidden, true);
 });
 
+// ZARI-722 pins the shared Product Auth client to the PKCE flow. Until that PR
+// merges, this shim applies the same option so the consent page is tested
+// against the merged contract, not today's implicit default.
+const pkceCreateClient = (url, key, options) =>
+  createClient(url, key, { ...options, auth: { ...options.auth, flowType: "pkce" } });
+
+test("Google sign-in starts a PKCE authorize URL that returns to the same consent request", async () => {
+  const { elements, navigations, storage } = await runConsent({
+    routes: [configRoute()],
+    storage: makeStorage(),
+    createClient: pkceCreateClient,
+  });
+  assert.equal(elements.get("signin-form").hidden, false);
+  await elements.get("google-signin").dispatch("click");
+
+  assert.equal(navigations.length, 1);
+  const target = new URL(navigations[0]);
+  assert.equal(target.origin, PRODUCT_SUPABASE_ORIGIN);
+  assert.equal(target.pathname, "/auth/v1/authorize");
+  assert.equal(target.searchParams.get("provider"), "google");
+  assert.equal(target.searchParams.get("redirect_to"), PAGE_URL);
+  assert.ok(target.searchParams.get("code_challenge"));
+  assert.equal(target.searchParams.get("code_challenge_method"), "s256");
+  assert.doesNotMatch(navigations[0], /access_token|refresh_token|token=/);
+  // The verifier lives in the shared Product session storage, never the URL.
+  assert.ok([...storage.entries.keys()].some((key) => key.endsWith("-code-verifier")));
+});
+
+test("Google sign-in never follows a non-PKCE, foreign or malformed authorize URL", async (t) => {
+  const authorize = `${PRODUCT_SUPABASE_ORIGIN}/auth/v1/authorize`;
+  const cases = {
+    "implicit flow without a PKCE challenge": `${authorize}?provider=google&redirect_to=${encodeURIComponent(PAGE_URL)}`,
+    "foreign origin": "https://evil.example.test/auth/v1/authorize?provider=google&code_challenge=x&code_challenge_method=s256",
+    "wrong provider": `${authorize}?provider=github&code_challenge=x&code_challenge_method=s256`,
+    javascript: "javascript:alert(1)",
+  };
+  for (const [name, url] of Object.entries(cases)) {
+    await t.test(name, async () => {
+      const { elements, navigations } = await runConsent({
+        routes: [configRoute()],
+        storage: makeStorage(),
+        createClient: () => ({ auth: { signInWithOAuth: async () => ({ data: { url }, error: null }) } }),
+      });
+      await elements.get("google-signin").dispatch("click");
+      assert.deepEqual(navigations, []);
+      assert.match(elements.get("signin-error").textContent, /Google/);
+      assert.equal(elements.get("consent-root").dataset.state, "signin");
+    });
+  }
+});
+
+const CALLBACK_CODE = "abcdef1234567890";
+const CALLBACK_URL = `${PAGE_URL}&code=${CALLBACK_CODE}`;
+const VERIFIER_KEY = `${SUPABASE_SESSION_KEY}-code-verifier`;
+
+test("a Google callback exchanges the code once and resumes the same consent request", async () => {
+  const { elements, navigations, fetchImpl, history, storage } = await runConsent({
+    pageUrl: CALLBACK_URL,
+    // The SDK stores the PKCE verifier as JSON, like every other auth value.
+    storage: makeStorage({ [VERIFIER_KEY]: JSON.stringify("verifier-1") }),
+    routes: [configRoute(), tokenRoute(), detailsRoute()],
+    now: () => Date.now(),
+  });
+
+  const tokenCall = fetchImpl.calls.find((call) => call.url.includes("/token?grant_type=pkce"));
+  assert.ok(tokenCall);
+  assert.deepEqual(JSON.parse(tokenCall.init.body), {
+    auth_code: CALLBACK_CODE,
+    code_verifier: "verifier-1",
+  });
+  const detailsCall = fetchImpl.calls.find((call) => call.url.endsWith(`/oauth/authorizations/${AUTHORIZATION_ID}`));
+  assert.equal(detailsCall.init.headers.Authorization, "Bearer access-token-2");
+  assert.equal(elements.get("decision-form").hidden, false);
+  assert.equal(elements.get("consent-root").dataset.state, "ready");
+  assert.deepEqual(navigations, []);
+  // The callback parameters are gone, the pending request is not.
+  assert.deepEqual(history.replaced, [PAGE_URL]);
+  assert.equal(storage.getItem(VERIFIER_KEY), null);
+  const rendered = [...elements.values()].map((element) => element.textContent).join("\n");
+  assert.doesNotMatch(rendered, new RegExp(CALLBACK_CODE));
+});
+
+test("a denied Google callback keeps the request and offers sign-in again", async () => {
+  const { elements, navigations, fetchImpl, history } = await runConsent({
+    pageUrl: `${PAGE_URL}&error=access_denied&error_description=User+denied`,
+    storage: makeStorage(),
+    routes: [configRoute()],
+  });
+  assert.equal(fetchImpl.calls.filter((call) => call.url.includes("/token")).length, 0);
+  assert.equal(elements.get("signin-form").hidden, false);
+  assert.equal(elements.get("decision-form").hidden, true);
+  assert.match(elements.get("consent-status").textContent, /anulowane/);
+  assert.deepEqual(history.replaced, [PAGE_URL]);
+  assert.deepEqual(navigations, []);
+});
+
+test("a malformed Google callback is rejected before any exchange", async () => {
+  const { elements, fetchImpl, history } = await runConsent({
+    pageUrl: `${PAGE_URL}&code=bad code`,
+    storage: makeStorage(),
+    routes: [configRoute()],
+  });
+  assert.equal(fetchImpl.calls.filter((call) => call.url.includes("/token")).length, 0);
+  assert.match(elements.get("consent-status").textContent, /Nieprawidłowy link logowania/);
+  assert.deepEqual(history.replaced, [PAGE_URL]);
+});
+
+test("a spent code on refresh falls back to the stored session and keeps the request", async () => {
+  const { elements, fetchImpl, history } = await runConsent({
+    pageUrl: CALLBACK_URL,
+    storage: makeStorage({
+      [SUPABASE_SESSION_KEY]: JSON.stringify(SESSION),
+      [VERIFIER_KEY]: JSON.stringify("verifier-spent"),
+    }),
+    routes: [configRoute(), tokenRoute({ status: 400, body: { error_code: "invalid_grant" } }), detailsRoute()],
+  });
+  assert.ok(fetchImpl.calls.some((call) => call.url.includes("/token?grant_type=pkce")));
+  const detailsCall = fetchImpl.calls.find((call) => call.url.endsWith(`/oauth/authorizations/${AUTHORIZATION_ID}`));
+  assert.equal(detailsCall.init.headers.Authorization, "Bearer access-token-1");
+  assert.equal(elements.get("decision-form").hidden, false);
+  assert.deepEqual(history.replaced, [PAGE_URL]);
+});
+
 test("an auto-approved consent follows only the validated server redirect", async () => {
   const { elements, navigations } = await runConsent({
     routes: [configRoute(), detailsRoute({ body: { redirect_url: APPROVED_REDIRECT } })],
@@ -369,6 +516,9 @@ test("shipped consent assets stay inert and same-origin", async () => {
   assert.match(html, /<script src="\/auth\/vendor\/supabase-js-2\.120\.1\.js"><\/script>/);
   assert.match(html, /<script type="module" src="\.\/consent\.js"><\/script>/);
   assert.doesNotMatch(html, /https?:\/\//i);
+  // The Google option lives inside the sign-in form and can never submit it.
+  assert.match(html, /<form id="signin-form"[^>]*>[\s\S]*<button id="google-signin"[^>]*type="button"/);
+  assert.match(html, /id="signin-password"/);
   const config = JSON.parse(await readFile(new URL("../public/oauth/consent/config.json", import.meta.url), "utf8"));
   assert.deepEqual(config, { supabaseUrl: "", supabaseAnonKey: "" });
 });
@@ -387,4 +537,22 @@ test("core parsing and redirect rules", () => {
   assert.equal(safeRedirectTarget("http://client.example.test/callback", null), null);
   assert.equal(safeRedirectTarget("https://client.example.test/callback", "https://other.example.test/callback"), null);
   assert.equal(safeRedirectTarget("https://client.example.test/other", "https://client.example.test/callback"), null);
+});
+
+test("callback, consent URL and authorize URL rules", () => {
+  assert.equal(parseConsentCallback(PAGE_URL), null);
+  assert.deepEqual(parseConsentCallback(`${PAGE_URL}&code=${CALLBACK_CODE}`), { kind: "code", code: CALLBACK_CODE });
+  assert.deepEqual(parseConsentCallback(`${PAGE_URL}&error=access_denied`), { kind: "error", error: "access_denied" });
+  assert.deepEqual(parseConsentCallback(`${PAGE_URL}&code=bad code`), { kind: "invalid" });
+  assert.equal(parseConsentCallback("not a url"), null);
+
+  assert.equal(consentRequestUrl(`${PAGE_URL}&code=${CALLBACK_CODE}&error=x#frag`), PAGE_URL);
+  assert.equal(consentRequestUrl("https://panel.example.test/oauth/consent/?code=abcdef123"), "https://panel.example.test/oauth/consent/");
+
+  const authorize = `${PRODUCT_SUPABASE_ORIGIN}/auth/v1/authorize?provider=google&code_challenge=x`;
+  assert.equal(safeOAuthTarget(authorize, PRODUCT_SUPABASE_ORIGIN), authorize);
+  assert.equal(safeOAuthTarget("javascript:alert(1)", PRODUCT_SUPABASE_ORIGIN), null);
+  assert.equal(safeOAuthTarget(`https://evil.example.test/auth/v1/authorize?provider=google&code_challenge=x`, PRODUCT_SUPABASE_ORIGIN), null);
+  assert.equal(safeOAuthTarget(`${PRODUCT_SUPABASE_ORIGIN}/auth/v1/authorize?provider=google`, PRODUCT_SUPABASE_ORIGIN), null);
+  assert.equal(safeOAuthTarget(authorize, null), null);
 });
