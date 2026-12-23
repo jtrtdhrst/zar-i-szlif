@@ -24,7 +24,14 @@ Date: 2026-12-23 (ZARI-722). Scope: `jtrtdhrst/zar-i-szlif`.
   the Plasmic anchor (`https://panel.zariszlif.pl/auth/?provider=google`) and
   ZARI-740 the panel host integration.
 - `app/cloudflare-worker/src/mautic.ts`: server-side Mautic contact upsert for
-  verified registrations. The dedupe search is parsed strictly: a malformed
+  verified registrations. Authentication is Mautic's native OAuth2
+  `client_credentials` grant: the worker exchanges `MAUTIC_CLIENT_ID` /
+  `MAUTIC_CLIENT_SECRET` at `POST {MAUTIC_BASE_URL}/oauth/v2/token`
+  (form-encoded) and sends the bearer token to the contact endpoints. The token
+  is reused only until shortly before its advertised expiry; a 401 drops it and
+  retries once, so an expired token cannot loop. Missing/malformed credentials
+  or token responses fail closed before any contact call. Basic authentication
+  is not used. The dedupe search is parsed strictly: a malformed
   body, a missing/ambiguous identity or a returned contact whose normalized
   e-mail differs from ours fails closed and is retried; it is never treated as
   "no contact" and never falls through to a blind create. The create response
@@ -55,9 +62,10 @@ Date: 2026-12-23 (ZARI-722). Scope: `jtrtdhrst/zar-i-szlif`.
 - `npm --prefix app run test` — all Product Web suites pass, including the new
   OAuth cases: authorize URL, PKCE state under the Product key only, callback
   exchange, missing-verifier failure, `access_denied`, malformed code.
-- `npm --prefix app/cloudflare-worker run test` — 51 tests pass, including 20
-  Mautic cases (dedupe, blind-create prevention, retry/backoff, permanent
-  denial, webhook secret and payload denials).
+- `npm --prefix app/cloudflare-worker run test` — 66 tests pass, including the
+  Mautic OAuth2 exchange/expiry/401 cases, token fail-closed cases, dedupe,
+  blind-create prevention, retry/backoff, permanent denial, webhook secret and
+  payload denials, and no credential/token leakage.
 - `npm run lint`, `npm run typecheck`, root `node --test tests/*.test.mjs`
   (111 pass) and `node scripts/ci-path-coverage.mjs` pass.
 
@@ -92,22 +100,26 @@ Supabase configuration). Owner of Mautic: the Mautic infrastructure owner.
    The worker host must be reachable from Supabase; the trigger is
    operator-owned and is not shipped applied by this repository.
 5. Cloudflare Worker secrets (never source): `MAUTIC_BASE_URL` (the existing
-   Mautic origin), `MAUTIC_USERNAME`, `MAUTIC_PASSWORD` (existing Mautic API
-   identity), `MAUTIC_WEBHOOK_SECRET`. Then set
-   `MAUTIC_ONBOARDING_ENABLED=true` in the worker vars only after a TEST
-   contact readback. The code supports the existing Basic-auth identity only.
-   Before enabling, the Mautic infrastructure owner must verify the approved
-   integration identity and whether Basic auth is supported (ZARI-747). If it
-   is not, a scoped OAuth client-credentials change plus a fresh review is
-   required; no speculative OAuth path is shipped here.
+   Mautic origin), `MAUTIC_CLIENT_ID` and `MAUTIC_CLIENT_SECRET` (one dedicated
+   Mautic OAuth2 API credential created in Mautic's API Credentials; never the
+   existing Mautic MCP identity), and `MAUTIC_WEBHOOK_SECRET`. The worker uses
+   the `client_credentials` grant against `POST {MAUTIC_BASE_URL}/oauth/v2/token`;
+   Basic authentication is not used and must not be enabled globally.
+   Keep `MAUTIC_ONBOARDING_ENABLED=false` while staging: the worker makes no
+   Mautic request and writes no outbox entry until it is exactly `true`. Set it
+   to `true` only after the secrets are configured and a TEST contact readback
+   succeeded. Outstanding live prerequisites before enabling: the dedicated
+   credential exists on the Mautic host, a real token exchange and contact
+   create/readback is verified with it, and the approved identity is recorded
+   (ZARI-747).
 
 ## Not verified
 
 - A real Google consent round trip needs an authorized test identity and the
   configured Supabase provider; none was available to this task.
-- A real Mautic contact create/readback needs the Mautic API identity; none is
-  available to this task. The upsert is proven only against a controlled HTTP
-  fixture.
+- A real Mautic token exchange and contact create/readback needs the dedicated
+  Mautic OAuth2 credential; none is available to this task. The exchange and
+  upsert are proven only against a controlled HTTP fixture.
 - Mautic's actual unique-identifier behavior for contacts (whether the live
   instance guarantees one contact per e-mail) is not verifiable from this
   checkout. No extra serialization mechanism was added: the outbox key
