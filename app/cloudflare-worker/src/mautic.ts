@@ -14,8 +14,6 @@
 //
 // MAUTIC_ONBOARDING_ENABLED=false (default): zero requests, zero writes.
 
-import type { AuthProps } from "./google-handler";
-
 export interface MauticEnv {
   MAUTIC_ONBOARDING_ENABLED?: string;
   MAUTIC_BASE_URL?: string;
@@ -295,8 +293,8 @@ async function enqueueAndAttempt(
   ctx: Pick<ExecutionContext, "waitUntil">,
   deps: { kv: KVNamespace; fetchImpl?: typeof fetch; now?: () => number },
 ): Promise<boolean> {
-  // Single choke point for both registration entry points: disabled means
-  // zero KV writes and zero Mautic requests, whatever else is configured.
+  // The only gate: disabled means zero KV writes and zero Mautic requests,
+  // whatever else is configured.
   if (!isMauticEnabled(env)) return false;
   const config = mauticConfig(env);
   if (!config) return false;
@@ -313,19 +311,6 @@ async function enqueueAndAttempt(
   return true;
 }
 
-export async function syncRegistrationToMautic(
-  user: Pick<AuthProps, "email" | "googleSub">,
-  env: MauticEnv,
-  ctx: Pick<ExecutionContext, "waitUntil">,
-  deps: { kv: KVNamespace; fetchImpl?: typeof fetch; now?: () => number },
-): Promise<void> {
-  if (!isMauticEnabled(env)) return;
-  // A verified provider subject is the registration proof; an e-mail alone
-  // could be unverified input.
-  if (!user.googleSub) return;
-  await enqueueAndAttempt(user.email, env, ctx, deps);
-}
-
 function constantTimeEqual(left: string, right: string): boolean {
   const a = new TextEncoder().encode(left);
   const b = new TextEncoder().encode(right);
@@ -339,6 +324,17 @@ function constantTimeEqual(left: string, right: string): boolean {
 
 const MAX_WEBHOOK_BODY_BYTES = 64 * 1024;
 
+interface SupabaseUserRecord {
+  email?: unknown;
+  email_confirmed_at?: unknown;
+  confirmed_at?: unknown;
+}
+
+function confirmationTime(record: SupabaseUserRecord | null | undefined): string | null {
+  const value = record?.email_confirmed_at ?? record?.confirmed_at;
+  return typeof value === "string" && value !== "" ? value : null;
+}
+
 function jsonResponse(body: unknown, status: number): Response {
   return new Response(JSON.stringify(body), {
     status,
@@ -349,8 +345,13 @@ function jsonResponse(body: unknown, status: number): Response {
 /**
  * Supabase registration webhook (`auth.users` insert/update). The caller must
  * present MAUTIC_WEBHOOK_SECRET; the payload is accepted only for a confirmed
- * e-mail on the auth.users table. Unconfirmed registrations are acknowledged
- * but not synced.
+ * e-mail on the auth.users table.
+ *
+ * Only the transition into a confirmed account is a registration signal: an
+ * INSERT that is already confirmed, or the UPDATE that first sets the
+ * confirmation (old_record unconfirmed). Supabase also emits UPDATE events on
+ * every later change (last_sign_in_at on each login, metadata, ...), which are
+ * NOT new registrations and must not enqueue again or reset a pending retry.
  */
 export async function handleMauticRegistrationWebhook(
   request: Request,
@@ -372,7 +373,8 @@ export async function handleMauticRegistrationWebhook(
     type?: unknown;
     schema?: unknown;
     table?: unknown;
-    record?: { email?: unknown; email_confirmed_at?: unknown; confirmed_at?: unknown };
+    record?: SupabaseUserRecord;
+    old_record?: SupabaseUserRecord;
   };
   try {
     payload = JSON.parse(raw);
@@ -389,9 +391,17 @@ export async function handleMauticRegistrationWebhook(
   }
   const email = normalizeEmail(payload.record?.email);
   if (!email) return jsonResponse({ ok: false }, 400);
-  const confirmed = payload.record?.email_confirmed_at ?? payload.record?.confirmed_at;
-  if (typeof confirmed !== "string" || confirmed === "") {
+  if (!confirmationTime(payload.record)) {
     return jsonResponse({ ok: true, queued: false, reason: "unconfirmed" }, 202);
+  }
+  if (type === "UPDATE") {
+    // A missing old_record is not a trusted confirmation transition.
+    if (!payload.old_record || typeof payload.old_record !== "object") {
+      return jsonResponse({ ok: false }, 400);
+    }
+    if (confirmationTime(payload.old_record)) {
+      return jsonResponse({ ok: true, queued: false, reason: "already_confirmed" }, 202);
+    }
   }
 
   const queued = await enqueueAndAttempt(email, env, ctx, deps);

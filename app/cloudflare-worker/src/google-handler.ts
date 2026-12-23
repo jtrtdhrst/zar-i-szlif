@@ -31,7 +31,6 @@ import { createPanelHandler, resolvePanelSession } from "./panel-handler";
 import { syncContactToSender, type SenderEnv } from "./sender";
 import {
   handleMauticRegistrationWebhook,
-  syncRegistrationToMautic,
 } from "./mautic";
 
 export interface AuthProps {
@@ -558,7 +557,6 @@ async function handleCallback(request: Request, env: GoogleAuthHandlerEnv, ctx: 
     });
 
     syncContactToSender(props, env, ctx);
-    await syncRegistrationToMautic(props, env, ctx, { kv: env.OAUTH_KV, fetchImpl: fetch });
 
     const headers = new Headers({ location: redirectTo });
     if (clearSessionCookie) {

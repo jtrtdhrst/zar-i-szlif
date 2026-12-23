@@ -8,7 +8,6 @@ import {
   maskEmail,
   mauticContactKey,
   normalizeEmail,
-  syncRegistrationToMautic,
   upsertMauticContact,
   type MauticEnv,
 } from "./mautic";
@@ -212,35 +211,6 @@ describe("mautic outbox", () => {
   });
 });
 
-describe("mautic registration entry points", () => {
-  it("does not touch KV while the integration is disabled", async () => {
-    const kv = fakeKv();
-    const ctx = fakeCtx();
-    await syncRegistrationToMautic({ email: "user@example.com", googleSub: "sub-1" }, { ...ENV, MAUTIC_ONBOARDING_ENABLED: "false" }, ctx, { kv });
-    expect(kv.store.size).toBe(0);
-    expect(ctx.pending).toHaveLength(0);
-  });
-
-  it("requires a verified provider subject before syncing", async () => {
-    const kv = fakeKv();
-    const ctx = fakeCtx();
-    await syncRegistrationToMautic({ email: "user@example.com", googleSub: "" }, ENV, ctx, { kv });
-    expect(kv.store.size).toBe(0);
-  });
-
-  it("enqueues and promptly upserts a verified registration", async () => {
-    const kv = fakeKv();
-    const ctx = fakeCtx();
-    const fetchImpl = fakeFetch(({ url }) =>
-      url.includes("/api/contacts?") ? json({ total: "0", contacts: {} }) : json({ contact: { id: 1 } }, 201),
-    );
-    await syncRegistrationToMautic({ email: "User@Example.com", googleSub: "sub-1" }, ENV, ctx, { kv, fetchImpl, now: () => NOW });
-    await settle(ctx);
-    expect(fetchImpl.calls.some((call) => call.url.includes("search=email:user%40example.com"))).toBe(true);
-    expect(kv.store.size).toBe(0);
-  });
-});
-
 describe("mautic registration webhook", () => {
   const confirmed = {
     type: "INSERT",
@@ -310,6 +280,85 @@ describe("mautic registration webhook", () => {
     await settle(ctx);
     expect(kv.store.size).toBe(0);
     expect(fetchImpl.calls).toHaveLength(2);
+  });
+
+  it("queues the first confirmation of an unconfirmed account", async () => {
+    const kv = fakeKv();
+    const ctx = fakeCtx();
+    const fetchImpl = fakeFetch(({ url }) =>
+      url.includes("/api/contacts?") ? json({ total: "0", contacts: {} }) : json({ contact: { id: 1 } }, 201),
+    );
+    const firstConfirmation = {
+      ...confirmed,
+      type: "UPDATE",
+      old_record: { email: "user@example.com", email_confirmed_at: null },
+    };
+    const response = await handleMauticRegistrationWebhook(request(firstConfirmation), ENV, ctx, { kv, fetchImpl, now: () => NOW });
+    expect(await response.json()).toMatchObject({ ok: true, queued: true });
+    await settle(ctx);
+    expect(kv.store.size).toBe(0);
+  });
+
+  it("does not sync a repeated update from an existing, already-confirmed login", async () => {
+    const kv = fakeKv();
+    const ctx = fakeCtx();
+    const fetchImpl = fakeFetch(() => json({}, 500));
+    // Supabase emits this on every sign-in (last_sign_in_at), metadata edit, …
+    const existingLogin = {
+      ...confirmed,
+      type: "UPDATE",
+      record: { email: "user@example.com", email_confirmed_at: "2026-12-20T00:00:00Z" },
+      old_record: { email: "user@example.com", email_confirmed_at: "2026-12-20T00:00:00Z" },
+    };
+    const response = await handleMauticRegistrationWebhook(request(existingLogin), ENV, ctx, { kv, fetchImpl, now: () => NOW });
+    expect(response.status).toBe(202);
+    expect(await response.json()).toMatchObject({ ok: true, queued: false, reason: "already_confirmed" });
+    expect(kv.store.size).toBe(0);
+    expect(ctx.pending).toHaveLength(0);
+    expect(fetchImpl.calls).toHaveLength(0);
+  });
+
+  it("rejects an update without trusted old_record data", async () => {
+    const kv = fakeKv();
+    const withoutOld: Record<string, unknown> = { ...confirmed, type: "UPDATE" };
+    const response = await handleMauticRegistrationWebhook(request(withoutOld), ENV, fakeCtx(), { kv });
+    expect(response.status).toBe(400);
+    expect(kv.store.size).toBe(0);
+  });
+
+  it("preserves the retry of the original registration across repeated updates", async () => {
+    const kv = fakeKv();
+    let clock = NOW;
+    let mauticUp = false;
+    const fetchImpl = fakeFetch(({ url }) => {
+      if (url.includes("/api/contacts?")) return mauticUp ? json({ total: "0", contacts: {} }) : json({}, 503);
+      return json({ contact: { id: 1 } }, 201);
+    });
+    const firstConfirmation = {
+      ...confirmed,
+      type: "UPDATE",
+      old_record: { email: "user@example.com", email_confirmed_at: null },
+    };
+    const firstCtx = fakeCtx();
+    await handleMauticRegistrationWebhook(request(firstConfirmation), ENV, firstCtx, { kv, fetchImpl, now: () => clock });
+    await settle(firstCtx);
+    const key = [...kv.store.keys()][0];
+    const pending = JSON.parse(kv.store.get(key) ?? "{}");
+    expect(pending.attempts).toBe(1);
+    expect(pending.nextAttemptAt).toBe(clock + 60_000);
+
+    // A later repeated update must neither reset nor drop the pending retry.
+    const repeatCtx = fakeCtx();
+    const repeated = { ...firstConfirmation, old_record: { email: "user@example.com", email_confirmed_at: "2026-12-23T00:00:00Z" } };
+    await handleMauticRegistrationWebhook(request(repeated), ENV, repeatCtx, { kv, fetchImpl, now: () => clock });
+    await settle(repeatCtx);
+    expect(JSON.parse(kv.store.get(key) ?? "{}")).toEqual(pending);
+
+    mauticUp = true;
+    clock = pending.nextAttemptAt;
+    const drained = await drainMauticOutbox({ kv, env: ENV, fetchImpl, now: () => clock });
+    expect(drained.succeeded).toBe(1);
+    expect(kv.store.size).toBe(0);
   });
 
   it("stays inert for a confirmed, authenticated webhook while disabled", async () => {
