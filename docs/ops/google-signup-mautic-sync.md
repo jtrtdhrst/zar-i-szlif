@@ -69,8 +69,11 @@ Supabase configuration). Owner of Mautic: the Mautic infrastructure owner.
 
 1. Google Cloud Console → APIs & Services → Credentials → OAuth client
    ("Web application"):
-   - Authorized redirect URI (exact):
+   - Authorized redirect URI (exact, owner-selected in ZARI-741):
+     `https://panel.zariszlif.pl/auth/v1/callback` — the Product Web nginx
+     route proxies it unchanged to the GoTrue callback
      `https://supabase-staging.51.89.174.58.sslip.io/auth/v1/callback`
+     (see `docs/ops/product-auth-callback.md`).
    - Authorized JavaScript origin: none for this redirect flow. Add
      `https://panel.zariszlif.pl` only if a Google popup/One Tap flow is
      introduced later.
@@ -92,7 +95,11 @@ Supabase configuration). Owner of Mautic: the Mautic infrastructure owner.
    Mautic origin), `MAUTIC_USERNAME`, `MAUTIC_PASSWORD` (existing Mautic API
    identity), `MAUTIC_WEBHOOK_SECRET`. Then set
    `MAUTIC_ONBOARDING_ENABLED=true` in the worker vars only after a TEST
-   contact readback.
+   contact readback. The code supports the existing Basic-auth identity only.
+   Before enabling, the Mautic infrastructure owner must verify the approved
+   integration identity and whether Basic auth is supported (ZARI-747). If it
+   is not, a scoped OAuth client-credentials change plus a fresh review is
+   required; no speculative OAuth path is shipped here.
 
 ## Not verified
 

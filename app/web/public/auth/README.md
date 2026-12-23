@@ -79,9 +79,11 @@ Supabase/Auth configuration owner):
 - Supabase Dashboard → Authentication → Providers → Google: enabled with the
   Google OAuth client ID and secret.
 - The Google OAuth client (Google Cloud Console, type "Web application") must
-  list the Supabase callback as an authorized redirect URI:
-  `<PRODUCT_SUPABASE_ORIGIN>/auth/v1/callback`, i.e.
-  `https://supabase-staging.51.89.174.58.sslip.io/auth/v1/callback`.
+  list the owner-selected panel callback as an authorized redirect URI:
+  `https://panel.zariszlif.pl/auth/v1/callback`. The Product Web nginx route
+  proxies it unchanged to the GoTrue callback
+  `<PRODUCT_SUPABASE_ORIGIN>/auth/v1/callback` (see
+  `docs/ops/product-auth-callback.md`).
 - Supabase Dashboard → Authentication → URL Configuration: the Site URL and the
   redirect allowlist must include the panel's `/auth/` page
   (`https://panel.zariszlif.pl/auth/` in production).
