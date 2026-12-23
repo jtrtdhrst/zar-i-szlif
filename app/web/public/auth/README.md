@@ -58,3 +58,34 @@ Product key, never another project's or the panel OAuth session.
 
 Draft uploads, passwords and tokens are never rendered; the page shows the
 signed-in e-mail only.
+
+## Google sign-in (`signInWithOAuth`)
+
+The page starts Google sign-in with `client.auth.signInWithOAuth({ provider:
+"google", options: { redirectTo: <canonical /auth/>, skipBrowserRedirect: true } })`
+and then navigates to the returned Supabase `/auth/v1/authorize` URL itself.
+`createProductAuthClient` pins `flowType: "pkce"` and `detectSessionInUrl:
+false`, so the return redirect is completed by the page through
+`parseOAuthCallback` (bounded `?code=` / `?error=` parsing) and
+`exchangeCodeForSession`, and the spent parameters are removed from the URL with
+`history.replaceState`. An `access_denied` redirect shows a cancellation
+message; a malformed code is rejected before any token request. Google is not a
+separate account system: Supabase Auth links it to the same `auth.users` row by
+verified e-mail.
+
+Required configuration lives outside this repository (owner: the Product
+Supabase/Auth configuration owner):
+
+- Supabase Dashboard → Authentication → Providers → Google: enabled with the
+  Google OAuth client ID and secret.
+- The Google OAuth client (Google Cloud Console, type "Web application") must
+  list the Supabase callback as an authorized redirect URI:
+  `<PRODUCT_SUPABASE_ORIGIN>/auth/v1/callback`, i.e.
+  `https://supabase-staging.51.89.174.58.sslip.io/auth/v1/callback`.
+- Supabase Dashboard → Authentication → URL Configuration: the Site URL and the
+  redirect allowlist must include the panel's `/auth/` page
+  (`https://panel.zariszlif.pl/auth/` in production).
+
+No Google or Supabase secret is stored in this repository or served to the
+browser: the page only uses the public URL and publishable key from
+`config.json`.

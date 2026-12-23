@@ -173,6 +173,10 @@ export function createProductAuthClient({ sdk, config, storage, fetchImpl }) {
       persistSession: true,
       autoRefreshToken: false,
       detectSessionInUrl: false,
+      // The sign-in page completes the OAuth redirect itself through
+      // parseOAuthCallback + exchangeCodeForSession, so the flow must be PKCE
+      // (a `?code=` callback), never the SDK default implicit `#access_token`.
+      flowType: "pkce",
     },
   };
   if (typeof fetchImpl === "function") options.global = { fetch: fetchImpl };
@@ -220,4 +224,32 @@ export async function signOutProduct(client, storage) {
     clearProductSession(storage);
   }
   return { error };
+}
+
+// Supabase Auth appends `?code=…` to the redirect URL after a successful
+// OAuth sign-in and `?error=…&error_description=…` after a rejection. The code
+// is opaque and short-lived; it is bounded and charset-checked before it is
+// handed to the SDK. Returns null when the URL carries no OAuth callback at
+// all, so a plain page load is never mistaken for one.
+const OAUTH_CODE_PATTERN = /^[A-Za-z0-9._~-]{8,512}$/;
+
+export function parseOAuthCallback(pageUrl) {
+  let url;
+  try {
+    url = pageUrl instanceof URL ? pageUrl : new URL(String(pageUrl));
+  } catch {
+    return null;
+  }
+  const params = url.searchParams;
+  const error = params.get("error");
+  if (error) {
+    return {
+      kind: "error",
+      error: error.slice(0, 64),
+      errorDescription: (params.get("error_description") ?? "").slice(0, 200),
+    };
+  }
+  const code = params.get("code");
+  if (!code) return null;
+  return OAUTH_CODE_PATTERN.test(code) ? { kind: "code", code } : { kind: "invalid" };
 }
