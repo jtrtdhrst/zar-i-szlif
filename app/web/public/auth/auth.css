@@ -125,6 +125,28 @@ body {
   color: var(--auth-ink);
 }
 
+.auth-button-google {
+  background: var(--auth-surface);
+  border-color: var(--auth-line);
+  color: var(--auth-ink);
+}
+
+.auth-divider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 6px 0;
+  color: var(--auth-muted);
+  font-size: 13px;
+}
+
+.auth-divider::before,
+.auth-divider::after {
+  content: "";
+  flex: 1;
+  border-top: 1px solid var(--auth-line);
+}
+
 .auth-session p {
   margin: 0 0 12px;
 }

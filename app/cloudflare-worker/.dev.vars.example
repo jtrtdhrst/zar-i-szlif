@@ -1,4 +1,18 @@
 # Cloudflare Worker secrets — wrangler secret put <NAME>
+# Sender.net (dormant onboarding e-mail integration; see src/sender.ts)
 # SENDER_API_TOKEN: Sender.net API access token (scope: subscribers:write, groups:write)
+# SENDER_ONBOARDING_ENABLED / SENDER_ONBOARDING_GROUP live in wrangler vars.
+#
+# Mautic contact upsert (dormant; see src/mautic.ts). Contact creation is not
+# marketing consent: no segment, tag or e-mail is ever written.
+# MAUTIC_ONBOARDING_ENABLED lives in wrangler vars and must be exactly "true".
+# MAUTIC_BASE_URL: public Mautic origin, e.g. https://mautic.example (no /api).
+# MAUTIC_USERNAME / MAUTIC_PASSWORD: existing Mautic API identity (Basic auth).
+# MAUTIC_WEBHOOK_SECRET: shared secret Supabase sends to /api/registration/mautic
+# in the x-mautic-webhook-secret header.
 # Never commit real values. Copy to .dev.vars and fill locally.
 SENDER_API_TOKEN=
+MAUTIC_BASE_URL=
+MAUTIC_USERNAME=
+MAUTIC_PASSWORD=
+MAUTIC_WEBHOOK_SECRET=

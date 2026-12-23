@@ -20,6 +20,7 @@ import {
   parsePublishableKey,
   parseStoredSession,
   parseSupabaseOrigin,
+  parseOAuthCallback,
   readProductSession,
   signOutProduct,
 } from "../public/auth/session.js";
@@ -36,6 +37,7 @@ function loadSdk() {
     setTimeout,
     clearTimeout,
     URL,
+    URLSearchParams,
     Headers,
     Request,
     Response,
@@ -45,6 +47,8 @@ function loadSdk() {
     structuredClone,
     Blob,
     FormData,
+    btoa,
+    atob,
     crypto: globalThis.crypto,
   };
   if (typeof WebSocket !== "undefined") sandbox.WebSocket = WebSocket;
@@ -145,8 +149,9 @@ function authHandler(options = {}) {
     failSignIn = null,
     failRefresh = null,
     failSignOut = null,
+    failExchange = null,
   } = options;
-  return ({ url, method }) => {
+  return ({ url, method, body }) => {
     if (url.endsWith("/auth/config.json")) return jsonResponse(config);
     if (url.includes("/auth/v1/token") && url.includes("grant_type=password")) {
       if (failSignIn) return failSignIn;
@@ -163,6 +168,21 @@ function authHandler(options = {}) {
       return jsonResponse({
         access_token: ACCESS_TOKEN,
         refresh_token: "refresh-3",
+        expires_in: 3600,
+        token_type: "bearer",
+        user: { id: "user-1", email: "user@example.test" },
+      });
+    }
+    if (url.includes("/auth/v1/token") && url.includes("grant_type=pkce")) {
+      // The SDK posts the stored PKCE verifier; without it Supabase rejects.
+      const parsed = JSON.parse(body || "{}");
+      if (!parsed.code_verifier) {
+        return apiError({ error: "invalid_grant", description: "code verifier not found", code: "pkce_verifier_missing" });
+      }
+      if (failExchange) return failExchange;
+      return jsonResponse({
+        access_token: ACCESS_TOKEN,
+        refresh_token: "refresh-2",
         expires_in: 3600,
         token_type: "bearer",
         user: { id: "user-1", email: "user@example.test" },
@@ -409,6 +429,7 @@ function fakeDocument() {
     "signin-password",
     "signin-submit",
     "signin-error",
+    "google-signin",
     "session-view",
     "session-email",
     "signout-button",
@@ -482,6 +503,253 @@ test("mountAuthPage shows a generic error and clears the password on failed sign
   assert.equal(document.elements.get("signin-error").textContent, AUTH_MESSAGES.invalidCredentials);
   assert.equal(document.elements.get("session-view").hidden, true);
   assert.equal(storage.getItem(SUPABASE_SESSION_KEY), null);
+});
+
+test("parseOAuthCallback accepts only bounded OAuth redirect parameters", () => {
+  assert.equal(parseOAuthCallback(new URL("https://panel.example.test/auth/")), null);
+  assert.equal(parseOAuthCallback("not a url"), null);
+  assert.deepEqual(parseOAuthCallback(new URL("https://panel.example.test/auth/?code=abcd1234-efgh")), {
+    kind: "code",
+    code: "abcd1234-efgh",
+  });
+  const error = parseOAuthCallback(
+    new URL("https://panel.example.test/auth/?error=access_denied&error_description=User%20denied"),
+  );
+  assert.equal(error.kind, "error");
+  assert.equal(error.error, "access_denied");
+  assert.equal(error.errorDescription, "User denied");
+  assert.deepEqual(parseOAuthCallback(new URL("https://panel.example.test/auth/?code=x")), { kind: "invalid" });
+  assert.deepEqual(parseOAuthCallback(new URL("https://panel.example.test/auth/?code=bad%20code")), { kind: "invalid" });
+  // Error takes precedence over an accompanying code, and values are bounded.
+  const both = parseOAuthCallback(new URL(`https://panel.example.test/auth/?error=server_error&code=abcd1234&error_description=${"x".repeat(500)}`));
+  assert.equal(both.kind, "error");
+  assert.equal(both.errorDescription.length, 200);
+});
+
+// ---- Google OAuth through the sign-in page ----------------------------------
+
+const GOOGLE_REDIRECT = "https://panel.example.test/auth/";
+
+async function seedPkce(storage, fetchImpl) {
+  const { client } = makeClient({ storage, fetchImpl });
+  await client.auth.signInWithOAuth({
+    provider: "google",
+    options: { redirectTo: GOOGLE_REDIRECT, skipBrowserRedirect: true },
+  });
+}
+
+test("Google sign-in redirects to Supabase authorize with the canonical auth page", async () => {
+  const document = fakeDocument();
+  const storage = memoryStorage();
+  const fetchImpl = fakeFetch(authHandler());
+  const assigned = [];
+  const location = { assign: (url) => assigned.push(url) };
+  await mountAuthPage({ document, pageUrl: PAGE_URL, sdk, storage, fetchImpl, location, now: () => NOW_MS });
+
+  await document.elements.get("google-signin").dispatch("click");
+
+  assert.equal(assigned.length, 1);
+  const url = new URL(assigned[0]);
+  assert.equal(url.origin, SUPABASE_URL);
+  assert.equal(url.pathname, "/auth/v1/authorize");
+  assert.equal(url.searchParams.get("provider"), "google");
+  assert.equal(url.searchParams.get("redirect_to"), GOOGLE_REDIRECT);
+  // PKCE state lives only under the Product session namespace, never another key.
+  const keys = [...storage.data.keys()];
+  assert.ok(keys.length > 0);
+  assert.ok(keys.every((key) => key.startsWith(SUPABASE_SESSION_KEY)));
+  assert.ok(keys.some((key) => key.includes("code-verifier")));
+});
+
+test("OAuth callback exchanges the code, stores the session and cleans the URL", async () => {
+  const storage = memoryStorage();
+  const fetchImpl = fakeFetch(authHandler());
+  await seedPkce(storage, fetchImpl);
+
+  const document = fakeDocument();
+  const historyCalls = [];
+  const history = { replaceState: (...args) => historyCalls.push(args) };
+  const callbackUrl = new URL(`${GOOGLE_REDIRECT}?code=abcd1234-efgh-5678`);
+  const client = await mountAuthPage({
+    document,
+    pageUrl: callbackUrl,
+    sdk,
+    storage,
+    fetchImpl,
+    history,
+    now: () => NOW_MS,
+  });
+
+  assert.equal(document.elements.get("session-view").hidden, false);
+  assert.equal(document.elements.get("session-email").textContent, "user@example.test");
+  assert.ok(storage.getItem(SUPABASE_SESSION_KEY));
+  assert.equal(historyCalls.length, 1);
+  assert.equal(historyCalls[0][2], GOOGLE_REDIRECT);
+});
+
+test("OAuth callback without a stored verifier fails closed and keeps the signed-out form", async () => {
+  const document = fakeDocument();
+  const storage = memoryStorage();
+  const fetchImpl = fakeFetch(authHandler());
+  await mountAuthPage({
+    document,
+    pageUrl: new URL(`${GOOGLE_REDIRECT}?code=abcd1234-efgh-5678`),
+    sdk,
+    storage,
+    fetchImpl,
+    now: () => NOW_MS,
+  });
+
+  assert.equal(storage.getItem(SUPABASE_SESSION_KEY), null);
+  assert.equal(document.elements.get("session-view").hidden, true);
+  assert.equal(document.elements.get("signin-form").hidden, false);
+  assert.equal(document.elements.get("signin-error").textContent, AUTH_MESSAGES.generic);
+});
+
+test("OAuth error redirect shows a cancellation message and never calls the token endpoint", async () => {
+  const document = fakeDocument();
+  const fetchImpl = fakeFetch(authHandler());
+  await mountAuthPage({
+    document,
+    pageUrl: new URL(`${GOOGLE_REDIRECT}?error=access_denied&error_description=User%20denied`),
+    sdk,
+    storage: memoryStorage(),
+    fetchImpl,
+    now: () => NOW_MS,
+  });
+
+  assert.equal(document.elements.get("signin-error").textContent, AUTH_MESSAGES.googleDenied);
+  assert.ok(!fetchImpl.calls.some((call) => call.url.includes("/auth/v1/token")));
+});
+
+test("malformed OAuth code is rejected before any token exchange", async () => {
+  const document = fakeDocument();
+  const fetchImpl = fakeFetch(authHandler());
+  await mountAuthPage({
+    document,
+    pageUrl: new URL(`${GOOGLE_REDIRECT}?code=x`),
+    sdk,
+    storage: memoryStorage(),
+    fetchImpl,
+    now: () => NOW_MS,
+  });
+
+  assert.equal(document.elements.get("signin-error").textContent, AUTH_MESSAGES.googleInvalid);
+  assert.ok(!fetchImpl.calls.some((call) => call.url.includes("/auth/v1/token")));
+});
+
+// ---- fixed Plasmic Google entry and safe return ------------------------------
+
+function fakeLocation() {
+  const assigned = [];
+  const replaced = [];
+  return { assigned, replaced, assign: (url) => assigned.push(url), replace: (url) => replaced.push(url) };
+}
+
+test("the fixed /auth/?provider=google entry starts Google once after the session check", async () => {
+  const document = fakeDocument();
+  const location = fakeLocation();
+  const fetchImpl = fakeFetch(authHandler());
+  await mountAuthPage({
+    document,
+    pageUrl: new URL(`${GOOGLE_REDIRECT}?provider=google`),
+    sdk,
+    storage: memoryStorage(),
+    fetchImpl,
+    location,
+    now: () => NOW_MS,
+  });
+  assert.equal(location.assigned.length, 1);
+  const url = new URL(location.assigned[0]);
+  assert.equal(url.pathname, "/auth/v1/authorize");
+  assert.equal(url.searchParams.get("provider"), "google");
+  assert.equal(url.searchParams.get("redirect_to"), GOOGLE_REDIRECT);
+});
+
+test("the entry does not start for another provider value", async () => {
+  for (const query of ["provider=github", "provider=GOOGLE", "provider=", "provider=google%20", ""]) {
+    const location = fakeLocation();
+    await mountAuthPage({
+      document: fakeDocument(),
+      pageUrl: new URL(`${GOOGLE_REDIRECT}?${query}`),
+      sdk,
+      storage: memoryStorage(),
+      fetchImpl: fakeFetch(authHandler()),
+      location,
+      now: () => NOW_MS,
+    });
+    assert.equal(location.assigned.length, 0, query);
+  }
+});
+
+test("the entry does not loop for an existing session", async () => {
+  const document = fakeDocument();
+  const location = fakeLocation();
+  const storage = memoryStorage({ [SUPABASE_SESSION_KEY]: sessionJson() });
+  await mountAuthPage({
+    document,
+    pageUrl: new URL(`${GOOGLE_REDIRECT}?provider=google`),
+    sdk,
+    storage,
+    fetchImpl: fakeFetch(authHandler()),
+    location,
+    now: () => NOW_MS,
+  });
+  assert.equal(location.assigned.length, 0);
+  assert.equal(document.elements.get("session-view").hidden, false);
+});
+
+test("the entry does not loop after an OAuth error redirect", async () => {
+  const location = fakeLocation();
+  await mountAuthPage({
+    document: fakeDocument(),
+    pageUrl: new URL(`${GOOGLE_REDIRECT}?provider=google&error=access_denied`),
+    sdk,
+    storage: memoryStorage(),
+    fetchImpl: fakeFetch(authHandler()),
+    location,
+    now: () => NOW_MS,
+  });
+  assert.equal(location.assigned.length, 0);
+  assert.equal(location.replaced.length, 0);
+});
+
+test("a successful exchange returns to / and ignores an untrusted redirect parameter", async () => {
+  const storage = memoryStorage();
+  const fetchImpl = fakeFetch(authHandler());
+  await seedPkce(storage, fetchImpl);
+
+  const document = fakeDocument();
+  const location = fakeLocation();
+  const history = { replaceState: () => {} };
+  await mountAuthPage({
+    document,
+    pageUrl: new URL(`${GOOGLE_REDIRECT}?code=abcd1234-efgh-5678&redirect_to=https%3A%2F%2Fevil.example%2F`),
+    sdk,
+    storage,
+    fetchImpl,
+    location,
+    history,
+    now: () => NOW_MS,
+  });
+  assert.deepEqual(location.replaced, ["/"]);
+  assert.equal(document.elements.get("session-view").hidden, false);
+});
+
+test("a rejected exchange stays on the page and never returns to /", async () => {
+  const document = fakeDocument();
+  const location = fakeLocation();
+  await mountAuthPage({
+    document,
+    pageUrl: new URL(`${GOOGLE_REDIRECT}?code=abcd1234-efgh-5678`),
+    sdk,
+    storage: memoryStorage(),
+    fetchImpl: fakeFetch(authHandler()),
+    location,
+    now: () => NOW_MS,
+  });
+  assert.deepEqual(location.replaced, []);
+  assert.equal(document.elements.get("session-view").hidden, true);
 });
 
 test("authErrorMessage maps SDK errors without echoing their text", () => {
