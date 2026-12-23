@@ -426,6 +426,112 @@ test("OAuth tokens are bound to an approved client and this exact resource", asy
   );
 });
 
+test("a Google-backed client follows one discovery chain to the enforced resource", async () => {
+  // The client learns the metadata URL from the 401, then the resource and the
+  // authorization server from the document. The advertised resource must be
+  // exactly the audience the verifier enforces, including a deployment
+  // override, or a correctly consented token is rejected.
+  const audience = "https://mcp.zariszlif.pl/product";
+  await withApp(
+    () => ({ body: [] }),
+    async ({ origin }) => {
+      const unauthorized = await mcpPost(origin, initializeBody);
+      assert.equal(unauthorized.status, 401);
+      const challenge = unauthorized.headers.get("www-authenticate") ?? "";
+      assert.equal(
+        challenge,
+        'Bearer resource_metadata="https://mcp.zariszlif.pl/.well-known/oauth-protected-resource"',
+      );
+
+      // Follow the challenge by path on the local test origin: the public
+      // origin in the header is deployment configuration, not this listener.
+      const metadataPath = new URL(/resource_metadata="([^"]+)"/.exec(challenge)?.[1] ?? "").pathname;
+      const metadata = (await (await fetch(`${origin}${metadataPath}`)).json()) as {
+        resource: string;
+        authorization_servers: string[];
+      };
+      assert.equal(metadata.resource, audience);
+      assert.deepEqual(metadata.authorization_servers, ["https://supabase-staging.example.test/auth/v1"]);
+
+      const bound = signToken(
+        validClaims({ client_id: "approved-oauth-client", aud: ["authenticated", audience] }),
+      );
+      assert.equal((await mcpPost(origin, initializeBody, bound)).status, 200);
+
+      const otherResource = signToken(
+        validClaims({
+          client_id: "approved-oauth-client",
+          aud: ["authenticated", "https://mcp.zariszlif.pl/mcp"],
+        }),
+      );
+      assert.equal((await mcpPost(origin, initializeBody, otherResource)).status, 401);
+    },
+    { resourceAudience: audience },
+  );
+});
+
+test("the same user reaches the same task surface with a Google session or an OAuth token", async () => {
+  const taskRow = {
+    id: "a1b2c3d4-0000-4000-8000-000000000001",
+    title: "Kupić latarkę",
+    description: "Prywatny opis",
+    status: "open",
+    due_at: null,
+    version: 1,
+    created_at: "2026-12-20T10:00:00+00:00",
+    updated_at: "2026-12-20T10:00:00+00:00",
+    archived_at: null,
+    owner_id: TEST_USER_ID,
+    idempotency_key: "secret-key-123",
+  };
+  await withApp(
+    () => ({ body: [taskRow], headers: { "content-range": "0-0/1" } }),
+    async ({ origin, calls }) => {
+      const googleSession = signToken(
+        validClaims({ app_metadata: { provider: "google", providers: ["google"] } }),
+      );
+      const oauthToken = signToken(
+        validClaims({
+          client_id: "approved-oauth-client",
+          aud: ["authenticated", config.resourceAudience],
+        }),
+      );
+
+      const bodies: string[] = [];
+      for (const token of [googleSession, oauthToken]) {
+        const response = await mcpPost(
+          origin,
+          {
+            jsonrpc: "2.0",
+            id: 2,
+            method: "tools/call",
+            params: { name: "list_tasks", arguments: {} },
+          },
+          token,
+        );
+        assert.equal(response.status, 200);
+        bodies.push(JSON.stringify(await response.json()));
+      }
+
+      // Both representations carry the same safe DTO: identity comes from the
+      // bearer, never from a tool argument, and no owner or idempotency key leaks.
+      for (const body of bodies) {
+        assert.match(body, /Kupić latarkę/);
+        assert.equal(body.includes(TEST_USER_ID), false);
+        assert.equal(body.includes("secret-key-123"), false);
+      }
+
+      const taskCalls = calls.filter((call) => call.url.includes("/rest/v1/personal_tasks"));
+      assert.equal(taskCalls.length, 2);
+      assert.equal(new URL(taskCalls[0]!.url).pathname, new URL(taskCalls[1]!.url).pathname);
+      assert.equal(new URL(taskCalls[0]!.url).search.includes("owner"), false);
+      const authorizations = taskCalls.map((call) => new Headers(call.init.headers).get("authorization"));
+      assert.equal(authorizations[0], `Bearer ${googleSession}`);
+      assert.equal(authorizations[1], `Bearer ${oauthToken}`);
+    },
+  );
+});
+
 test("GET and DELETE on /mcp are 405 and no other route is exposed", async () => {
   await withApp(
     () => ({ body: [] }),

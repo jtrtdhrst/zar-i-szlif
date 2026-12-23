@@ -232,6 +232,34 @@ tokens and current sessions stay valid). The gateway exposes only
 `/auth/v1/oauth/authorizations/**` stays behind the publishable key plus the user session,
 and nothing else is opened.
 
+### Google-backed user authorization
+
+Google sign-in is a Supabase GoTrue provider sign-in, not a second identity system: the
+user who signs in with Google at Product Web gets an ordinary first-party Supabase session.
+Those tokens carry provider metadata (`app_metadata.provider = "google"`) but no
+`client_id`, so this service treats them exactly like password or OTP sessions on both
+`/mcp` and `/api/tasks`, under either HS256 or ES256 (`test/auth.test.ts` pins the shape).
+Provider metadata is never client identity.
+
+For an MCP client the browser flow does not involve this origin: the client follows the
+`401` challenge to the protected-resource metadata, discovers Supabase Auth as the
+authorization server, and opens its authorization endpoint. Sign-in (including Google) and
+consent happen on Product Web's consent page, which returns the authorization code to the
+client's own redirect URI. There is therefore no login entry, Google callback or token
+route at the MCP origin, and this service never sees or places a token in a URL. After
+consent the client exchanges the code (PKCE) with Supabase Auth and sends the resulting
+token to `/mcp`; it carries `client_id` and is accepted only for an approved client bound
+to the exact resource audience above. Its `sub` is the same Supabase user as the Product
+Web session, so RLS and team enrollment see one identity.
+
+Verified in this repository with isolated fixtures: discovery metadata and challenge
+consistency, first-party Google session acceptance (HS256/ES256), approved-client OAuth
+acceptance with same-user continuity, and denial of foreign clients and wrong resources.
+**Live Google consent and a genuine PKCE exchange are NOT_VERIFIED**: they need the
+Google-enabled consent page and the shared Supabase Auth/MCP OAuth configuration, which
+are owned by separate tasks. As of 2026-12-23 the Supabase authorization-server discovery
+endpoints answer `401` without an API key, so no live exchange was attempted.
+
 ### Issuer cutover overlap
 
 Pinning the new issuer would otherwise reject every already-issued first-party token
