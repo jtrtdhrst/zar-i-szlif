@@ -301,21 +301,34 @@ interface MauticContactPayload {
 /** Normalized e-mail from a Mautic contact payload in any documented shape. */
 function contactEmail(contact: MauticContactPayload | null | undefined): string | null {
   if (!contact || typeof contact !== "object") return null;
-  if (typeof contact.email === "string") return normalizeEmail(contact.email);
+  const raw: unknown[] = [];
+  // Mautic 7 returns fields.all as an alias-keyed object; older payloads use
+  // an alias/value array or a top-level e-mail. Any conflicting or malformed
+  // e-mail field fails closed instead of guessing.
+  if (contact.email !== undefined && contact.email !== null) raw.push(contact.email);
   const fields = contact.fields;
   if (fields && typeof fields === "object") {
     const all = (fields as { all?: unknown }).all;
     if (Array.isArray(all)) {
       for (const field of all) {
         if (field && typeof field === "object" && (field as { alias?: unknown }).alias === "email") {
-          return normalizeEmail((field as { value?: unknown }).value);
+          raw.push((field as { value?: unknown }).value);
         }
       }
+    } else if (all && typeof all === "object") {
+      if (Object.prototype.hasOwnProperty.call(all, "email")) raw.push((all as { email?: unknown }).email);
+    } else if (all !== undefined && all !== null) {
+      return null;
     }
     const direct = (fields as { email?: unknown }).email;
-    if (typeof direct === "string") return normalizeEmail(direct);
+    if (direct !== undefined && direct !== null) raw.push(direct);
   }
-  return null;
+  if (raw.length === 0) return null;
+  const normalized = raw.map((value) => normalizeEmail(value));
+  if (normalized.some((value) => value === null)) return null;
+  const unique = new Set(normalized);
+  if (unique.size !== 1) return null;
+  return normalized[0] ?? null;
 }
 
 type ContactSearch =

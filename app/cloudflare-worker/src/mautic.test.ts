@@ -262,6 +262,119 @@ describe("mautic contact upsert", () => {
   });
 });
 
+describe("mautic 7 keyed fields.all payloads", () => {
+  const liveSearch = (email: string) =>
+    json({
+      total: "1",
+      contacts: {
+        "6": {
+          id: 6,
+          fields: { all: { email }, core: { email } },
+        },
+      },
+    });
+  const liveCreate = (email: string) =>
+    json({ contact: { id: 6, fields: { all: { email }, core: { email } } } }, 201);
+
+  it("confirms an existing contact from the live keyed search shape and deletes the outbox key", async () => {
+    const kv = fakeKv();
+    await enqueueMauticContact(kv, "User@Example.com ", () => NOW);
+    const fetchImpl = fakeFetch(({ url }) => (url.includes("/api/contacts?") ? liveSearch("User@Example.com ") : json({}, 500)));
+
+    const direct = await upsertMauticContact("user@example.com", CONFIG, fetchImpl);
+    expect(direct).toMatchObject({ ok: true, action: "existing" });
+    expect(contactCalls(fetchImpl).map((call) => call.method)).toEqual(["GET"]);
+
+    const drained = await drainMauticOutbox({ kv, env: ENV, fetchImpl, now: () => NOW });
+    expect(drained).toMatchObject({ attempted: 1, succeeded: 1, retried: 0, dropped: 0 });
+    expect(kv.store.size).toBe(0);
+    expect(contactCalls(fetchImpl).map((call) => call.method)).toEqual(["GET", "GET"]);
+  });
+
+  it("confirms a created contact from the live keyed create shape and deletes the outbox key", async () => {
+    const kv = fakeKv();
+    await enqueueMauticContact(kv, "user@example.com", () => NOW);
+    const fetchImpl = fakeFetch(({ url }) => {
+      if (url.includes("/api/contacts?")) return json({ total: "0", contacts: {} });
+      if (url.endsWith("/api/contacts/new")) return liveCreate(" User@Example.COM ");
+      return json({}, 500);
+    });
+
+    const result = await drainMauticOutbox({ kv, env: ENV, fetchImpl, now: () => NOW });
+    expect(result).toMatchObject({ attempted: 1, succeeded: 1, retried: 0, dropped: 0 });
+    expect(kv.store.size).toBe(0);
+    expect(contactCalls(fetchImpl).map((call) => call.method)).toEqual(["GET", "POST"]);
+  });
+
+  it("completes a retry as existing from the live keyed shape without creating a second contact", async () => {
+    const kv = fakeKv();
+    let clock = NOW;
+    let contactExists = false;
+    const fetchImpl = fakeFetch(({ url, method }) => {
+      if (url.includes("/api/contacts?") && method === "GET") {
+        return contactExists ? liveSearch("user@example.com") : json({}, 503);
+      }
+      return liveCreate("user@example.com");
+    });
+    await enqueueMauticContact(kv, "user@example.com", () => clock);
+
+    const first = await drainMauticOutbox({ kv, env: ENV, fetchImpl, now: () => clock });
+    expect(first.retried).toBe(1);
+    const key = [...kv.store.keys()][0];
+    const pending = JSON.parse(kv.store.get(key) ?? "{}");
+    expect(pending.attempts).toBe(1);
+
+    contactExists = true;
+    clock = pending.nextAttemptAt;
+    const retry = await drainMauticOutbox({ kv, env: ENV, fetchImpl, now: () => clock });
+    expect(retry).toMatchObject({ attempted: 1, succeeded: 1, retried: 0, dropped: 0 });
+    expect(kv.store.size).toBe(0);
+    expect(contactCalls(fetchImpl).filter((call) => call.method === "POST")).toHaveLength(0);
+  });
+
+  it("fails closed on malformed, missing, wrong or conflicting keyed search results", async () => {
+    const bodies = [
+      json({ total: "1", contacts: { "6": { id: 6, fields: { all: {} } } } }),
+      json({ total: "1", contacts: { "6": { id: 6, fields: { all: { email: "other@example.com" } } } } }),
+      json({ total: "1", contacts: { "6": { id: 6, fields: { all: { email: ["user@example.com"] } } } } }),
+      json({ total: "1", contacts: { "6": { id: 6, fields: { all: "user@example.com" } } } }),
+      json({ total: "1", contacts: { "6": { id: 6, fields: { all: { email: "user@example.com" }, email: "other@example.com" } } } }),
+      json({ total: "2", contacts: { "6": { id: 6, fields: { all: { email: "user@example.com" } } } } }),
+      json({ total: "0", contacts: { "6": { id: 6, fields: { all: { email: "user@example.com" } } } } }),
+      json({ total: "two", contacts: {} }),
+    ];
+    for (const body of bodies) {
+      let creates = 0;
+      const fetchImpl = fakeFetch(({ url }) => {
+        if (url.includes("/api/contacts?")) return body.clone();
+        creates += 1;
+        return liveCreate("user@example.com");
+      });
+      const result = await upsertMauticContact("user@example.com", CONFIG, fetchImpl);
+      expect(result).toMatchObject({ ok: false, retryable: true });
+      expect(["malformed", "mismatch", "ambiguous"]).toContain(result.reason);
+      expect(creates).toBe(0);
+      expect(contactCalls(fetchImpl)).toHaveLength(1);
+    }
+  });
+
+  it("fails closed on missing, wrong or malformed keyed create responses", async () => {
+    const bodies = [
+      json({ contact: { id: 6, fields: { all: {} } } }, 201),
+      json({ contact: { id: 6, fields: { all: { email: "other@example.com" } } } }, 201),
+      json({ contact: { id: 6, fields: { all: { email: 42 } } } }, 201),
+      json({ contact: { id: 6, fields: { all: { email: "user@example.com" }, email: "other@example.com" } } }, 201),
+      json({ contact: { id: 6 } }, 201),
+    ];
+    for (const body of bodies) {
+      const fetchImpl = fakeFetch(({ url }) => (url.includes("/api/contacts?") ? json({ total: "0", contacts: {} }) : body.clone()));
+      const result = await upsertMauticContact("user@example.com", CONFIG, fetchImpl);
+      expect(result).toMatchObject({ ok: false, retryable: true, reason: "create_unverified" });
+      expect(contactCalls(fetchImpl).map((call) => call.method)).toEqual(["GET", "POST"]);
+    }
+  });
+});
+
 describe("mautic oauth2", () => {
   const existing = () => json({ total: "1", contacts: { "7": { id: 7, email: "user@example.com" } } });
 
