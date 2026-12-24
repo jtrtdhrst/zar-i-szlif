@@ -139,20 +139,58 @@ const FALLBACK_BODY = `
   </main>
 `;
 
+const SAFE_META_CODE = /^[a-z0-9_]+$/;
+
+// The Plasmic host can briefly answer with a 5xx or drop a connection during
+// the static build. Retry a few times before keeping the safe fallback.
+const RENDER_ATTEMPTS = 4;
+const RENDER_RETRY_DELAY_MS = 1000;
+
+function classifyRenderError(error) {
+  const name = String(error?.name ?? "");
+  const message = String(error?.message ?? "");
+  if (/status:\s*5\d\d/.test(message)) return "upstream_5xx";
+  if (/status:\s*4\d\d/.test(message)) return "upstream_4xx";
+  if (/timeout|timed out|abort/i.test(`${name} ${message}`)) return "timeout";
+  if (/fetch failed|network|ECONN|ENOTFOUND|EAI_AGAIN|socket hang up/i.test(message)) return "network";
+  if (/JSON|parse/i.test(message)) return "upstream_response";
+  return "render_error";
+}
+
+function sanitizeDiagnostic(value, token) {
+  let text = String(value ?? "").replace(/\s+/g, " ").trim();
+  if (token) text = text.split(token).join("[redacted]");
+  return text.slice(0, 240);
+}
+
+function describeRenderError(error, token) {
+  const name = String(error?.name ?? "Error");
+  const message = sanitizeDiagnostic(error?.message, token);
+  return message ? `${name}: ${message}` : name;
+}
+
+const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
 /**
  * Build the `/panel-login/` document.
  * `design` is the trusted static markup returned by the Plasmic renderer
  * ({ html, component, path }); anything else falls back to the sign-in card.
  */
-export function renderPanelLoginPage({ design = null } = {}) {
+export function renderPanelLoginPage({ design = null, status = "", reason = "" } = {}) {
   const rendered = design && isSafePublishedPanel(design.html);
   const body = rendered ? `${design.html}\n${AUTH_ENTRY_LINK}` : FALLBACK_BODY;
+  const statusMeta = SAFE_META_CODE.test(status)
+    ? `\n    <meta name="panel-login-status" content="${status}" />`
+    : "";
+  const reasonMeta = SAFE_META_CODE.test(reason)
+    ? `\n    <meta name="panel-login-reason" content="${reason}" />`
+    : "";
   return `<!doctype html>
 <html lang="pl">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="robots" content="noindex, nofollow" />
+    <meta name="robots" content="noindex, nofollow" />${statusMeta}${reasonMeta}
     <title>Panel użytkownika · Kompas Zbiórek</title>
     <style>${FALLBACK_STYLE}</style>
   </head>
@@ -167,22 +205,53 @@ ${body}
  * Render the published panel when configured, otherwise (or on any failure)
  * produce the `/auth/` fallback. The returned status is safe to log.
  */
-export async function buildPanelLogin({ env = {}, render } = {}) {
+export async function buildPanelLogin({
+  env = {},
+  render,
+  renderAttempts = RENDER_ATTEMPTS,
+  retryDelayMs = RENDER_RETRY_DELAY_MS,
+} = {}) {
   const config = parsePlasmicConfig(env);
   if (!config) {
-    return { status: "fallback_unconfigured", html: renderPanelLoginPage() };
+    return {
+      status: "fallback_unconfigured",
+      html: renderPanelLoginPage({ status: "fallback_unconfigured" }),
+    };
   }
   let design = null;
-  try {
-    design = await render(config);
-  } catch {
-    design = null;
+  let reason = "";
+  let diagnostic = "";
+  for (let attempt = 1; attempt <= renderAttempts; attempt += 1) {
+    try {
+      design = await render(config);
+      reason = "";
+      diagnostic = "";
+      break;
+    } catch (error) {
+      design = null;
+      reason = classifyRenderError(error);
+      diagnostic = describeRenderError(error, config.apiToken);
+      if (attempt < renderAttempts && retryDelayMs > 0) {
+        await delay(retryDelayMs * attempt);
+      }
+    }
   }
   if (!design || typeof design.html !== "string" || !design.html.trim()) {
-    return { status: "fallback_render_failed", html: renderPanelLoginPage() };
+    return {
+      status: "fallback_render_failed",
+      ...(reason ? { reason } : {}),
+      ...(diagnostic ? { diagnostic } : {}),
+      html: renderPanelLoginPage({ status: "fallback_render_failed", reason }),
+    };
   }
   if (!isSafePublishedPanel(design.html)) {
-    return { status: "fallback_unsafe_design", html: renderPanelLoginPage() };
+    return {
+      status: "fallback_unsafe_design",
+      html: renderPanelLoginPage({ status: "fallback_unsafe_design" }),
+    };
   }
-  return { status: "rendered", html: renderPanelLoginPage({ design }) };
+  return {
+    status: "rendered",
+    html: renderPanelLoginPage({ design, status: "rendered" }),
+  };
 }
