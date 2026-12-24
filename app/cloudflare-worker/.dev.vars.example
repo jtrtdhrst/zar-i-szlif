@@ -3,8 +3,8 @@
 # SENDER_API_TOKEN: Sender.net API access token (scope: subscribers:write, groups:write)
 # SENDER_ONBOARDING_ENABLED / SENDER_ONBOARDING_GROUP live in wrangler vars.
 #
-# Mautic contact upsert (dormant; see src/mautic.ts). Contact creation is not
-# marketing consent: no segment, tag or e-mail is ever written.
+# Mautic registration sync (dormant; see src/mautic.ts). It applies only the
+# pre-created product-registered tag; no consent or email is inferred/sent.
 # MAUTIC_ONBOARDING_ENABLED lives in wrangler vars and must be exactly "true".
 # MAUTIC_BASE_URL: public Mautic origin, e.g. https://mautic.example (no /api).
 # MAUTIC_CLIENT_ID / MAUTIC_CLIENT_SECRET: dedicated Mautic OAuth2 API credentials
