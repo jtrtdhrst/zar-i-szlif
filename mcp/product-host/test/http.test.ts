@@ -575,7 +575,7 @@ test("public endpoints expose health, service info and protected-resource metada
         // the internal PostgREST URL used server-side.
         authorization_servers: ["https://supabase-staging.example.test/auth/v1"],
         bearer_methods_supported: ["header"],
-        scopes_supported: ["openid", "email", "profile"],
+        scopes_supported: ["email", "profile"],
       };
       // RFC 9728 §3.1: the path-aware URI is what MCP clients probe first, and
       // it must serve the same document as the origin-wide one.
