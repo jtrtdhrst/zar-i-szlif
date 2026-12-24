@@ -9,6 +9,7 @@ import {
   isSafePublishedPanel,
   parsePlasmicConfig,
   renderPanelLoginPage,
+  toPlasmicRenderArgs,
 } from "./panel-login.mjs";
 
 const TOKEN = "test-project-token-abcdefgh";
@@ -93,6 +94,44 @@ test("an authorized project, component and revision are passed through with a pi
   });
 });
 
+test("the render callback receives the vendor token field and never the raw apiToken key", async () => {
+  const result = await buildPanelLogin({
+    env: {
+      PRODUCT_PLASMIC_API_TOKEN: TOKEN,
+      PRODUCT_PLASMIC_PROJECT_ID: "abc123XYZ",
+      PRODUCT_PLASMIC_COMPONENT: "Auth/Panel",
+      PRODUCT_PLASMIC_REVISION: "22",
+    },
+    render: (args) => {
+      assert.deepEqual(args, {
+        projectId: "abc123XYZ",
+        token: TOKEN,
+        host: PLASMIC_HOST,
+        component: "Auth/Panel",
+        revision: "22",
+      });
+      assert.equal("apiToken" in args, false);
+      return {
+        html: '<a href="/auth/?provider=google">Kontynuuj z Google</a>',
+        component: "Auth/Panel",
+        path: "/",
+      };
+    },
+  });
+  assert.equal(result.status, "rendered");
+  assert.doesNotMatch(result.html, new RegExp(TOKEN));
+});
+
+test("toPlasmicRenderArgs maps the parsed build config to the vendor argument contract", () => {
+  const config = parsePlasmicConfig({ PRODUCT_PLASMIC_API_TOKEN: TOKEN });
+  assert.deepEqual(toPlasmicRenderArgs(config), {
+    projectId: DEFAULT_PROJECT_ID,
+    token: TOKEN,
+    host: PLASMIC_HOST,
+  });
+  assert.equal(toPlasmicRenderArgs(config).token, config.apiToken);
+});
+
 test("a successful render is embedded as static markup", async () => {
   const result = await buildPanelLogin({
     env: { PRODUCT_PLASMIC_API_TOKEN: TOKEN },
@@ -172,7 +211,9 @@ test("the render path routes server-data queries to the authorized WAB host and 
       render: (config) => {
         failedAttempts += 1;
         assert.equal(globalThis.__PLASMIC_DATA_HOST, PLASMIC_HOST);
-        throw new Error(`denied ${config.apiToken}`);
+        assert.equal(config.token, TOKEN);
+        assert.equal("apiToken" in config, false);
+        throw new Error(`denied ${config.token}`);
       },
     });
     assert.equal(failed.status, "fallback_render_failed");
@@ -335,6 +376,24 @@ function startLoaderStub({ projectId, fail = false }) {
     });
   });
 }
+
+test("the adapter output is accepted by the real panel-ssr vendor bundle", async () => {
+  const { renderPlasmicPage } = await import(VENDOR_BUNDLE.href);
+  const config = parsePlasmicConfig({
+    PRODUCT_PLASMIC_API_TOKEN: TOKEN,
+    PRODUCT_PLASMIC_COMPONENT: "Panel",
+    PRODUCT_PLASMIC_REVISION: "22",
+  });
+  const stub = await startLoaderStub({ projectId: config.projectId });
+  try {
+    const design = await renderPlasmicPage({ ...toPlasmicRenderArgs(config), host: stub.host });
+    assert.equal(design.component, "Panel");
+    assert.match(design.html, /Kontynuuj z Google/);
+    assert.ok(stub.requests.some((request) => request.tokenHeader === `${config.projectId}:${TOKEN}`));
+  } finally {
+    stub.server.close();
+  }
+});
 
 test("the generated panel-ssr vendor bundle imports as ESM and renders through the loader", async () => {
   const { renderPlasmicPage } = await import(VENDOR_BUNDLE.href);

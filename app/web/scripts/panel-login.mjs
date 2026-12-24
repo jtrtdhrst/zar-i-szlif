@@ -63,6 +63,21 @@ export function parsePlasmicConfig(
   };
 }
 
+/**
+ * Map the validated build configuration to the vendor renderer's argument
+ * contract (`token`, not `apiToken`). The token stays out of the result's
+ * public/logged fields; it is only passed to the renderer in memory.
+ */
+export function toPlasmicRenderArgs(config) {
+  return {
+    projectId: config.projectId,
+    token: config.apiToken,
+    host: config.host,
+    ...(config.component ? { component: config.component } : {}),
+    ...(config.revision ? { revision: config.revision } : {}),
+  };
+}
+
 const FALLBACK_STYLE = `
   :root { color-scheme: light; }
   html, body { margin: 0; min-height: 100%; }
@@ -223,13 +238,16 @@ export async function buildPanelLogin({
   // token and queries never leave the authorized origin.
   const previousDataHost = globalThis.__PLASMIC_DATA_HOST;
   globalThis.__PLASMIC_DATA_HOST = config.host;
+  // The vendor export expects `token`; passing the parsed build config
+  // directly leaves it undefined and every render throws.
+  const renderArgs = toPlasmicRenderArgs(config);
   let design = null;
   let reason = "";
   let diagnostic = "";
   try {
     for (let attempt = 1; attempt <= renderAttempts; attempt += 1) {
       try {
-        design = await render(config);
+        design = await render(renderArgs);
         reason = "";
         diagnostic = "";
         break;
