@@ -57,8 +57,8 @@ export interface GoogleAuthHandlerEnv {
   SENDER_ONBOARDING_GROUP?: string;
   MAUTIC_ONBOARDING_ENABLED?: string;
   MAUTIC_BASE_URL?: string;
-  MAUTIC_USERNAME?: string;
-  MAUTIC_PASSWORD?: string;
+  MAUTIC_CLIENT_ID?: string;
+  MAUTIC_CLIENT_SECRET?: string;
   MAUTIC_WEBHOOK_SECRET?: string;
 }
 

@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { beforeEach, describe, it, expect } from "vitest";
 import type { KVNamespace } from "@cloudflare/workers-types";
 import {
   MAUTIC_OUTBOX_PREFIX,
@@ -8,20 +8,33 @@ import {
   maskEmail,
   mauticContactKey,
   normalizeEmail,
+  resetMauticTokenCache,
   upsertMauticContact,
   type MauticEnv,
 } from "./mautic";
 
 const NOW = 1_800_000_000_000;
-const CONFIG = { baseUrl: "https://mautic.example", authorization: "Basic dXNlcjpwYXNz" };
+const TOKEN_URL = "https://mautic.example/oauth/v2/token";
+const CONFIG = { baseUrl: "https://mautic.example", clientId: "client-id", clientSecret: "client-secret" };
 
 const ENV: MauticEnv = {
   MAUTIC_ONBOARDING_ENABLED: "true",
   MAUTIC_BASE_URL: "https://mautic.example",
-  MAUTIC_USERNAME: "user",
-  MAUTIC_PASSWORD: "pass",
+  MAUTIC_CLIENT_ID: "client-id",
+  MAUTIC_CLIENT_SECRET: "client-secret",
   MAUTIC_WEBHOOK_SECRET: "hook-secret",
 };
+
+function tokenJson(overrides: Record<string, unknown> = {}, status = 200): Response {
+  return new Response(
+    JSON.stringify({ access_token: "token-1", expires_in: 3600, token_type: "bearer", scope: "", ...overrides }),
+    { status, headers: { "content-type": "application/json" } },
+  );
+}
+
+beforeEach(() => {
+  resetMauticTokenCache();
+});
 
 function fakeKv(initial: Record<string, string> = {}) {
   const store = new Map(Object.entries(initial));
@@ -51,14 +64,39 @@ function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 }
 
-function fakeFetch(handler: (call: { url: string; method: string; body?: string }) => Response) {
-  const calls: Array<{ url: string; method: string; body?: string }> = [];
+interface FakeCall {
+  url: string;
+  method: string;
+  body?: string;
+  headers: Headers;
+}
+
+/** Contact-API handler; the OAuth token endpoint is answered separately. */
+function fakeFetch(
+  handler: (call: FakeCall) => Response,
+  tokenHandler: (call: FakeCall) => Response = () => tokenJson(),
+) {
+  const calls: FakeCall[] = [];
   const impl = async (input: RequestInfo | URL, init: RequestInit = {}) => {
-    const call = { url: String(input), method: String(init.method ?? "GET"), body: init.body as string | undefined };
+    const call = {
+      url: String(input),
+      method: String(init.method ?? "GET"),
+      body: init.body as string | undefined,
+      headers: new Headers(init.headers),
+    };
     calls.push(call);
+    if (call.url === TOKEN_URL) return tokenHandler(call);
     return handler(call);
   };
-  return Object.assign(impl, { calls }) as unknown as typeof fetch & { calls: typeof calls };
+  return Object.assign(impl, { calls }) as unknown as typeof fetch & { calls: FakeCall[] };
+}
+
+function contactCalls(fetchImpl: { calls: FakeCall[] }): FakeCall[] {
+  return fetchImpl.calls.filter((call) => call.url !== TOKEN_URL);
+}
+
+function tokenCalls(fetchImpl: { calls: FakeCall[] }): FakeCall[] {
+  return fetchImpl.calls.filter((call) => call.url === TOKEN_URL);
 }
 
 function fakeCtx() {
@@ -110,8 +148,8 @@ describe("mautic contact upsert", () => {
     });
     const result = await upsertMauticContact("user@example.com", CONFIG, fetchImpl);
     expect(result).toMatchObject({ ok: true, action: "created" });
-    expect(fetchImpl.calls.map((call) => call.method)).toEqual(["GET", "POST"]);
-    expect(JSON.parse(fetchImpl.calls[1].body ?? "{}")).toEqual({ email: "user@example.com" });
+    expect(contactCalls(fetchImpl).map((call) => call.method)).toEqual(["GET", "POST"]);
+    expect(JSON.parse(contactCalls(fetchImpl)[1].body ?? "{}")).toEqual({ email: "user@example.com" });
   });
 
   it("treats an existing contact as success without a second write", async () => {
@@ -120,14 +158,14 @@ describe("mautic contact upsert", () => {
     );
     const result = await upsertMauticContact("user@example.com", CONFIG, fetchImpl);
     expect(result).toMatchObject({ ok: true, action: "existing" });
-    expect(fetchImpl.calls).toHaveLength(1);
+    expect(contactCalls(fetchImpl)).toHaveLength(1);
   });
 
   it("never creates blind when the dedupe search fails", async () => {
     const fetchImpl = fakeFetch(() => json({}, 500));
     const result = await upsertMauticContact("user@example.com", CONFIG, fetchImpl);
     expect(result).toMatchObject({ ok: false, retryable: true, status: 500 });
-    expect(fetchImpl.calls).toHaveLength(1);
+    expect(contactCalls(fetchImpl)).toHaveLength(1);
   });
 
   it("fails closed on a 200 search with invalid JSON or missing fields", async () => {
@@ -144,7 +182,7 @@ describe("mautic contact upsert", () => {
       const result = await upsertMauticContact("user@example.com", CONFIG, fetchImpl);
       expect(result).toMatchObject({ ok: false, retryable: true });
       expect(["malformed", "mismatch"]).toContain(result.reason);
-      expect(fetchImpl.calls).toHaveLength(1);
+      expect(contactCalls(fetchImpl)).toHaveLength(1);
     }
   });
 
@@ -160,7 +198,7 @@ describe("mautic contact upsert", () => {
     );
     const result = await upsertMauticContact("user@example.com", CONFIG, fetchImpl);
     expect(result).toMatchObject({ ok: false, retryable: true, reason: "ambiguous" });
-    expect(fetchImpl.calls).toHaveLength(1);
+    expect(contactCalls(fetchImpl)).toHaveLength(1);
   });
 
   it("never accepts a returned contact whose normalized e-mail differs", async () => {
@@ -169,7 +207,7 @@ describe("mautic contact upsert", () => {
     );
     const result = await upsertMauticContact("user@example.com", CONFIG, fetchImpl);
     expect(result).toMatchObject({ ok: false, retryable: true, reason: "mismatch" });
-    expect(fetchImpl.calls).toHaveLength(1);
+    expect(contactCalls(fetchImpl)).toHaveLength(1);
   });
 
   it("rejects an unproven create response and lets the retry read it back", async () => {
@@ -207,7 +245,7 @@ describe("mautic contact upsert", () => {
     const second = await drainMauticOutbox({ kv, env: ENV, fetchImpl, now: () => clock });
     expect(second.succeeded).toBe(1);
     expect(kv.store.size).toBe(0);
-    expect(fetchImpl.calls.filter((call) => call.method === "POST")).toHaveLength(0);
+    expect(contactCalls(fetchImpl).filter((call) => call.method === "POST")).toHaveLength(0);
   });
 
   it("classifies rate limits and auth failures", async () => {
@@ -221,6 +259,127 @@ describe("mautic contact upsert", () => {
       throw new Error("cold start");
     });
     expect(await upsertMauticContact("user@example.com", CONFIG, network)).toMatchObject({ ok: false, retryable: true, status: 0 });
+  });
+});
+
+describe("mautic oauth2", () => {
+  const existing = () => json({ total: "1", contacts: { "7": { id: 7, email: "user@example.com" } } });
+
+  it("exchanges client credentials once and sends only the bearer token to the API", async () => {
+    const fetchImpl = fakeFetch(() => existing());
+    const result = await upsertMauticContact("user@example.com", CONFIG, fetchImpl, () => NOW);
+    expect(result).toMatchObject({ ok: true, action: "existing" });
+
+    expect(tokenCalls(fetchImpl)).toHaveLength(1);
+    const tokenCall = tokenCalls(fetchImpl)[0];
+    expect(tokenCall.url).toBe(TOKEN_URL);
+    expect(tokenCall.method).toBe("POST");
+    expect(tokenCall.headers.get("content-type")).toContain("application/x-www-form-urlencoded");
+    const form = new URLSearchParams(tokenCall.body ?? "");
+    expect(form.get("grant_type")).toBe("client_credentials");
+    expect(form.get("client_id")).toBe("client-id");
+    expect(form.get("client_secret")).toBe("client-secret");
+
+    const [contactCall] = contactCalls(fetchImpl);
+    expect(contactCall.headers.get("authorization")).toBe("Bearer token-1");
+    expect(contactCall.url).not.toContain("token-1");
+    expect(contactCall.url).not.toContain("client-secret");
+  });
+
+  it("reuses the token until its expiry and exchanges again afterwards", async () => {
+    const fetchImpl = fakeFetch(() => existing());
+    await upsertMauticContact("user@example.com", CONFIG, fetchImpl, () => NOW);
+    await upsertMauticContact("user@example.com", CONFIG, fetchImpl, () => NOW + 3_500_000);
+    expect(tokenCalls(fetchImpl)).toHaveLength(1);
+    await upsertMauticContact("user@example.com", CONFIG, fetchImpl, () => NOW + 3_600_000);
+    expect(tokenCalls(fetchImpl)).toHaveLength(2);
+  });
+
+  it("refreshes once after a 401 and succeeds with the new token", async () => {
+    let contactAttempts = 0;
+    let issued = 0;
+    const fetchImpl = fakeFetch(
+      () => (contactAttempts++ === 0 ? json({}, 401) : existing()),
+      () => tokenJson({ access_token: `token-${++issued}` }),
+    );
+    const result = await upsertMauticContact("user@example.com", CONFIG, fetchImpl, () => NOW);
+    expect(result).toMatchObject({ ok: true, action: "existing" });
+    expect(tokenCalls(fetchImpl)).toHaveLength(2);
+    expect(contactCalls(fetchImpl)).toHaveLength(2);
+    expect(contactCalls(fetchImpl)[1].headers.get("authorization")).toBe("Bearer token-2");
+  });
+
+  it("stops after one refresh when the API keeps rejecting the token", async () => {
+    const fetchImpl = fakeFetch(() => json({}, 401));
+    const result = await upsertMauticContact("user@example.com", CONFIG, fetchImpl, () => NOW);
+    expect(result).toMatchObject({ ok: false, retryable: false, status: 401 });
+    expect(tokenCalls(fetchImpl)).toHaveLength(2);
+    expect(contactCalls(fetchImpl)).toHaveLength(2);
+  });
+
+  it("fails closed on a rejected token exchange without calling the API", async () => {
+    const fetchImpl = fakeFetch(() => existing(), () => json({ error: "invalid_client" }, 400));
+    const result = await upsertMauticContact("user@example.com", CONFIG, fetchImpl, () => NOW);
+    expect(result).toMatchObject({ ok: false, retryable: false, status: 400, reason: "token" });
+    expect(contactCalls(fetchImpl)).toHaveLength(0);
+  });
+
+  it("retries a transient token failure but never calls the API without a token", async () => {
+    const serverError = fakeFetch(() => existing(), () => json({}, 503));
+    expect(await upsertMauticContact("user@example.com", CONFIG, serverError, () => NOW)).toMatchObject({
+      ok: false,
+      retryable: true,
+      status: 503,
+      reason: "token",
+    });
+    const network = fakeFetch(() => existing(), () => {
+      throw new Error("cold start");
+    });
+    expect(await upsertMauticContact("user@example.com", CONFIG, network, () => NOW)).toMatchObject({
+      ok: false,
+      retryable: true,
+      status: 0,
+      reason: "token",
+    });
+    for (const impl of [serverError, network]) expect(contactCalls(impl)).toHaveLength(0);
+  });
+
+  it("fails closed on malformed token responses", async () => {
+    const bodies: Response[] = [
+      new Response("not json", { status: 200 }),
+      json({}),
+      json({ access_token: "", expires_in: 3600 }),
+      json({ access_token: "token-1" }),
+      json({ access_token: "token-1", expires_in: "3600" }),
+      json({ access_token: "token-1", expires_in: 0 }),
+      json({ access_token: "token-1", expires_in: 3600, token_type: "mac" }),
+    ];
+    for (const body of bodies) {
+      const fetchImpl = fakeFetch(() => existing(), () => body.clone());
+      const result = await upsertMauticContact("user@example.com", CONFIG, fetchImpl, () => NOW);
+      expect(result).toMatchObject({ ok: false, retryable: true, reason: "token" });
+      expect(contactCalls(fetchImpl)).toHaveLength(0);
+    }
+  });
+
+  it("never logs credentials or places them in a URL", async () => {
+    const logs: string[] = [];
+    const kv = fakeKv();
+    await enqueueMauticContact(kv, "user@example.com", () => NOW);
+    const fetchImpl = fakeFetch(() => json({}, 503));
+    const result = await drainMauticOutbox({
+      kv,
+      env: ENV,
+      fetchImpl,
+      now: () => NOW,
+      log: (...args) => logs.push(args.join(" ")),
+    });
+    expect(result.retried).toBe(1);
+    expect(logs.length).toBeGreaterThan(0);
+    const exposed = [...logs, ...fetchImpl.calls.map((call) => call.url)].join("\n");
+    expect(exposed).not.toContain("client-secret");
+    expect(exposed).not.toContain("client-id");
+    expect(exposed).not.toContain("token-1");
   });
 });
 
@@ -257,10 +416,10 @@ describe("mautic outbox", () => {
     expect(entry.nextAttemptAt).toBe(clock + 60_000);
 
     // Not due yet: untouched, no request.
-    const callsBefore = fetchImpl.calls.length;
+    const callsBefore = contactCalls(fetchImpl).length;
     const early = await drainMauticOutbox({ kv, env: ENV, fetchImpl, now: () => clock });
     expect(early.attempted).toBe(1);
-    expect(fetchImpl.calls.length).toBe(callsBefore);
+    expect(contactCalls(fetchImpl).length).toBe(callsBefore);
 
     fail = false;
     clock = entry.nextAttemptAt;
@@ -284,7 +443,7 @@ describe("mautic outbox", () => {
     const fetchImpl = fakeFetch(() => json({}, 500));
     const disabled = await drainMauticOutbox({ kv, env: { ...ENV, MAUTIC_ONBOARDING_ENABLED: "false" }, fetchImpl, now: () => NOW });
     expect(disabled.skipped).toBe("disabled");
-    const unconfigured = await drainMauticOutbox({ kv, env: { ...ENV, MAUTIC_PASSWORD: "" }, fetchImpl, now: () => NOW });
+    const unconfigured = await drainMauticOutbox({ kv, env: { ...ENV, MAUTIC_CLIENT_SECRET: "" }, fetchImpl, now: () => NOW });
     expect(unconfigured.skipped).toBe("unconfigured");
     expect(fetchImpl.calls).toHaveLength(0);
     expect(kv.store.size).toBe(1);
@@ -359,7 +518,7 @@ describe("mautic registration webhook", () => {
     expect(await response.json()).toMatchObject({ ok: true, queued: true });
     await settle(ctx);
     expect(kv.store.size).toBe(0);
-    expect(fetchImpl.calls).toHaveLength(2);
+    expect(contactCalls(fetchImpl)).toHaveLength(2);
   });
 
   it("queues the first confirmation of an unconfirmed account", async () => {

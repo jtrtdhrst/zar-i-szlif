@@ -7,12 +7,13 @@
 # marketing consent: no segment, tag or e-mail is ever written.
 # MAUTIC_ONBOARDING_ENABLED lives in wrangler vars and must be exactly "true".
 # MAUTIC_BASE_URL: public Mautic origin, e.g. https://mautic.example (no /api).
-# MAUTIC_USERNAME / MAUTIC_PASSWORD: existing Mautic API identity (Basic auth).
+# MAUTIC_CLIENT_ID / MAUTIC_CLIENT_SECRET: dedicated Mautic OAuth2 API credentials
+# (client_credentials grant; Basic auth is not enabled on the host).
 # MAUTIC_WEBHOOK_SECRET: shared secret Supabase sends to /api/registration/mautic
 # in the x-mautic-webhook-secret header.
 # Never commit real values. Copy to .dev.vars and fill locally.
 SENDER_API_TOKEN=
 MAUTIC_BASE_URL=
-MAUTIC_USERNAME=
-MAUTIC_PASSWORD=
+MAUTIC_CLIENT_ID=
+MAUTIC_CLIENT_SECRET=
 MAUTIC_WEBHOOK_SECRET=

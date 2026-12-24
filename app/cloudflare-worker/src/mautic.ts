@@ -12,13 +12,18 @@
 // Entries carry the normalized e-mail only (minimal data). Logs always mask
 // it. Credentials come from server-side worker secrets, never from source.
 //
+// Authentication is Mautic's native OAuth2 client_credentials grant: the
+// worker exchanges MAUTIC_CLIENT_ID/MAUTIC_CLIENT_SECRET for a bearer token at
+// /oauth/v2/token and reuses it only until shortly before its expiry. Basic
+// authentication is deliberately not used (it is disabled on the Mautic host).
+//
 // MAUTIC_ONBOARDING_ENABLED=false (default): zero requests, zero writes.
 
 export interface MauticEnv {
   MAUTIC_ONBOARDING_ENABLED?: string;
   MAUTIC_BASE_URL?: string;
-  MAUTIC_USERNAME?: string;
-  MAUTIC_PASSWORD?: string;
+  MAUTIC_CLIENT_ID?: string;
+  MAUTIC_CLIENT_SECRET?: string;
   MAUTIC_WEBHOOK_SECRET?: string;
 }
 
@@ -44,7 +49,7 @@ export interface MauticUpsertResult {
   status: number;
   action?: "existing" | "created";
   /** PII-free diagnosis of a fail-closed result. */
-  reason?: "malformed" | "ambiguous" | "mismatch" | "create_unverified";
+  reason?: "malformed" | "ambiguous" | "mismatch" | "create_unverified" | "token";
 }
 
 export interface MauticDrainResult {
@@ -90,14 +95,15 @@ export function maskEmail(email: string): string {
 
 interface MauticConfig {
   baseUrl: string;
-  authorization: string;
+  clientId: string;
+  clientSecret: string;
 }
 
 function mauticConfig(env: MauticEnv): MauticConfig | null {
   const base = (env.MAUTIC_BASE_URL ?? "").trim().replace(/\/+$/, "");
-  const username = env.MAUTIC_USERNAME ?? "";
-  const password = env.MAUTIC_PASSWORD ?? "";
-  if (!base || !username || !password) return null;
+  const clientId = (env.MAUTIC_CLIENT_ID ?? "").trim();
+  const clientSecret = env.MAUTIC_CLIENT_SECRET ?? "";
+  if (!base || !clientId || !clientSecret) return null;
   let url: URL;
   try {
     url = new URL(base);
@@ -105,7 +111,124 @@ function mauticConfig(env: MauticEnv): MauticConfig | null {
     return null;
   }
   if (url.protocol !== "https:" && url.protocol !== "http:") return null;
-  return { baseUrl: base, authorization: `Basic ${btoa(`${username}:${password}`)}` };
+  return { baseUrl: base, clientId, clientSecret };
+}
+
+interface CachedMauticToken {
+  token: string;
+  expiresAt: number;
+}
+
+// A token is reused until shortly before Mautic's expiry, then exchanged again.
+// The cache lives in the worker isolate only; it never leaves memory.
+const TOKEN_EXPIRY_SKEW_MS = 30_000;
+const tokenCache = new Map<string, CachedMauticToken>();
+
+function tokenCacheKey(config: MauticConfig): string {
+  return `${config.baseUrl}\n${config.clientId}\n${config.clientSecret}`;
+}
+
+/** Test hook: start from a cold worker with no cached token. */
+export function resetMauticTokenCache(): void {
+  tokenCache.clear();
+}
+
+interface MauticFailure {
+  retryable: boolean;
+  status: number;
+  reason?: "token";
+}
+
+type MauticToken = { ok: true; token: string } | ({ ok: false } & MauticFailure);
+
+/**
+ * Exchanges the client credentials for a bearer token and caches it until its
+ * expiry. Missing, malformed or rejected responses fail closed: no API request
+ * is made with a token that Mautic did not prove.
+ */
+async function requestMauticToken(
+  config: MauticConfig,
+  fetchImpl: typeof fetch,
+  now: () => number,
+): Promise<MauticToken> {
+  const form = new URLSearchParams({
+    grant_type: "client_credentials",
+    client_id: config.clientId,
+    client_secret: config.clientSecret,
+  });
+  const response = await fetchWithTimeout(fetchImpl, `${config.baseUrl}/oauth/v2/token`, {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json" },
+    body: form.toString(),
+  });
+  if (!response) return { ok: false, retryable: true, status: 0 };
+  if (response.status === 429 || response.status >= 500) {
+    return { ok: false, retryable: true, status: response.status };
+  }
+  if (!response.ok) return { ok: false, retryable: false, status: response.status };
+  let body: unknown;
+  try {
+    body = await response.json();
+  } catch {
+    return { ok: false, retryable: true, status: response.status };
+  }
+  const record = (body && typeof body === "object" ? body : {}) as {
+    access_token?: unknown;
+    expires_in?: unknown;
+    token_type?: unknown;
+  };
+  const token = typeof record.access_token === "string" ? record.access_token.trim() : "";
+  const expiresIn = typeof record.expires_in === "number" ? record.expires_in : Number.NaN;
+  const tokenType = record.token_type;
+  if (!token || !Number.isFinite(expiresIn) || expiresIn <= 0) {
+    return { ok: false, retryable: true, status: response.status };
+  }
+  if (tokenType !== undefined && tokenType !== null && String(tokenType).toLowerCase() !== "bearer") {
+    return { ok: false, retryable: true, status: response.status };
+  }
+  const ttl = expiresIn * 1000;
+  const skew = Math.min(TOKEN_EXPIRY_SKEW_MS, ttl / 10);
+  tokenCache.set(tokenCacheKey(config), { token, expiresAt: now() + ttl - skew });
+  return { ok: true, token };
+}
+
+async function mauticToken(
+  config: MauticConfig,
+  fetchImpl: typeof fetch,
+  now: () => number,
+): Promise<MauticToken> {
+  const cached = tokenCache.get(tokenCacheKey(config));
+  if (cached && cached.expiresAt > now()) return { ok: true, token: cached.token };
+  return requestMauticToken(config, fetchImpl, now);
+}
+
+type MauticResponse = { response: Response } | { failure: MauticFailure };
+
+/**
+ * Authorized GET/POST: attaches the bearer token and, when Mautic rejects it
+ * with 401, drops the cached token and retries exactly once with a fresh one.
+ * The loop is bounded, so an expired or revoked token can never spin.
+ */
+async function authorizedMauticFetch(
+  fetchImpl: typeof fetch,
+  config: MauticConfig,
+  now: () => number,
+  url: string,
+  init: RequestInit = {},
+): Promise<MauticResponse> {
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const token = await mauticToken(config, fetchImpl, now);
+    if (!token.ok) return { failure: { retryable: token.retryable, status: token.status, reason: "token" } };
+    const headers = new Headers(init.headers);
+    headers.set("authorization", `Bearer ${token.token}`);
+    headers.set("accept", "application/json");
+    const response = await fetchWithTimeout(fetchImpl, url, { ...init, headers });
+    if (!response) return { failure: { retryable: true, status: 0 } };
+    if (response.status !== 401) return { response };
+    tokenCache.delete(tokenCacheKey(config));
+    if (attempt === 1) return { failure: { retryable: false, status: 401 } };
+  }
+  return { failure: { retryable: false, status: 401 } };
 }
 
 // Deterministic key: concurrent events for one e-mail collapse into one
@@ -272,47 +395,50 @@ export async function upsertMauticContact(
   email: unknown,
   config: MauticConfig,
   fetchImpl: typeof fetch = fetch,
+  now: () => number = Date.now,
 ): Promise<MauticUpsertResult> {
   const normalized = normalizeEmail(email);
   if (!normalized) return { ok: false, retryable: false, status: 0 };
-  const headers = { authorization: config.authorization, accept: "application/json" };
 
-  const search = await fetchWithTimeout(
+  const search = await authorizedMauticFetch(
     fetchImpl,
+    config,
+    now,
     `${config.baseUrl}/api/contacts?search=email:${encodeURIComponent(normalized)}&limit=1`,
-    { headers },
   );
-  if (!search) return { ok: false, retryable: true, status: 0 };
-  if (search.status === 429 || search.status >= 500) {
-    return { ok: false, retryable: true, status: search.status };
+  if ("failure" in search) return { ok: false, ...search.failure };
+  const searchResponse = search.response;
+  if (searchResponse.status === 429 || searchResponse.status >= 500) {
+    return { ok: false, retryable: true, status: searchResponse.status };
   }
-  if (!search.ok) return { ok: false, retryable: false, status: search.status };
+  if (!searchResponse.ok) return { ok: false, retryable: false, status: searchResponse.status };
 
-  const parsed = await parseContactSearch(search, normalized);
+  const parsed = await parseContactSearch(searchResponse, normalized);
   if (parsed.kind === "invalid") {
-    return { ok: false, retryable: true, status: search.status, reason: parsed.reason };
+    return { ok: false, retryable: true, status: searchResponse.status, reason: parsed.reason };
   }
   if (parsed.kind === "one") {
     // Nothing to update: the entry carries e-mail only and consent is never
     // inferred here, so an existing contact is already the desired state.
-    return { ok: true, retryable: false, status: search.status, action: "existing" };
+    return { ok: true, retryable: false, status: searchResponse.status, action: "existing" };
   }
 
-  const created = await fetchWithTimeout(fetchImpl, `${config.baseUrl}/api/contacts/new`, {
+  const created = await authorizedMauticFetch(fetchImpl, config, now, `${config.baseUrl}/api/contacts/new`, {
     method: "POST",
-    headers: { ...headers, "content-type": "application/json" },
+    headers: { "content-type": "application/json" },
     body: JSON.stringify({ email: normalized }),
   });
-  if (!created) return { ok: false, retryable: true, status: 0 };
-  if (created.status === 429 || created.status >= 500) {
-    return { ok: false, retryable: true, status: created.status };
+  if ("failure" in created) return { ok: false, ...created.failure };
+  const createdResponse = created.response;
+  if (createdResponse.status === 429 || createdResponse.status >= 500) {
+    return { ok: false, retryable: true, status: createdResponse.status };
   }
-  if (!created.ok) return { ok: false, retryable: false, status: created.status };
-  const createdId = await parseCreatedContact(created, normalized);
+  if (!createdResponse.ok) return { ok: false, retryable: false, status: createdResponse.status };
+  const createdId = await parseCreatedContact(createdResponse, normalized);
   if (createdId === null) {
-    return { ok: false, retryable: true, status: created.status, reason: "create_unverified" };
+    return { ok: false, retryable: true, status: createdResponse.status, reason: "create_unverified" };
   }
-  return { ok: true, retryable: false, status: created.status, action: "created" };
+  return { ok: true, retryable: false, status: createdResponse.status, action: "created" };
 }
 
 async function attemptKey(
@@ -328,7 +454,7 @@ async function attemptKey(
   }
   if (entry.nextAttemptAt > deps.now()) return "skipped";
 
-  const result = await upsertMauticContact(entry.email, config, deps.fetchImpl);
+  const result = await upsertMauticContact(entry.email, config, deps.fetchImpl, deps.now);
   if (result.ok) {
     await kv.delete(key);
     deps.log(`mautic: contact ${result.action ?? "synced"} for ${maskEmail(entry.email)}`);
