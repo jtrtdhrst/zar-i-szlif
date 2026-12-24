@@ -140,22 +140,71 @@ test("an unsafe published design falls back instead of exposing credential contr
 });
 
 test("a failed or empty render falls back without leaking the error or the token", async () => {
+  let attempts = 0;
   const failed = await buildPanelLogin({
     env: { PRODUCT_PLASMIC_API_TOKEN: TOKEN },
+    retryDelayMs: 0,
     render: () => {
+      attempts += 1;
       throw new Error(`unauthorized ${TOKEN}`);
     },
   });
+  assert.equal(attempts, 4);
   assert.equal(failed.status, "fallback_render_failed");
+  assert.equal(failed.reason, "render_error");
   assert.match(failed.html, /href="\/auth\/"/);
-  assert.doesNotMatch(failed.html, /unauthorized|failed|Error/);
+  assert.match(failed.html, /name="panel-login-status" content="fallback_render_failed"/);
+  assert.match(failed.html, /name="panel-login-reason" content="render_error"/);
+  assert.doesNotMatch(failed.html, /unauthorized|SyntaxError/);
   assert.doesNotMatch(failed.html, new RegExp(TOKEN));
+  assert.match(failed.diagnostic, /^Error: unauthorized \[redacted\]$/);
+  assert.doesNotMatch(failed.diagnostic, new RegExp(TOKEN));
 
   for (const empty of [null, {}, { html: "   " }]) {
     const result = await buildPanelLogin({ env: { PRODUCT_PLASMIC_API_TOKEN: TOKEN }, render: () => empty });
     assert.equal(result.status, "fallback_render_failed");
     assert.match(result.html, /href="\/auth\/"/);
   }
+});
+
+test("a transient render failure is retried before rendering the panel", async () => {
+  let attempts = 0;
+  const result = await buildPanelLogin({
+    env: { PRODUCT_PLASMIC_API_TOKEN: TOKEN },
+    retryDelayMs: 0,
+    render: () => {
+      attempts += 1;
+      if (attempts < 3) {
+        throw new Error("Error parsing JSON response: status: 502; response: <html>bad gateway</html>");
+      }
+      return {
+        html: '<section><a href="/auth/?provider=google">Kontynuuj z Google</a></section>',
+        component: "Panel",
+        path: "/",
+      };
+    },
+  });
+  assert.equal(attempts, 3);
+  assert.equal(result.status, "rendered");
+  assert.match(result.html, /Kontynuuj z Google/);
+  assert.match(result.html, /name="panel-login-status" content="rendered"/);
+  assert.doesNotMatch(result.html, /panel-login-reason/);
+});
+
+test("a persistent upstream failure records a safe reason code without response details", async () => {
+  const result = await buildPanelLogin({
+    env: { PRODUCT_PLASMIC_API_TOKEN: TOKEN },
+    retryDelayMs: 0,
+    render: () => {
+      throw new Error("Error parsing JSON response: status: 502; response: <html>bad gateway</html>");
+    },
+  });
+  assert.equal(result.status, "fallback_render_failed");
+  assert.equal(result.reason, "upstream_5xx");
+  assert.match(result.html, /name="panel-login-reason" content="upstream_5xx"/);
+  assert.doesNotMatch(result.html, /bad gateway|response:|<html>/);
+  assert.match(result.diagnostic, /status: 502/);
+  assert.ok(result.diagnostic.length <= 240);
 });
 
 test("the fallback document is self-contained and keeps the password sign-in reachable", () => {
