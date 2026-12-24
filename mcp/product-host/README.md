@@ -200,7 +200,7 @@ Metadata document:
   "resource": "<MCP_PUBLIC_ORIGIN>/mcp",
   "authorization_servers": ["<SUPABASE_PUBLIC_URL>/auth/v1"],
   "bearer_methods_supported": ["header"],
-  "scopes_supported": ["openid", "email", "profile"]
+  "scopes_supported": ["email", "profile"]
 }
 ```
 

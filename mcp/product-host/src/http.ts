@@ -116,7 +116,8 @@ function protectedResourceMetadata(config: Config): Record<string, unknown> {
     // not resolvable by any MCP client.
     authorization_servers: [`${config.supabasePublicUrl}/auth/v1`],
     bearer_methods_supported: ["header"],
-    scopes_supported: ["openid", "email", "profile"],
+    // Only scopes the shared Supabase Auth can actually issue tokens for.
+    scopes_supported: ["email", "profile"],
   };
 }
 
