@@ -1,4 +1,4 @@
-# syntax=docker/dockerfile:1.7
+# syntax=docker/dockerfile:1.10
 # Owned build context: app/web/ (NEVER repository /).
 # Explicit shared inputs: --build-context registry=./registry --build-context config=./ops/coolify
 # Production promotion remains gated; do not deploy raw PR commits.
@@ -20,9 +20,15 @@ ARG PRODUCT_SUPABASE_PUBLISHABLE_KEY=""
 ARG PRODUCT_PLASMIC_PROJECT_ID=""
 ARG PRODUCT_PLASMIC_COMPONENT=""
 ARG PRODUCT_PLASMIC_REVISION=""
+# Coolify skips its build-secret injection on RUN lines that already mount a
+# secret, so mount the public Supabase inputs explicitly with the exact
+# secret ids Coolify uses. Secret values take precedence; the build-arg
+# defaults remain the fallback for CI/local builds and fail-closed empty.
 RUN --mount=type=secret,id=PRODUCT_PLASMIC_API_TOKEN \
+    --mount=type=secret,id=PRODUCT_SUPABASE_URL,env=SECRET_PRODUCT_SUPABASE_URL \
+    --mount=type=secret,id=PRODUCT_SUPABASE_PUBLISHABLE_KEY,env=SECRET_PRODUCT_SUPABASE_PUBLISHABLE_KEY \
     PRODUCT_PLASMIC_API_TOKEN_FILE=/run/secrets/PRODUCT_PLASMIC_API_TOKEN \
-    node web/scripts/build-static.mjs && test -s web/dist/index.html
+    sh -c 'export PRODUCT_SUPABASE_URL="${SECRET_PRODUCT_SUPABASE_URL:-$PRODUCT_SUPABASE_URL}" PRODUCT_SUPABASE_PUBLISHABLE_KEY="${SECRET_PRODUCT_SUPABASE_PUBLISHABLE_KEY:-$PRODUCT_SUPABASE_PUBLISHABLE_KEY}"; node web/scripts/build-static.mjs && test -s web/dist/index.html'
 
 FROM nginx:alpine AS runtime
 COPY --from=web-build /workspace/app/web/dist/ /usr/share/nginx/html/

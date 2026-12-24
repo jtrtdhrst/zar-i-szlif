@@ -9,7 +9,10 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import "./personal-tasks.test.mjs";
 import { PRODUCT_SUPABASE_ORIGIN, parseAuthConfig } from "../public/auth/session.js";
-import { assertPlasmicTokenIsBuildKitSecret } from "../../../tests/dockerfile-contract.mjs";
+import {
+  assertCoolifyBuildSecretsReachBuild,
+  assertPlasmicTokenIsBuildKitSecret,
+} from "../../../tests/dockerfile-contract.mjs";
 
 const run = promisify(execFile);
 const source = new URL("../public/", import.meta.url);
@@ -226,6 +229,61 @@ test("Docker build arguments for the public auth configuration are inert by defa
 // must travel as a temporary BuildKit secret. A Docker ARG or ENV would be
 // retained in image history/provenance, and the rendered artifact must never
 // carry it either.
+test("Coolify BuildKit secret mode still delivers public Supabase config to the build step", async () => {
+  const dockerfiles = ["../Dockerfile", "../../../ops/coolify/Dockerfile"];
+  for (const path of dockerfiles) {
+    const sourceText = await readFile(new URL(path, import.meta.url), "utf8");
+    assertCoolifyBuildSecretsReachBuild(sourceText, path);
+    assert.match(
+      sourceText,
+      /--mount=type=secret,id=PRODUCT_PLASMIC_API_TOKEN/,
+      `${path} must keep the Plasmic token secret mount`,
+    );
+  }
+
+  // The web Dockerfile pins its BuildKit frontend; secret env mounts need 1.10+.
+  const webDockerfile = await readFile(new URL("../Dockerfile", import.meta.url), "utf8");
+  const syntax = /^# syntax=docker\/dockerfile:(\d+)\.(\d+)$/m.exec(webDockerfile);
+  assert.ok(syntax, "../Dockerfile must pin a BuildKit frontend");
+  assert.ok(
+    Number(syntax[1]) > 1 || (Number(syntax[1]) === 1 && Number(syntax[2]) >= 10),
+    "../Dockerfile frontend must support --mount=type=secret,env=",
+  );
+});
+
+test("Coolify secret regression rejects a build step that relies on skipped injection", async () => {
+  for (const path of ["../Dockerfile", "../../../ops/coolify/Dockerfile"]) {
+    const sourceText = await readFile(new URL(path, import.meta.url), "utf8");
+    const withoutSupabaseMounts = sourceText.replace(
+      /^[ \t]*--mount=type=secret,id=PRODUCT_SUPABASE_[^\n]*\n/gm,
+      "",
+    );
+    assert.notEqual(withoutSupabaseMounts, sourceText);
+    assert.throws(
+      () => assertCoolifyBuildSecretsReachBuild(withoutSupabaseMounts, `${path} (without explicit mounts)`),
+      /must explicitly mount BuildKit secret PRODUCT_SUPABASE_URL/,
+    );
+    const wrongEnv = sourceText.replace(
+      "env=SECRET_PRODUCT_SUPABASE_PUBLISHABLE_KEY",
+      "env=PRODUCT_SUPABASE_KEY",
+    );
+    assert.notEqual(wrongEnv, sourceText);
+    assert.throws(
+      () => assertCoolifyBuildSecretsReachBuild(wrongEnv, `${path} (wrong env)`),
+      /must expose secret PRODUCT_SUPABASE_PUBLISHABLE_KEY as env PRODUCT_SUPABASE_PUBLISHABLE_KEY or SECRET_PRODUCT_SUPABASE_PUBLISHABLE_KEY/,
+    );
+    const missingFallback = sourceText.replaceAll(
+      "${SECRET_PRODUCT_SUPABASE_URL:-$PRODUCT_SUPABASE_URL}",
+      "$SECRET_PRODUCT_SUPABASE_URL",
+    );
+    assert.notEqual(missingFallback, sourceText);
+    assert.throws(
+      () => assertCoolifyBuildSecretsReachBuild(missingFallback, `${path} (missing build-arg fallback)`),
+      /must fall back to the PRODUCT_SUPABASE_URL build arg/,
+    );
+  }
+});
+
 test("the Plasmic project token is a BuildKit secret, never an ARG or ENV", async () => {
   const dockerfiles = ["../Dockerfile", "../../../ops/coolify/Dockerfile"];
   for (const path of dockerfiles) {
