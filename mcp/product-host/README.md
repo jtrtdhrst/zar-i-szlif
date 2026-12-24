@@ -20,6 +20,64 @@ Two read-only catalog tools plus two owner-scoped task tools, fixed column proje
 one shared task domain service behind both MCP and `/api/tasks`. There is no SQL executor,
 no arbitrary URL fetch, no admin surface and no way to address another user's rows.
 
+## Current tasks vs. team-task POC
+
+The four MCP tools below are the complete current Product Host tool surface. `list_tasks`
+and `manage_task` operate only on caller-owned `public.personal_tasks`: ownership is derived
+from the verified Supabase session (`auth.uid()`/RLS), and PostgREST receives the caller's
+bearer token. Team membership, invitations, and the bootstrap call described below are
+server-backed, but there is no team-owned task model, task-assignment tool, or
+activity-task relation in this MCP surface. The `sprawnosci` tools read a catalog; they do
+not associate a team task with a catalog item.
+
+Do not conflate these distinct features:
+
+- Product Web task/activity drafts in `localStorage` are browser-local, not server rows.
+- `personal_tasks` are server-backed personal tasks, not team-assigned tasks.
+- Product team membership and invitations are server-backed, but do not create a task/
+  activity relation.
+- Optional Google Tasks is an external Google integration; it is not Product team task
+  assignment or an MCP tool in the four-tool surface above.
+
+ZARI-794 proposes a separate, test-only team-activity/assigned-task POC. Its schema,
+authorization contract, and tool names remain proposals until that issue implements and
+verifies them against its dedicated TEST target. Do not infer POC implementation, production
+DDL, or authenticated POC calls from the team membership schema or this README.
+
+### Source and migration evidence (2026-12-24)
+
+The source baseline is Product `main` at
+`43d00890f50aaee962d9c1ba027e90c1e077fe81`. Repository source and migration tests describe
+contracts; they are not by themselves proof of which SQL is installed in a live database.
+The following later issue receipts supersede older “prepared, not applied” wording:
+
+- **Personal tasks:** `20261220_personal_tasks.sql` (rollback
+  `20261220_personal_tasks_rollback.sql`) was applied to the owner-identified Product
+  Supabase service `r2gnunvpkqwmuew1tupbf7lx` from protected PR #237 merge
+  `e8cf161fcaab1d4e6ff55c8d8d6becb34db11e6e` (forward blob
+  `e03e4cc980a0cdb0b74d0b576f28c7aae08e7c85`). The ZARI-647 operator receipt records
+  successful apply/readback, RLS/grants/audit checks and a restored pre-migration backup
+  (`01a29523-9e81-7420-a1cb-17009044100f`). Its later QA receipt records applicable
+  production personal-task checks as PASS using operator-observed evidence, while noting
+  that QA did not itself make an authenticated MCP call
+  (`01a29e26-8f1f-771f-ab84-f7ecfc0e8cd1`). This is evidence for the scoped personal-task
+  contract, not for team assignment or a live authenticated team-task POC.
+- **Team membership/invitations:** the team schema source is
+  `20261221_product_teams.sql` (PR #253, merge
+  `b0478335b0b788a836ffcb802d0422007af9ddc7`). ZARI-671 records the schema as present and
+  the ZARI-677/ZARI-682 database changes as applied. The function-grant correction is
+  `20261221_product_teams_function_grants.sql` (PR #254, merge
+  `3c793a55823b6250be4e8920e7473ee662c589b0`); the recipient-only invitation policy is
+  `20261221_product_teams_invitation_recipient.sql` (PR #257, merge
+  `0a7a1f4f8916f53dcc3ce047fa572718e457f876`), with live policy readback recorded in
+  ZARI-682. The later invitation revoke/resend migration
+  `20261224_product_teams_invitation_lifecycle.sql` was applied from PR #280 merge
+  `795900ece5bbfea05dd1f97ef0254a3295550081` (blob
+  `eabe045f836ca4536ed6d550d4ffe9e74c86c969); ZARI-773 records function/ACL readback.
+  That receipt explicitly says full restoreability is **NOT_VERIFIED** and authenticated
+  invitation E2E was **NOT_RUN**. These receipts do not claim every migration file in this
+  directory was applied.
+
 ## Tools
 
 All tools run every PostgREST request with the caller's own bearer token, so row level
@@ -492,10 +550,13 @@ policy**; the trigger stamps `archived_at`, bumps `version`, rejects owner/key c
 writes the audit row. `anon` gets nothing; `authenticated` gets only the granted
 statements.
 
-**It is prepared, not applied.** The actual Supabase target and its current schema could
-not be inspected from this task, so production DDL and real-data writes remain pending
-separate owner authorization and a verified rollback. The operator applies it to the
-intended database only after that check:
+**Applied to Product Supabase production.** The ZARI-647 operator receipt records the exact
+reviewed migration applied to service `r2gnunvpkqwmuew1tupbf7lx`, with collision preflight,
+RLS/grant/audit readback and a successfully restored pre-migration backup. See “Source and
+migration evidence” above for the PR, SHA/blob, and receipt. This historical authorization
+does not authorize any new migration or production write. The rollback below drops the task
+and audit tables and can delete task data; do not run it without a separate owner-approved
+data-preservation and rollback plan.
 
 ```bash
 psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 \
@@ -600,9 +661,15 @@ Residual privacy note: the normalized address is stored (not encrypted) in the n
 mirror table until the separate encryption/blind-index track lands; it is never returned by
 the API or MCP tools.
 
-**It is prepared, not applied.** The operator applies it to the Product Supabase target
-only after independent review, a protected merge, a restorable backup and a collision
-check:
+**The team model is present in Product Supabase production.** ZARI-671 records the team
+schema as present and its ZARI-677/ZARI-682 production changes as applied; ZARI-682 records
+live readback of the recipient-only invitation policy. The later invitation revoke/resend
+migration is separately evidenced by ZARI-773. See “Source and migration evidence” above.
+This is evidence from those specific issue receipts, not a fresh database inspection by
+this documentation change and not proof that every migration file in this directory was
+applied. Do not re-apply an already installed migration or infer team-task support from
+these team tables. The rollback below removes team data and requires a separate,
+owner-approved preservation and rollback plan.
 
 ```bash
 psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 \
