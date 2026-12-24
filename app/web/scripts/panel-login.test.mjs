@@ -139,6 +139,53 @@ test("an unsafe published design falls back instead of exposing credential contr
   }
 });
 
+test("the render path routes server-data queries to the authorized WAB host and restores the global", async () => {
+  const previous = globalThis.__PLASMIC_DATA_HOST;
+  delete globalThis.__PLASMIC_DATA_HOST;
+  try {
+    let attempts = 0;
+    const result = await buildPanelLogin({
+      env: { PRODUCT_PLASMIC_API_TOKEN: TOKEN },
+      retryDelayMs: 0,
+      render: (config) => {
+        attempts += 1;
+        assert.equal(globalThis.__PLASMIC_DATA_HOST, PLASMIC_HOST);
+        assert.equal(config.host, globalThis.__PLASMIC_DATA_HOST);
+        assert.doesNotMatch(globalThis.__PLASMIC_DATA_HOST, /data\.plasmic\.app/);
+        if (attempts === 1) throw new Error("status: 503 transient");
+        return {
+          html: '<a href="https://panel.zariszlif.pl/auth/?provider=google">Kontynuuj z Google</a>',
+          component: "NewPage",
+          path: "/",
+        };
+      },
+    });
+    assert.equal(result.status, "rendered");
+    assert.equal(attempts, 2);
+    assert.equal(globalThis.__PLASMIC_DATA_HOST, undefined);
+
+    globalThis.__PLASMIC_DATA_HOST = "https://previous.example";
+    let failedAttempts = 0;
+    const failed = await buildPanelLogin({
+      env: { PRODUCT_PLASMIC_API_TOKEN: TOKEN },
+      retryDelayMs: 0,
+      render: (config) => {
+        failedAttempts += 1;
+        assert.equal(globalThis.__PLASMIC_DATA_HOST, PLASMIC_HOST);
+        throw new Error(`denied ${config.apiToken}`);
+      },
+    });
+    assert.equal(failed.status, "fallback_render_failed");
+    assert.ok(failedAttempts > 1);
+    assert.equal(globalThis.__PLASMIC_DATA_HOST, "https://previous.example");
+    assert.doesNotMatch(failed.html, new RegExp(TOKEN));
+    assert.doesNotMatch(failed.html, /data\.plasmic\.app/);
+  } finally {
+    if (previous === undefined) delete globalThis.__PLASMIC_DATA_HOST;
+    else globalThis.__PLASMIC_DATA_HOST = previous;
+  }
+});
+
 test("a failed or empty render falls back without leaking the error or the token", async () => {
   let attempts = 0;
   const failed = await buildPanelLogin({

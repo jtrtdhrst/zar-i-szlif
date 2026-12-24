@@ -218,23 +218,33 @@ export async function buildPanelLogin({
       html: renderPanelLoginPage({ status: "fallback_unconfigured" }),
     };
   }
+  // The published loader hardcodes data.plasmic.app for server-data queries;
+  // point them at the same authorized WAB host as the loader so the project
+  // token and queries never leave the authorized origin.
+  const previousDataHost = globalThis.__PLASMIC_DATA_HOST;
+  globalThis.__PLASMIC_DATA_HOST = config.host;
   let design = null;
   let reason = "";
   let diagnostic = "";
-  for (let attempt = 1; attempt <= renderAttempts; attempt += 1) {
-    try {
-      design = await render(config);
-      reason = "";
-      diagnostic = "";
-      break;
-    } catch (error) {
-      design = null;
-      reason = classifyRenderError(error);
-      diagnostic = describeRenderError(error, config.apiToken);
-      if (attempt < renderAttempts && retryDelayMs > 0) {
-        await delay(retryDelayMs * attempt);
+  try {
+    for (let attempt = 1; attempt <= renderAttempts; attempt += 1) {
+      try {
+        design = await render(config);
+        reason = "";
+        diagnostic = "";
+        break;
+      } catch (error) {
+        design = null;
+        reason = classifyRenderError(error);
+        diagnostic = describeRenderError(error, config.apiToken);
+        if (attempt < renderAttempts && retryDelayMs > 0) {
+          await delay(retryDelayMs * attempt);
+        }
       }
     }
+  } finally {
+    if (previousDataHost === undefined) delete globalThis.__PLASMIC_DATA_HOST;
+    else globalThis.__PLASMIC_DATA_HOST = previousDataHost;
   }
   if (!design || typeof design.html !== "string" || !design.html.trim()) {
     return {
