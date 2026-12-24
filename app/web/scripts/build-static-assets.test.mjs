@@ -101,6 +101,13 @@ test("concatenated application bundle is one parseable classic script", async ()
 // ---- Product Supabase public configuration build input ----------------------
 
 const productEnv = ["PRODUCT_SUPABASE_URL", "PRODUCT_SUPABASE_PUBLISHABLE_KEY"];
+const plasmicEnv = [
+  "PRODUCT_PLASMIC_API_TOKEN",
+  "PRODUCT_PLASMIC_API_TOKEN_FILE",
+  "PRODUCT_PLASMIC_PROJECT_ID",
+  "PRODUCT_PLASMIC_COMPONENT",
+  "PRODUCT_PLASMIC_REVISION",
+];
 
 function fixtureJwt(payload) {
   const part = (value) => Buffer.from(JSON.stringify(value)).toString("base64url");
@@ -123,7 +130,7 @@ async function makeBuildWorkspace() {
 
 async function runBuild(workspace, fixture = {}) {
   const env = { ...process.env };
-  for (const name of productEnv) delete env[name];
+  for (const name of [...productEnv, ...plasmicEnv]) delete env[name];
   Object.assign(env, fixture);
   try {
     const { stdout, stderr } = await run(process.execPath, ["web/scripts/build-static.mjs"], {

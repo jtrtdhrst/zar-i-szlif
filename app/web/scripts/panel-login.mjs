@@ -157,6 +157,18 @@ function classifyRenderError(error) {
   return "render_error";
 }
 
+function sanitizeDiagnostic(value, token) {
+  let text = String(value ?? "").replace(/\s+/g, " ").trim();
+  if (token) text = text.split(token).join("[redacted]");
+  return text.slice(0, 240);
+}
+
+function describeRenderError(error, token) {
+  const name = String(error?.name ?? "Error");
+  const message = sanitizeDiagnostic(error?.message, token);
+  return message ? `${name}: ${message}` : name;
+}
+
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /**
@@ -208,14 +220,17 @@ export async function buildPanelLogin({
   }
   let design = null;
   let reason = "";
+  let diagnostic = "";
   for (let attempt = 1; attempt <= renderAttempts; attempt += 1) {
     try {
       design = await render(config);
       reason = "";
+      diagnostic = "";
       break;
     } catch (error) {
       design = null;
       reason = classifyRenderError(error);
+      diagnostic = describeRenderError(error, config.apiToken);
       if (attempt < renderAttempts && retryDelayMs > 0) {
         await delay(retryDelayMs * attempt);
       }
@@ -225,6 +240,7 @@ export async function buildPanelLogin({
     return {
       status: "fallback_render_failed",
       ...(reason ? { reason } : {}),
+      ...(diagnostic ? { diagnostic } : {}),
       html: renderPanelLoginPage({ status: "fallback_render_failed", reason }),
     };
   }

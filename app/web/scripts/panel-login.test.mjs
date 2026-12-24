@@ -157,6 +157,8 @@ test("a failed or empty render falls back without leaking the error or the token
   assert.match(failed.html, /name="panel-login-reason" content="render_error"/);
   assert.doesNotMatch(failed.html, /unauthorized|SyntaxError/);
   assert.doesNotMatch(failed.html, new RegExp(TOKEN));
+  assert.match(failed.diagnostic, /^Error: unauthorized \[redacted\]$/);
+  assert.doesNotMatch(failed.diagnostic, new RegExp(TOKEN));
 
   for (const empty of [null, {}, { html: "   " }]) {
     const result = await buildPanelLogin({ env: { PRODUCT_PLASMIC_API_TOKEN: TOKEN }, render: () => empty });
@@ -201,6 +203,8 @@ test("a persistent upstream failure records a safe reason code without response 
   assert.equal(result.reason, "upstream_5xx");
   assert.match(result.html, /name="panel-login-reason" content="upstream_5xx"/);
   assert.doesNotMatch(result.html, /bad gateway|response:|<html>/);
+  assert.match(result.diagnostic, /status: 502/);
+  assert.ok(result.diagnostic.length <= 240);
 });
 
 test("the fallback document is self-contained and keeps the password sign-in reachable", () => {
