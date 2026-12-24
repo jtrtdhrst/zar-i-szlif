@@ -94,9 +94,18 @@ export function assertCoolifyBuildSecretsReachBuild(
     const mount = mounts.get(name);
     assert.ok(
       mount,
-      `${path} build step must explicitly mount BuildKit secret ${name}; Coolify skips injection when the RUN already mounts a secret`,
+      `${path} build step must explicitly mount BuildKit secret ${name}; Coolify skips injection when the RUN already contains a secret mount`,
     );
-    assert.equal(mount.env, name, `${path} build step must expose secret ${name} as env ${name}`);
+    if (mount.env === name) continue;
+    assert.equal(
+      mount.env,
+      `SECRET_${name}`,
+      `${path} build step must expose secret ${name} as env ${name} or SECRET_${name}`,
+    );
+    assert.ok(
+      build.text.includes(`\${SECRET_${name}:-\$${name}}`),
+      `${path} build step must fall back to the ${name} build arg when the secret is absent`,
+    );
   }
 }
 

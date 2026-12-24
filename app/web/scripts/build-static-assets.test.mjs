@@ -257,13 +257,22 @@ test("Coolify secret regression rejects a build step that relies on skipped inje
       /must explicitly mount BuildKit secret PRODUCT_SUPABASE_URL/,
     );
     const wrongEnv = sourceText.replace(
-      "env=PRODUCT_SUPABASE_PUBLISHABLE_KEY",
+      "env=SECRET_PRODUCT_SUPABASE_PUBLISHABLE_KEY",
       "env=PRODUCT_SUPABASE_KEY",
     );
     assert.notEqual(wrongEnv, sourceText);
     assert.throws(
       () => assertCoolifyBuildSecretsReachBuild(wrongEnv, `${path} (wrong env)`),
-      /must expose secret PRODUCT_SUPABASE_PUBLISHABLE_KEY as env PRODUCT_SUPABASE_PUBLISHABLE_KEY/,
+      /must expose secret PRODUCT_SUPABASE_PUBLISHABLE_KEY as env PRODUCT_SUPABASE_PUBLISHABLE_KEY or SECRET_PRODUCT_SUPABASE_PUBLISHABLE_KEY/,
+    );
+    const missingFallback = sourceText.replaceAll(
+      "${SECRET_PRODUCT_SUPABASE_URL:-$PRODUCT_SUPABASE_URL}",
+      "$SECRET_PRODUCT_SUPABASE_URL",
+    );
+    assert.notEqual(missingFallback, sourceText);
+    assert.throws(
+      () => assertCoolifyBuildSecretsReachBuild(missingFallback, `${path} (missing build-arg fallback)`),
+      /must fall back to the PRODUCT_SUPABASE_URL build arg/,
     );
   }
 });

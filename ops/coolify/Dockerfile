@@ -41,12 +41,13 @@ RUN npm run lint && npm run typecheck && npm test
 # token, when configured, arrives only as a BuildKit secret file.
 # Coolify skips its build-secret injection on RUN lines that already mount a
 # secret, so mount the public Supabase inputs explicitly with the exact
-# secret id / env names Coolify uses.
+# secret ids Coolify uses. Secret values take precedence; the build-arg
+# defaults remain the fallback for CI/local builds and fail-closed empty.
 RUN --mount=type=secret,id=PRODUCT_PLASMIC_API_TOKEN \
-    --mount=type=secret,id=PRODUCT_SUPABASE_URL,env=PRODUCT_SUPABASE_URL \
-    --mount=type=secret,id=PRODUCT_SUPABASE_PUBLISHABLE_KEY,env=PRODUCT_SUPABASE_PUBLISHABLE_KEY \
+    --mount=type=secret,id=PRODUCT_SUPABASE_URL,env=SECRET_PRODUCT_SUPABASE_URL \
+    --mount=type=secret,id=PRODUCT_SUPABASE_PUBLISHABLE_KEY,env=SECRET_PRODUCT_SUPABASE_PUBLISHABLE_KEY \
     PRODUCT_PLASMIC_API_TOKEN_FILE=/run/secrets/PRODUCT_PLASMIC_API_TOKEN \
-    npm --prefix app run build
+    sh -c 'export PRODUCT_SUPABASE_URL="${SECRET_PRODUCT_SUPABASE_URL:-$PRODUCT_SUPABASE_URL}" PRODUCT_SUPABASE_PUBLISHABLE_KEY="${SECRET_PRODUCT_SUPABASE_PUBLISHABLE_KEY:-$PRODUCT_SUPABASE_PUBLISHABLE_KEY}"; npm --prefix app run build'
 
 # The official nginx entrypoint writes the exact runtime SOURCE_COMMIT into
 # the served static artifact; it is present even when Coolify excludes source
