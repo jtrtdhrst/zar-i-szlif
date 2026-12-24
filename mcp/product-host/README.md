@@ -573,6 +573,8 @@ email keyed by `auth.users.id` for invite lookup and is never readable through t
 | `rpc/product_team_bootstrap()` | `team_id uuid` | idempotent; provisions the caller's isolated personal team on first call |
 | `rpc/product_team_invite(p_email text)` | `invitation_id uuid` | `drużynowy` only; retry returns the pending invitation |
 | `rpc/product_team_accept_invitation(p_invitation_id uuid)` | `team_id uuid` | invitee only; leaves a previous team; a leader with other members must transfer first; retry is idempotent |
+| `rpc/product_team_revoke_invitation(p_invitation_id uuid)` | `revoked_at timestamptz` | `drużynowy` of the invitation's own team only; idempotent retry returns the same timestamp; accepted invitations are not revocable |
+| `rpc/product_team_resend_invitation(p_invitation_id uuid)` | `expires_at timestamptz` | same leader/team check; extends the same invitation to `now() + 14 days` without sending email; revoked or accepted invitations are rejected |
 | `rpc/product_team_transfer_leadership(p_new_leader uuid)` | `void` | current `drużynowy` only; target must be an ACTIVE member |
 | `select` on `product_teams`, `product_team_memberships` | caller's team and members | no PII: opaque `user_id`s, role, dates |
 | `select` on `product_team_invitations` | team's invitations and the caller's own | `drużynowy` for the whole team, otherwise only rows with `invitee_id = auth.uid()`; never an email |
@@ -809,6 +811,50 @@ Rollback (`20261224_google_integrations_rollback.sql`) drops only the two tables
 triggers and trigger functions; disconnect users first if Google grants must also be
 revoked. `test/google-integrations.test.ts` pins the RLS, grants, immutability and
 additive rollback contract.
+### Invitation revoke, resend and expiry lifecycle (`20261224_product_teams_invitation_lifecycle.sql`)
+
+Additive migration for ZARI-773. It adds the two missing invitation actions without
+changing any existing table, policy, row or function: `product_team_revoke_invitation`
+returns the row's `revoked_at` (same timestamp on an idempotent retry; an accepted
+invitation raises `22023`), and `product_team_resend_invitation` extends the same
+invitation row to `now() + 14 days` and returns the new expiry (it revives an expired
+pending invitation; accepted, revoked or retired-team invitations raise `22023`). Both
+accept only the active `drużynowy` of the invitation's own team, serialize on the caller
+advisory lock and lock the invitation row, so a concurrent revoke/accept cannot both
+apply; a foreign or unknown invitation returns `P0002` without revealing another team's
+rows. Both are `SECURITY DEFINER` with empty `search_path`, `authenticated` gets EXECUTE,
+and `public`/`anon` get nothing. It must run after the base teams migration and the
+email-resolution consistency migration:
+
+```bash
+psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 \
+  -f mcp/product-host/migrations/20261224_product_teams_invitation_lifecycle.sql
+```
+
+Verify:
+
+```sql
+select has_function_privilege('anon', 'public.product_team_revoke_invitation(uuid)', 'EXECUTE') as anon_revoke,
+       has_function_privilege('authenticated', 'public.product_team_revoke_invitation(uuid)', 'EXECUTE') as authenticated_revoke,
+       has_function_privilege('anon', 'public.product_team_resend_invitation(uuid)', 'EXECUTE') as anon_resend,
+       has_function_privilege('authenticated', 'public.product_team_resend_invitation(uuid)', 'EXECUTE') as authenticated_resend;
+```
+
+Rollback drops only the two functions and preserves every row:
+
+```bash
+psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 \
+  -f mcp/product-host/migrations/20261224_product_teams_invitation_lifecycle_rollback.sql
+```
+
+`test/team-invitation-lifecycle-migration.test.ts` pins all three SQL files and, when
+`MIGRATION_TEAMS_INVITATION_LIFECYCLE_TEST_URL` points at a disposable database with
+`psql` installed, runs the fixture
+(`migrations/20261224_product_teams_invitation_lifecycle_test.sql`: leader-only
+authorization, cross-team and anon denial, revoke idempotency and terminal state,
+re-invite after revoke, accepted-invitation immutability, expiry rejection before
+resend, resend extension without identity change, retired-team rejection), the
+authenticated-only ACL, a concurrent revoke/accept race and rollback preservation.
 
 ## Deployment contract
 
