@@ -288,7 +288,7 @@ jobs:
           set -euo pipefail
           name="$CI_CANARY_NAME"
           trap 'docker rm -f "$name" >/dev/null 2>&1 || true' EXIT
-          docker run -d --name "$name" --network none --memory 384m --memory-swap 384m --cpus 1 -e SOURCE_COMMIT="${GITHUB_SHA}" "$CI_VERIFIED_TAG"
+          docker run -d --name "$name" --network none --add-host supabase-staging.51.89.174.58.sslip.io:127.0.0.1 --memory 384m --memory-swap 384m --cpus 1 -e SOURCE_COMMIT="${GITHUB_SHA}" "$CI_VERIFIED_TAG"
           # Preserved from the retired Web OCI publisher: the real nginx
           # entrypoint must answer its health endpoint, not only emit a file.
           # The entrypoint writes __release.json before nginx listens, so probe
