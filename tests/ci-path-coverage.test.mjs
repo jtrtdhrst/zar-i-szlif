@@ -13,6 +13,10 @@ import {
   readProjectEnumeration,
   trackedPaths,
 } from "../scripts/ci-path-coverage.mjs";
+import {
+  assertProductWebBuildContract,
+  normalizeCoolifyDockerfile,
+} from "./dockerfile-contract.mjs";
 
 const workflow = readFileSync(
   new URL("../.github/workflows/product-ci.yml", import.meta.url),
@@ -517,13 +521,36 @@ test("Product Web Coolify watch paths track artifact-producing build inputs, not
     "README.md",
   ]) assert.equal(matches(nonRuntimePath), false, nonRuntimePath);
 
-  assert.match(dockerfile, /^COPY \. \.$/m);
-  assert.match(dockerfile, /RUN npm ci --include=dev/);
-  assert.match(dockerfile, /RUN npm run lint && npm run typecheck && npm test/);
-  assert.match(dockerfile, /node scripts\/coolify-healthz-smoke\.mjs/);
-  assert.match(dockerfile, /npm --prefix app run build/);
+  assertProductWebBuildContract(dockerfile);
   assert.equal(packageJson.scripts.prepare, "node scripts/install-git-hooks.mjs");
   assert.equal(packageJson.scripts.lint, "node scripts/lint.mjs");
+});
+
+test("Product Web Dockerfile contract accepts Coolify BuildKit secret injection (fixture)", () => {
+  const live = readFileSync(new URL("../ops/coolify/Dockerfile", import.meta.url), "utf8");
+  const pristine = normalizeCoolifyDockerfile(live);
+  assertProductWebBuildContract(pristine);
+  assertProductWebBuildContract(live);
+
+  const injected = pristine
+    .replace(
+      /^FROM (.+)$/gm,
+      'FROM $1\nARG COOLIFY_BUILD_SECRETS_HASH="fixture-hash"',
+    )
+    .replace(
+      /^RUN /gm,
+      "RUN --mount=type=secret,id=PRODUCT_PLASMIC_API_TOKEN,env=PRODUCT_PLASMIC_API_TOKEN ",
+    );
+  assert.notEqual(injected, pristine);
+  assert.equal(normalizeCoolifyDockerfile(injected), pristine);
+  assertProductWebBuildContract(injected);
+
+  const missingNpmCi = injected.replace(
+    /RUN --mount=type=secret,\S+ npm ci --include=dev/,
+    "RUN true",
+  );
+  assert.notEqual(missingNpmCi, injected);
+  assert.throws(() => assertProductWebBuildContract(missingNpmCi), /npm ci --include=dev/);
 });
 
 test("the website lane fails closed on real source (fixture)", () => {
