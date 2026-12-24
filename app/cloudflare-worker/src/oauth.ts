@@ -53,7 +53,7 @@ export function createKompasOAuthProvider(options: {
       resource: `${canonicalOrigin}/mcp`,
       authorization_servers: [canonicalOrigin],
       scopes_supported: [...MCP_SCOPES],
-      resource_name: "Kompas Zbiórek",
+      resource_name: "Żar i Szlif",
     },
   });
 }
