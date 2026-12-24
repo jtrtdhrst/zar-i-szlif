@@ -51,7 +51,7 @@ test("the project token can come from a BuildKit secret file", () => {
       return `${TOKEN}\n`;
     }
   );
-  assert.equal(config.apiToken, TOKEN);
+  assert.equal(config.token, TOKEN);
 });
 
 test("an unreadable or empty secret file falls back instead of throwing", () => {
@@ -73,7 +73,7 @@ test("the secret file takes precedence over a local token variable", () => {
     },
     () => TOKEN
   );
-  assert.equal(config.apiToken, TOKEN);
+  assert.equal(config.token, TOKEN);
 });
 
 test("an authorized project, component and revision are passed through with a pinned host", () => {
@@ -86,7 +86,7 @@ test("an authorized project, component and revision are passed through with a pi
   });
   assert.deepEqual(config, {
     projectId: "abc123XYZ",
-    apiToken: TOKEN,
+    token: TOKEN,
     host: PLASMIC_HOST,
     component: "Auth/Panel",
     revision: "21",
@@ -172,7 +172,7 @@ test("the render path routes server-data queries to the authorized WAB host and 
       render: (config) => {
         failedAttempts += 1;
         assert.equal(globalThis.__PLASMIC_DATA_HOST, PLASMIC_HOST);
-        throw new Error(`denied ${config.apiToken}`);
+        throw new Error(`denied ${config.token}`);
       },
     });
     assert.equal(failed.status, "fallback_render_failed");
@@ -381,6 +381,26 @@ test("the generated panel-ssr vendor bundle surfaces loader errors without a dyn
         return true;
       }
     );
+  } finally {
+    stub.server.close();
+  }
+});
+
+test("buildPanelLogin config matches the real vendor renderer contract", async () => {
+  const { renderPlasmicPage } = await import(VENDOR_BUNDLE.href);
+  const projectId = "uSQPKY9PsZvrZSxJGSdBbi";
+  const token = "vendor-contract-token-12345678";
+  const stub = await startLoaderStub({ projectId });
+  try {
+    const result = await buildPanelLogin({
+      env: { PRODUCT_PLASMIC_API_TOKEN: token },
+      retryDelayMs: 0,
+      render: (config) => renderPlasmicPage({ ...config, host: stub.host }),
+    });
+    assert.equal(result.status, "rendered");
+    assert.match(result.html, /Kontynuuj z Google/);
+    assert.match(result.html, /name="panel-login-status" content="rendered"/);
+    assert.ok(stub.requests.some((request) => request.tokenHeader === `${projectId}:${token}`));
   } finally {
     stub.server.close();
   }

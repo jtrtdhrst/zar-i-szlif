@@ -46,17 +46,17 @@ export function parsePlasmicConfig(
   env = {},
   readSecret = (path) => readFileSync(path, "utf8")
 ) {
-  const apiToken = readProjectToken(env, readSecret);
-  if (!apiToken) return null;
+  const token = readProjectToken(env, readSecret);
+  if (!token) return null;
   const projectId = String(env.PRODUCT_PLASMIC_PROJECT_ID ?? "").trim() || DEFAULT_PROJECT_ID;
   const component = String(env.PRODUCT_PLASMIC_COMPONENT ?? "").trim();
   const revision = String(env.PRODUCT_PLASMIC_REVISION ?? "").trim();
-  if (!PROJECT_ID.test(projectId) || !API_TOKEN.test(apiToken)) return null;
+  if (!PROJECT_ID.test(projectId) || !API_TOKEN.test(token)) return null;
   if (component && !COMPONENT.test(component)) return null;
   if (revision && !REVISION.test(revision)) return null;
   return {
     projectId,
-    apiToken,
+    token,
     host: PLASMIC_HOST,
     ...(component ? { component } : {}),
     ...(revision ? { revision } : {}),
@@ -236,7 +236,7 @@ export async function buildPanelLogin({
       } catch (error) {
         design = null;
         reason = classifyRenderError(error);
-        diagnostic = describeRenderError(error, config.apiToken);
+        diagnostic = describeRenderError(error, config.token);
         if (attempt < renderAttempts && retryDelayMs > 0) {
           await delay(retryDelayMs * attempt);
         }
