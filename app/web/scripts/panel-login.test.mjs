@@ -1,6 +1,7 @@
 // Focused tests for the build-time Plasmic panel host and its /auth fallback.
 import test from "node:test";
 import assert from "node:assert/strict";
+import http from "node:http";
 import {
   DEFAULT_PROJECT_ID,
   PLASMIC_HOST,
@@ -164,4 +165,127 @@ test("the fallback document is self-contained and keeps the password sign-in rea
   assert.match(html, /href="\/auth\/"/);
   assert.match(html, /noindex/);
   assert.doesNotMatch(html, /<script/);
+});
+
+const VENDOR_BUNDLE = new URL("../vendor/panel-ssr.mjs", import.meta.url);
+
+function startLoaderStub({ projectId, fail = false }) {
+  const bundle = {
+    bundleKey: "test-panel-bundle",
+    projects: [{ id: projectId, remoteFonts: [] }],
+    components: [
+      {
+        id: "panel-id",
+        projectId,
+        name: "Panel",
+        displayName: "Panel",
+        isPage: true,
+        path: "/",
+        entry: "entry.js",
+        usedComponents: [],
+        isCode: false,
+        cssFile: "entrypoint.css",
+      },
+    ],
+    modules: {
+      browser: [{ fileName: "entrypoint.css", type: "asset", source: "" }],
+      server: [
+        {
+          fileName: "entry.js",
+          type: "code",
+          imports: [],
+          code: 'var React=require("react");exports.default=function Panel(){return React.createElement("section",null,React.createElement("a",{href:"/auth/?provider=google"},"Kontynuuj z Google"));};',
+        },
+        {
+          fileName: "root-provider.js",
+          type: "code",
+          imports: [],
+          code: 'var React=require("react");exports.default=function RootProvider(props){return React.createElement(React.Fragment,null,props.children);};',
+        },
+      ],
+    },
+    globalGroups: [],
+    activeSplits: [],
+  };
+  const requests = [];
+  const server = http.createServer((req, res) => {
+    const url = new URL(req.url, "http://127.0.0.1");
+    requests.push({
+      path: url.pathname,
+      tokenHeader: req.headers["x-plasmic-api-project-tokens"],
+    });
+    if (fail) {
+      res.writeHead(500, { "content-type": "application/json" });
+      res.end(JSON.stringify({ error: { message: "stub loader denied" } }));
+      return;
+    }
+    if (url.pathname === "/api/v1/loader/code/published") {
+      res.writeHead(302, { location: "/bundle.json" });
+      res.end();
+      return;
+    }
+    if (url.pathname === "/bundle.json") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify(bundle));
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+  return new Promise((resolve) => {
+    server.listen(0, "127.0.0.1", () => {
+      const { port } = server.address();
+      resolve({ server, host: `http://127.0.0.1:${port}`, requests });
+    });
+  });
+}
+
+test("the generated panel-ssr vendor bundle imports as ESM and renders through the loader", async () => {
+  const { renderPlasmicPage } = await import(VENDOR_BUNDLE.href);
+  assert.equal(typeof renderPlasmicPage, "function");
+  const projectId = "uSQPKY9PsZvrZSxJGSdBbi";
+  const token = "vendor-test-token-12345678";
+  const stub = await startLoaderStub({ projectId });
+  try {
+    const design = await renderPlasmicPage({
+      projectId,
+      token,
+      host: stub.host,
+      component: "Panel",
+      revision: "22",
+    });
+    assert.equal(design.component, "Panel");
+    assert.equal(design.path, "/");
+    assert.match(design.html, /Kontynuuj z Google/);
+    assert.match(design.html, /href="\/auth\/\?provider=google"/);
+    assert.ok(stub.requests.some((request) => request.path === "/api/v1/loader/code/published"));
+    assert.ok(stub.requests.some((request) => request.tokenHeader === `${projectId}:${token}`));
+  } finally {
+    stub.server.close();
+  }
+});
+
+test("the generated panel-ssr vendor bundle surfaces loader errors without a dynamic require", async () => {
+  const { renderPlasmicPage } = await import(VENDOR_BUNDLE.href);
+  const projectId = "uSQPKY9PsZvrZSxJGSdBbi";
+  const stub = await startLoaderStub({ projectId, fail: true });
+  try {
+    await assert.rejects(
+      () =>
+        renderPlasmicPage({
+          projectId,
+          token: "vendor-test-token-12345678",
+          host: stub.host,
+          component: "Panel",
+          revision: "22",
+        }),
+      (error) => {
+        assert.match(error.message, /stub loader denied/);
+        assert.doesNotMatch(error.message, /Dynamic require/);
+        return true;
+      }
+    );
+  } finally {
+    stub.server.close();
+  }
 });
