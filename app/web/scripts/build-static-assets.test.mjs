@@ -96,6 +96,7 @@ test("generated Plasmic panel login page is safe with or without the published d
   }
   const index = await readFile(new URL("index.html", output), "utf8");
   assert.match(index, /<title>Żar i Szlif<\/title>/);
+  assert.doesNotMatch(index, /Kompas Zbiórek|Kompasu Zbiórek|Kompas ma już dostęp|Kompas zapamiętuje/u);
   for (const page of ["auth/index.html", "oauth/consent/index.html"]) {
     const built = await readFile(new URL(page, output), "utf8");
     assert.match(built, /Żar i Szlif/);
