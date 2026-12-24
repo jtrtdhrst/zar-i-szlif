@@ -22,6 +22,20 @@ export type LogLevel = "debug" | "info" | "warn" | "error";
 /** Where the client-visible Supabase origin came from. */
 export type PublicSupabaseOriginSource = "explicit" | "fallback";
 
+/**
+ * Dedicated OAuth client for the optional Google Calendar/Tasks integration.
+ * Deliberately separate from Supabase sign-in and from the legacy MCP worker's
+ * `GOOGLE_CLIENT_*` secrets: signing in never requests these scopes and this
+ * client is only used after the user starts the integration from Product Web.
+ */
+export interface GoogleIntegrationConfig {
+  clientId: string;
+  clientSecret: string;
+  redirectUri: string;
+  /** 32-byte AES-256-GCM key used for token and OAuth-state encryption. */
+  tokenKey: Buffer;
+}
+
 export interface Config {
   /** HTTP port. */
   port: number;
@@ -84,6 +98,12 @@ export interface Config {
    * publishing an unverified revision.
    */
   sourceCommit: string | null;
+  /**
+   * Optional per-user Google Calendar/Tasks integration. Absent when none of
+   * its environment variables are set; partial or malformed configuration
+   * refuses to start instead of exposing a broken OAuth flow.
+   */
+  googleIntegration?: GoogleIntegrationConfig | undefined;
 }
 
 export class ConfigError extends Error {
@@ -311,6 +331,70 @@ function parseLegacyIssuer(
   return { issuer, until: Math.floor(untilMs / 1000) };
 }
 
+function parseGoogleTokenKey(raw: string): Buffer {
+  const value = raw.trim();
+  let key: Buffer | null = null;
+  if (/^[0-9a-fA-F]{64}$/.test(value)) key = Buffer.from(value, "hex");
+  else if (/^[A-Za-z0-9_-]{43}$/.test(value)) key = Buffer.from(value, "base64url");
+  else if (/^[A-Za-z0-9+/]{43}=?$/.test(value)) key = Buffer.from(value, "base64");
+  if (!key || key.length !== 32) {
+    throw new ConfigError(
+      "GOOGLE_INTEGRATION_TOKEN_KEY must encode exactly 32 bytes (base64url, base64 or 64 hex chars)",
+    );
+  }
+  return key;
+}
+
+function parseGoogleRedirectUri(raw: string, productWebOrigin: string): string {
+  const value = raw.trim();
+  let parsed: URL;
+  try {
+    parsed = new URL(value);
+  } catch {
+    throw new ConfigError(`GOOGLE_INTEGRATION_REDIRECT_URI must be an absolute URL, got ${value}`);
+  }
+  const loopback = parsed.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(parsed.hostname);
+  if (parsed.protocol !== "https:" && !loopback) {
+    throw new ConfigError("GOOGLE_INTEGRATION_REDIRECT_URI must use https (http only for loopback)");
+  }
+  if (parsed.username || parsed.password || parsed.hash || parsed.search) {
+    throw new ConfigError("GOOGLE_INTEGRATION_REDIRECT_URI must not carry credentials, query or fragment");
+  }
+  if (
+    parsed.origin !== productWebOrigin ||
+    (parsed.pathname !== "/integrations/google/callback" &&
+      parsed.pathname !== "/integrations/google/callback/")
+  ) {
+    throw new ConfigError(
+      "GOOGLE_INTEGRATION_REDIRECT_URI must be the Product Web Google callback path on PRODUCT_WEB_ORIGIN",
+    );
+  }
+  return parsed.href;
+}
+
+function parseGoogleIntegrationConfig(
+  env: NodeJS.ProcessEnv,
+  productWebOrigin: string,
+): GoogleIntegrationConfig | undefined {
+  const names = [
+    "GOOGLE_INTEGRATION_CLIENT_ID",
+    "GOOGLE_INTEGRATION_CLIENT_SECRET",
+    "GOOGLE_INTEGRATION_TOKEN_KEY",
+    "GOOGLE_INTEGRATION_REDIRECT_URI",
+  ];
+  if (!names.some((name) => env[name]?.trim())) return undefined;
+  return {
+    clientId: required(env, "GOOGLE_INTEGRATION_CLIENT_ID"),
+    clientSecret: required(env, "GOOGLE_INTEGRATION_CLIENT_SECRET"),
+    tokenKey: parseGoogleTokenKey(required(env, "GOOGLE_INTEGRATION_TOKEN_KEY")),
+    redirectUri: parseGoogleRedirectUri(
+      env.GOOGLE_INTEGRATION_REDIRECT_URI?.trim() ||
+        `${productWebOrigin}/integrations/google/callback/`,
+      productWebOrigin,
+    ),
+  };
+}
+
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const port = parsePort(env);
   const publicOrigin = parseHttpUrl(
@@ -345,5 +429,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     environment: parseEnvironment(env),
     logLevel: parseLogLevel(env),
     sourceCommit: parseSourceCommit(env.SOURCE_COMMIT),
+    googleIntegration: parseGoogleIntegrationConfig(env, productWebOrigin),
   };
 }

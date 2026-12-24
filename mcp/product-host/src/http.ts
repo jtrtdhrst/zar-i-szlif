@@ -17,7 +17,7 @@
 import { createServer } from "node:http";
 import type { IncomingMessage, Server, ServerResponse } from "node:http";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
-import { AuthError, type Authenticator } from "./auth.ts";
+import { AuthError, type AuthenticatedActor, type Authenticator } from "./auth.ts";
 import {
   RELEASE_SOURCE,
   SERVICE_NAME,
@@ -36,6 +36,17 @@ import {
   type TaskService,
 } from "./tasks.ts";
 import { TeamEnrollmentError, type TeamService } from "./teams.ts";
+import {
+  GoogleConsentError,
+  GoogleIdempotencyConflictError,
+  GoogleNotConnectedError,
+  GoogleOAuthError,
+  GooglePermissionError,
+  GoogleReconnectRequiredError,
+  GoogleUpstreamError,
+  GoogleWriteInProgressError,
+  type GoogleIntegrationService,
+} from "./google-integrations.ts";
 
 const MAX_BODY_BYTES = 256 * 1024;
 
@@ -49,8 +60,15 @@ const CORS_METHODS = "GET, POST, PATCH";
 const CORS_HEADERS = "authorization, content-type, cache-control, pragma";
 const CORS_MAX_AGE_SECONDS = 600;
 
-function isTasksPath(pathname: string): boolean {
-  return pathname === "/api/tasks" || pathname.startsWith("/api/tasks/");
+const GOOGLE_INTEGRATION_PREFIX = "/api/integrations/google";
+
+function isApiPath(pathname: string): boolean {
+  return (
+    pathname === "/api/tasks" ||
+    pathname.startsWith("/api/tasks/") ||
+    pathname === GOOGLE_INTEGRATION_PREFIX ||
+    pathname.startsWith(`${GOOGLE_INTEGRATION_PREFIX}/`)
+  );
 }
 
 export interface AppDeps {
@@ -60,6 +78,7 @@ export interface AppDeps {
   repository: SprawnoscRepository;
   tasks: TaskService;
   teams: TeamService;
+  googleIntegration?: GoogleIntegrationService | undefined;
 }
 
 class HttpError extends Error {
@@ -158,7 +177,7 @@ function intParam(raw: string | null, fallback: number, name: string): number {
 }
 
 export function createApp(deps: AppDeps): Server {
-  const { config, logger, authenticate, repository, tasks, teams } = deps;
+  const { config, logger, authenticate, repository, tasks, teams, googleIntegration } = deps;
   const challenge = `Bearer resource_metadata="${config.publicOrigin}/.well-known/oauth-protected-resource"`;
 
   /**
@@ -201,14 +220,15 @@ export function createApp(deps: AppDeps): Server {
     }
   }
 
-  /** Authenticate and enroll the caller; returns the raw token, or null after answering. */
+  /** Authenticate and enroll the caller; returns the token and actor, or null after answering. */
   async function authenticateCaller(
     req: IncomingMessage,
     res: ServerResponse,
     surface: string,
-  ): Promise<string | null> {
+  ): Promise<{ accessToken: string; actor: AuthenticatedActor } | null> {
+    let actor: AuthenticatedActor;
     try {
-      const actor = await authenticate(req.headers.authorization);
+      actor = await authenticate(req.headers.authorization);
       logger.debug(`${surface} request`, { actor: actor.sub, method: req.method });
     } catch (error) {
       const reason = error instanceof AuthError ? error.reason : "invalid_token";
@@ -222,19 +242,19 @@ export function createApp(deps: AppDeps): Server {
       return null;
     }
     const accessToken = extractToken(req.headers.authorization);
-    return (await enrollCaller(accessToken, res, surface)) ? accessToken : null;
+    return (await enrollCaller(accessToken, res, surface)) ? { accessToken, actor } : null;
   }
 
   async function handleMcp(req: IncomingMessage, res: ServerResponse): Promise<void> {
-    const accessToken = await authenticateCaller(req, res, "mcp");
-    if (accessToken === null) return;
+    const caller = await authenticateCaller(req, res, "mcp");
+    if (caller === null) return;
 
     const body = await readJsonBody(req);
 
     const mcpServer = createProductMcpServer({
       repository,
       tasks,
-      accessToken,
+      accessToken: caller.accessToken,
       logger,
       environment: config.environment,
     });
@@ -255,7 +275,7 @@ export function createApp(deps: AppDeps): Server {
     await transport.handleRequest(req, res, body);
   }
 
-  function sendTaskApiError(res: ServerResponse, error: unknown): void {
+  function sendApiError(res: ServerResponse, error: unknown): void {
     if (error instanceof InvalidArgumentError) {
       sendJson(res, 400, { error: "invalid_request", message: error.message });
       return;
@@ -271,12 +291,49 @@ export function createApp(deps: AppDeps): Server {
       });
       return;
     }
+    if (error instanceof GoogleNotConnectedError) {
+      sendJson(res, 409, { error: "google_not_connected" });
+      return;
+    }
+    if (error instanceof GoogleReconnectRequiredError) {
+      sendJson(res, 409, { error: "google_reconnect_required" });
+      return;
+    }
+    if (error instanceof GoogleConsentError) {
+      sendJson(res, 409, { error: "google_consent_required" });
+      return;
+    }
+    if (error instanceof GoogleOAuthError) {
+      sendJson(res, 400, { error: "google_oauth_failed" });
+      return;
+    }
+    if (error instanceof GooglePermissionError) {
+      sendJson(res, 403, { error: "google_permission_denied" });
+      return;
+    }
+    if (error instanceof GoogleWriteInProgressError) {
+      sendJson(res, 409, { error: "google_write_in_progress", retryable: true });
+      return;
+    }
+    if (error instanceof GoogleIdempotencyConflictError) {
+      sendJson(res, 409, { error: "idempotency_conflict" });
+      return;
+    }
+    if (error instanceof GoogleUpstreamError) {
+      logger.warn("google integration upstream failure", {
+        status: error.status,
+        retryable: error.retryable,
+      });
+      const status = error.status === 429 ? 429 : 502;
+      sendJson(res, status, { error: "google_upstream_error", retryable: error.retryable });
+      return;
+    }
     if (error instanceof HttpError) {
       sendJson(res, error.status, { error: error.message });
       return;
     }
     if (error instanceof PostgrestError) {
-      logger.warn("personal task api upstream failure", { status: error.status });
+      logger.warn("api upstream failure", { status: error.status });
       if (error.status === 401) {
         sendJson(res, 401, { error: "invalid_token" }, { "www-authenticate": challenge });
       } else if (error.status === 403) {
@@ -288,7 +345,7 @@ export function createApp(deps: AppDeps): Server {
       }
       return;
     }
-    logger.error("unhandled personal task api failure", {
+    logger.error("unhandled product api failure", {
       reason: error instanceof Error ? error.name : typeof error,
     });
     sendJson(res, 500, { error: "internal_error" });
@@ -299,8 +356,9 @@ export function createApp(deps: AppDeps): Server {
     res: ServerResponse,
     pathname: string,
   ): Promise<void> {
-    const accessToken = await authenticateCaller(req, res, "api");
-    if (accessToken === null) return;
+    const caller = await authenticateCaller(req, res, "api");
+    if (caller === null) return;
+    const { accessToken } = caller;
 
     try {
       if (pathname === "/api/tasks" && req.method === "GET") {
@@ -343,7 +401,88 @@ export function createApp(deps: AppDeps): Server {
       }
       sendJson(res, 405, { error: "method_not_allowed" }, { allow: "GET, POST, PATCH" });
     } catch (error) {
-      sendTaskApiError(res, error);
+      sendApiError(res, error);
+    }
+  }
+
+  async function handleGoogleIntegrationApi(
+    req: IncomingMessage,
+    res: ServerResponse,
+    pathname: string,
+  ): Promise<void> {
+    const caller = await authenticateCaller(req, res, "integrations");
+    if (caller === null) return;
+    const { accessToken, actor } = caller;
+    try {
+      if (pathname === `${GOOGLE_INTEGRATION_PREFIX}/status` && req.method === "GET") {
+        if (!googleIntegration) {
+          sendJson(res, 200, {
+            configured: false,
+            connected: false,
+            status: "unavailable",
+            googleEmail: null,
+            timeZone: null,
+            calendarReady: false,
+            taskListReady: false,
+          });
+          return;
+        }
+        sendJson(res, 200, await googleIntegration.status(accessToken));
+        return;
+      }
+      if (!googleIntegration) {
+        sendJson(res, 503, { error: "google_integration_unavailable" });
+        return;
+      }
+      if (pathname === `${GOOGLE_INTEGRATION_PREFIX}/connect` && req.method === "POST") {
+        const record = asRecord(await readJsonBody(req));
+        const result = await googleIntegration.startConnect(actor.sub, {
+          timeZone: readString(record, "timeZone"),
+        });
+        sendJson(res, 200, result);
+        return;
+      }
+      if (pathname === `${GOOGLE_INTEGRATION_PREFIX}/complete` && req.method === "POST") {
+        const record = asRecord(await readJsonBody(req));
+        const status = await googleIntegration.completeConnect(accessToken, actor.sub, {
+          code: readString(record, "code") ?? "",
+          state: readString(record, "state") ?? "",
+        });
+        sendJson(res, 200, status);
+        return;
+      }
+      if (pathname === `${GOOGLE_INTEGRATION_PREFIX}/disconnect` && req.method === "POST") {
+        sendJson(res, 200, await googleIntegration.disconnect(accessToken, actor.sub));
+        return;
+      }
+      if (pathname === `${GOOGLE_INTEGRATION_PREFIX}/calendar/events` && req.method === "POST") {
+        const record = asRecord(await readJsonBody(req));
+        const result = await googleIntegration.createCalendarEvent(accessToken, actor.sub, {
+          title: readString(record, "title") ?? "",
+          description: readNullableString(record, "description"),
+          location: readNullableString(record, "location"),
+          start: readString(record, "start") ?? "",
+          end: readString(record, "end") ?? "",
+          timeZone: readString(record, "timeZone"),
+          idempotencyKey: readString(record, "idempotencyKey") ?? "",
+        });
+        sendJson(res, 201, result);
+        return;
+      }
+      if (pathname === `${GOOGLE_INTEGRATION_PREFIX}/tasks` && req.method === "POST") {
+        const record = asRecord(await readJsonBody(req));
+        const result = await googleIntegration.createTask(accessToken, actor.sub, {
+          title: readString(record, "title") ?? "",
+          notes: readNullableString(record, "notes"),
+          due: readNullableString(record, "due"),
+          idempotencyKey: readString(record, "idempotencyKey") ?? "",
+        });
+        sendJson(res, 201, result);
+        return;
+      }
+      sendJson(res, 405, { error: "method_not_allowed" }, { allow: "GET, POST" });
+    } catch (error) {
+      sendApiError(res, error);
     }
   }
 
@@ -353,7 +492,7 @@ export function createApp(deps: AppDeps): Server {
       const pathname = new URL(req.url ?? "/", "http://localhost").pathname.replace(/\/+$/, "") || "/";
 
       try {
-        if (isTasksPath(pathname)) {
+        if (isApiPath(pathname)) {
           // The browser compares the whole Origin value, so only an exact match
           // gets CORS headers; every other origin is refused before auth and
           // before any data access. A request without Origin (curl, MCP
@@ -435,6 +574,13 @@ export function createApp(deps: AppDeps): Server {
         }
         if (pathname === "/api/tasks" || pathname.startsWith("/api/tasks/")) {
           await handleTasksApi(req, res, pathname);
+          return;
+        }
+        if (
+          pathname === GOOGLE_INTEGRATION_PREFIX ||
+          pathname.startsWith(`${GOOGLE_INTEGRATION_PREFIX}/`)
+        ) {
+          await handleGoogleIntegrationApi(req, res, pathname);
           return;
         }
         sendJson(res, 404, { error: "not_found" });

@@ -8,11 +8,12 @@ const runtimeParts = [
   "../registry/kompas/blocks/stage-checklist.js",
   "../registry/kompas/shells/app-shell.js"
 ];
-const [baseCss, extraCss, sharedSession, personalTasks, teamMembership, app, ...runtime] = await Promise.all([
+const [baseCss, extraCss, sharedSession, personalTasks, googleIntegration, teamMembership, app, ...runtime] = await Promise.all([
   readFile("web/src/styles.css", "utf8"),
   readFile("web/src/extended.css", "utf8"),
   readFile("web/public/auth/session.js", "utf8"),
   readFile("web/src/personal-tasks.js", "utf8"),
+  readFile("web/src/google-integration.js", "utf8"),
   readFile("web/src/team-membership.js", "utf8"),
   readFile("web/src/static-app-v2.js", "utf8"),
   ...runtimeParts.map((path) => readFile(path, "utf8"))
@@ -25,8 +26,9 @@ const stripBrowserModule = (source) =>
     .replace(/^import .* from "\.\.\/public\/auth\/session\.js";\n?/gm, "")
     .replace(/^export /gm, "");
 const personalTasksRuntime = stripBrowserModule(personalTasks);
+const googleIntegrationRuntime = stripBrowserModule(googleIntegration);
 const teamMembershipRuntime = stripBrowserModule(teamMembership);
-const applicationRuntime = sharedSessionRuntime + "\n" + personalTasksRuntime + "\n" + teamMembershipRuntime + "\n" + app.replace("__SKILL_ICON_ASSETS__", "{}");
+const applicationRuntime = sharedSessionRuntime + "\n" + personalTasksRuntime + "\n" + googleIntegrationRuntime + "\n" + teamMembershipRuntime + "\n" + app.replace("__SKILL_ICON_ASSETS__", "{}");
 await writeFile("web/dist/index.html", `<!doctype html><html lang="pl"><head><meta charset="UTF-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/><title>Kompas Zbiórek</title><style>${css}</style></head><body><div id="root"></div><script>${registryRuntime}\n${applicationRuntime}</script></body></html>`);
 // Ship every declared public asset, not just the logo. Reject symlinks and
 // special files so a PR cannot copy outside the tracked public tree.
