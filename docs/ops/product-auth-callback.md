@@ -59,7 +59,26 @@ location in the Product Web nginx configuration. `app/cloudflare-worker`
 - is `no-store`.
 
 Every other path is unchanged: `/auth/` stays the static sign-in page, the SPA
-fallback still serves unknown paths, and `/panel` keeps its existing redirect.
+fallback still serves unknown paths, and `/panel` is retired to that same
+fallback (see below).
+
+## Branding and retired legacy panel (ZARI-771)
+
+- The current public brand is **Żar i Szlif**. Code-owned auth and consent
+  surfaces (`/auth/`, `/oauth/consent/`, `/panel-login/` fallback and Product
+  MCP consent) render the text brand and do not use the legacy compass logo.
+  No new logo asset is invented; Designer owns the published Plasmic design.
+- The historical `/panel` and `/panel/*` redirects to the obsolete
+  `panel.kompaszbiorek.pl` host are removed from the Product Web nginx config.
+  Old paths now serve the current Product Web SPA fallback.
+- The Product MCP Google login uses the shared handler with Żar i Szlif server
+  info and identity-only scopes (`openid email profile`); no Drive/Calendar
+  scope is requested for login.
+- A published Plasmic panel containing the legacy `Kompas Zbiórek` brand is
+  rejected by the safe-panel guard, so `/panel-login/` keeps its branded
+  fallback (with `/auth/` still reachable) until Designer republishes the
+  design. Rollback: revert this change and redeploy the previous Product Web
+  image; no data, DNS or Supabase setting changes.
 
 ## External configuration (owner)
 

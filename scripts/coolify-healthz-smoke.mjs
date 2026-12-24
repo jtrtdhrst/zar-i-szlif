@@ -29,7 +29,6 @@ if (!baseUrl) {
 
 const READY_TIMEOUT_MS = 30_000;
 const SPA_MARKER = '<div id="root"></div>';
-const PANEL_HOST = "https://panel.kompaszbiorek.pl";
 
 // The callback proxy is tested against the exact upstream hostname the
 // production config uses; the fixture answers on loopback instead.
@@ -198,17 +197,19 @@ try {
   );
 
   const panel = await get("/panel");
+  const panelBody = await panel.text();
   check(
-    "/panel redirects to the panel host",
-    panel.status === 302 && panel.headers.get("location") === `${PANEL_HOST}/panel`,
-    `${panel.status} ${panel.headers.get("location")}`,
+    "retired legacy /panel route serves the current SPA instead of redirecting",
+    panel.status === 200 && !panel.headers.get("location") && isHtml(panel) && panelBody.includes(SPA_MARKER),
+    `${panel.status} ${panel.headers.get("location")} ${contentType(panel)}`,
   );
 
   const panelUsers = await get("/panel/users");
+  const panelUsersBody = await panelUsers.text();
   check(
-    "/panel/users redirect preserves the original path",
-    panelUsers.status === 302 && panelUsers.headers.get("location") === `${PANEL_HOST}/panel/users`,
-    `${panelUsers.status} ${panelUsers.headers.get("location")}`,
+    "retired legacy /panel/* route serves the current SPA instead of redirecting",
+    panelUsers.status === 200 && !panelUsers.headers.get("location") && isHtml(panelUsers) && panelUsersBody.includes(SPA_MARKER),
+    `${panelUsers.status} ${panelUsers.headers.get("location")} ${contentType(panelUsers)}`,
   );
 
   // ZARI-741: exact Google OAuth callback proxy.

@@ -27,7 +27,7 @@ const stripBrowserModule = (source) =>
 const personalTasksRuntime = stripBrowserModule(personalTasks);
 const teamMembershipRuntime = stripBrowserModule(teamMembership);
 const applicationRuntime = sharedSessionRuntime + "\n" + personalTasksRuntime + "\n" + teamMembershipRuntime + "\n" + app.replace("__SKILL_ICON_ASSETS__", "{}");
-await writeFile("web/dist/index.html", `<!doctype html><html lang="pl"><head><meta charset="UTF-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/><title>Kompas Zbiórek</title><style>${css}</style></head><body><div id="root"></div><script>${registryRuntime}\n${applicationRuntime}</script></body></html>`);
+await writeFile("web/dist/index.html", `<!doctype html><html lang="pl"><head><meta charset="UTF-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/><title>Żar i Szlif</title><style>${css}</style></head><body><div id="root"></div><script>${registryRuntime}\n${applicationRuntime}</script></body></html>`);
 // Ship every declared public asset, not just the logo. Reject symlinks and
 // special files so a PR cannot copy outside the tracked public tree.
 await cp("web/public", "web/dist", {

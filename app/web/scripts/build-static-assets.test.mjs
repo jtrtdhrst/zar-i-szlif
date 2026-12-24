@@ -88,9 +88,18 @@ test("generated Plasmic panel login page is safe with or without the published d
   const html = await readFile(new URL("panel-login/index.html", output), "utf8");
   assert.match(html, /^<!doctype html>/);
   assert.match(html, /lang="pl"/);
+  assert.doesNotMatch(html, /Kompas Zbiórek|Kompasu Zbiórek/u);
   assert.doesNotMatch(html, /PRODUCT_PLASMIC_API_TOKEN|x-plasmic-api-project-tokens/);
   if (html.includes("Panel użytkownika jest chwilowo niedostępny")) {
+    assert.match(html, /<title>Panel użytkownika · Żar i Szlif<\/title>/);
     assert.match(html, /href="\/auth\/"/);
+  }
+  const index = await readFile(new URL("index.html", output), "utf8");
+  assert.match(index, /<title>Żar i Szlif<\/title>/);
+  for (const page of ["auth/index.html", "oauth/consent/index.html"]) {
+    const built = await readFile(new URL(page, output), "utf8");
+    assert.match(built, /Żar i Szlif/);
+    assert.doesNotMatch(built, /Kompas Zbiórek|Kompasu Zbiórek/u);
   }
 });
 
