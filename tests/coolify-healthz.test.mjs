@@ -134,14 +134,9 @@ test("/__release.json has no prefix or regex location that could catch subpaths"
   assert.doesNotMatch(spa[1], /__release\.json/);
 });
 
-test("existing panel redirects and SPA fallback are preserved", () => {
-  assert.match(
-    conf,
-    /location = \/panel\s*\{\s*return 302 https:\/\/panel\.kompaszbiorek\.pl\/panel;/,
-  );
-  assert.match(
-    conf,
-    /location \^~ \/panel\/\s*\{\s*return 302 https:\/\/panel\.kompaszbiorek\.pl\$request_uri;/,
-  );
+test("retired legacy /panel redirects are gone and SPA fallback is preserved", () => {
+  assert.doesNotMatch(conf, /panel\.kompaszbiorek\.pl/);
+  assert.doesNotMatch(conf, /location\s+=?\s*\/panel\b/);
+  assert.doesNotMatch(conf, /location\s+\^~\s+\/panel\//);
   assert.match(conf, /location \/\s*\{\s*try_files \$uri \$uri\/ \/index\.html;/);
 });

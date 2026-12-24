@@ -1,6 +1,6 @@
 // widget-auth.ts
 // Wstrzykiwanie konfiguracji Google (token dostępu, numer projektu, szablon)
-// do HTML widgetu Kompasu Zbiórek (ui://kompas-zbiorek/workspace.html).
+// do HTML widgetu produktu (ui://kompas-zbiorek/workspace.html).
 //
 // Widget czyta `window.__KOMPAS_OAUTH__` dopiero w momencie kliknięcia
 // „Otwórz Google Picker", więc wstrzyknięcie skryptu następuje przy serwowaniu

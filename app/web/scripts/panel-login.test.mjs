@@ -112,7 +112,7 @@ test("a successful render is embedded as static markup", async () => {
   assert.doesNotMatch(result.html, new RegExp(TOKEN));
 });
 
-test("an unsafe published design falls back instead of exposing credential controls", async () => {
+test("an unsafe published design falls back instead of exposing credential controls or legacy brand", async () => {
   const unsafe = [
     '<div><a href="/auth/">Zaloguj</a><form><input type="password"/></form></div>',
     '<div><a href="/auth/">Zaloguj</a><input type="email"/></div>',
@@ -120,6 +120,7 @@ test("an unsafe published design falls back instead of exposing credential contr
     '<div><a href="/auth/">Zaloguj</a><button onclick="steal()">Send</button></div>',
     '<div><a href="https://evil.example/auth/">Zaloguj</a></div>',
     '<div>Kontynuuj z Google</div>',
+    '<header><span>Kompas Zbiórek</span></header><a href="/auth/?provider=google">Kontynuuj z Google</a>',
   ];
   for (const html of unsafe) {
     assert.equal(isSafePublishedPanel(html), false, html);
@@ -254,10 +255,13 @@ test("a persistent upstream failure records a safe reason code without response 
   assert.ok(result.diagnostic.length <= 240);
 });
 
-test("the fallback document is self-contained and keeps the password sign-in reachable", () => {
+test("the fallback document is self-contained, rebranded and keeps password sign-in reachable", () => {
   const html = renderPanelLoginPage();
   assert.match(html, /^<!doctype html>/);
   assert.match(html, /lang="pl"/);
+  assert.match(html, /<title>Panel użytkownika · Żar i Szlif<\/title>/);
+  assert.match(html, /<span>Żar i Szlif<\/span>/);
+  assert.doesNotMatch(html, /Kompas Zbiórek|kompas-logo\.png/);
   assert.match(html, /href="\/auth\/"/);
   assert.match(html, /noindex/);
   assert.doesNotMatch(html, /<script/);

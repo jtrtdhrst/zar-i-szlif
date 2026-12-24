@@ -1,14 +1,6 @@
 import { readFile, writeFile } from "node:fs/promises";
 
-// The ChatGPT widget is cross-origin, so the panel's same-origin logo asset
-// (`/kompas-logo.png`, shipped in `app/web/dist`) must be rewritten to an
-// absolute URL. Keep it on the public panel host that actually serves that
-// file; the previous `baza-zabaw.milosz-spyrka.workers.dev` host is gone and
-// returned HTTP 404, which left an empty logo box in the widget.
-const LOGO_URL = "https://panel.zariszlif.pl/kompas-logo.png";
-const widget = (await readFile("../web/dist/index.html", "utf8"))
-  .replace(/<img[^>]*src="\/kompas-logo\.png"[^>]*>/, `<img src="${LOGO_URL}" alt="Kompas Zbiórek"/>`)
-  .replace('<head>', `<head><link rel="icon" type="image/png" href="${LOGO_URL}"/>`);
+const widget = await readFile("../web/dist/index.html", "utf8");
 
 // Generowany entrypoint jest cienki: logika OAuth leży w src/oauth.ts, logika
 // MCP w src/mcp.ts (ten sam createPluginServer + rdzeń retrieval co lokalna
@@ -16,7 +8,7 @@ const widget = (await readFile("../web/dist/index.html", "utf8"))
 // `MCP_PUBLIC_ORIGIN`, więc provider OAuth budujemy leniwie przy pierwszym
 // request — nie ma go w module scope (brak process.env w Workers).
 const source = `// Wygenerowano przez build-worker.mjs — nie edytuj ręcznie.
-// Serwer MCP Kompasu Zbiórek chroniony OAuth 2.1 (Google OpenID Connect).
+// Serwer MCP chroniony OAuth 2.1 (Google OpenID Connect).
 // Logika OAuth znajduje się w src/oauth.ts oraz src/google-handler.ts;
 // logika MCP (Streamable HTTP + RAG) w src/mcp.ts.
 import { createKompasOAuthProvider } from "./src/oauth.ts";

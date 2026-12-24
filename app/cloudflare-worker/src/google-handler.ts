@@ -1,9 +1,10 @@
 // google-handler.ts
-// Handler logowania Google (OpenID Connect) dla serwera MCP Kompas Zbiórek.
+// Handler logowania Google (OpenID Connect) dla serwera MCP Żar i Szlif.
 // Wzorzec: cloudflare/ai — demos/remote-mcp-google-oauth (src/google-handler.ts).
 //
 // Google służy do logowania i identyfikacji użytkownika:
-//   scopes: openid, email, profile, https://www.googleapis.com/auth/drive.file
+//   domyślne scopes: openid, email, profile (bez Drive/Calendar/Tasks).
+//   wołający może nadpisać listę przez options.googleScopes.
 // (bez access_type=offline, bez refresh tokena Google).
 // Trwałym identyfikatorem użytkownika jest `sub` z Google.
 // Do tokena MCP trafia wyłącznie minimalny kontekst identity:
@@ -62,15 +63,23 @@ export interface GoogleAuthHandlerEnv {
   MAUTIC_WEBHOOK_SECRET?: string;
 }
 
-const GOOGLE_SCOPES = ["openid", "email", "profile", "https://www.googleapis.com/auth/drive.file"];
+const GOOGLE_SCOPES = ["openid", "email", "profile"];
 const GOOGLE_AUTHORIZE_URL = "https://accounts.google.com/o/oauth2/v2/auth";
 const GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token";
 const GOOGLE_USERINFO_URL = "https://openidconnect.googleapis.com/v1/userinfo";
 
 const SERVER_INFO = {
-  name: "Kompas Zbiórek",
-  description: "Serwer MCP Kompasu Zbiórek. Logowanie przez konto Google — używane wyłącznie do identyfikacji użytkownika.",
+  name: "Żar i Szlif",
+  description: "Serwer MCP Żar i Szlif. Logowanie przez konto Google — używane wyłącznie do identyfikacji użytkownika.",
 };
+
+export interface GoogleAuthHandlerOptions {
+  widgetHtml: string;
+  /** Brand shown in the OAuth approval dialog; defaults to Żar i Szlif. */
+  serverInfo?: { name: string; description?: string };
+  /** Upstream Google scopes; defaults to identity-only (openid email profile). */
+  googleScopes?: string[];
+}
 
 // Proxy katalogów z dwuwarstwowym cache (Cloudflare Cache API w Workerze +
 // IndexedDB po stronie widgetu). Wpisy są kluczowane kanonicznym URL upstreamu
@@ -209,15 +218,17 @@ function getUpstreamAuthorizeUrl({
   clientId,
   redirectUri,
   state,
+  scopes,
 }: {
   clientId: string;
   redirectUri: string;
   state: string;
+  scopes: string[];
 }): string {
   const upstream = new URL(GOOGLE_AUTHORIZE_URL);
   upstream.searchParams.set("client_id", clientId);
   upstream.searchParams.set("redirect_uri", redirectUri);
-  upstream.searchParams.set("scope", GOOGLE_SCOPES.join(" "));
+  upstream.searchParams.set("scope", scopes.join(" "));
   upstream.searchParams.set("response_type", "code");
   upstream.searchParams.set("state", state);
   return upstream.href;
@@ -278,20 +289,23 @@ function redirectToGoogle(
   env: GoogleAuthHandlerEnv,
   stateToken: string,
   headers: Headers,
+  scopes: string[],
 ): Response {
   const clientId = env.GOOGLE_CLIENT_ID;
   if (!clientId || !env.GOOGLE_CLIENT_SECRET) {
     return missingConfigPage();
   }
   const redirectUri = new URL("/callback", request.url).href;
-  const location = getUpstreamAuthorizeUrl({ clientId, redirectUri, state: stateToken });
+  const location = getUpstreamAuthorizeUrl({ clientId, redirectUri, state: stateToken, scopes });
   const responseHeaders = new Headers(headers);
   responseHeaders.set("location", location);
   return new Response(null, { status: 302, headers: responseHeaders });
 }
 
-export function createGoogleAuthHandler(options: { widgetHtml: string }): ExportedHandler<GoogleAuthHandlerEnv> {
+export function createGoogleAuthHandler(options: GoogleAuthHandlerOptions): ExportedHandler<GoogleAuthHandlerEnv> {
   const { widgetHtml } = options;
+  const serverInfo = options.serverInfo ?? SERVER_INFO;
+  const googleScopes = options.googleScopes ?? GOOGLE_SCOPES;
   const panelHandler = createPanelHandler({ widgetHtml });
 
   return {
@@ -313,7 +327,7 @@ export function createGoogleAuthHandler(options: { widgetHtml: string }): Export
       }
 
       if (pathname === "/health") {
-        return json({ ok: true, name: "Kompas Zbiórek" });
+        return json({ ok: true, name: serverInfo.name });
       }
 
       if (pathname === "/api/activities" && request.method === "GET") {
@@ -380,11 +394,11 @@ export function createGoogleAuthHandler(options: { widgetHtml: string }): Export
       }
 
       if (pathname === "/authorize" && request.method === "GET") {
-        return handleAuthorizeGet(request, env);
+        return handleAuthorizeGet(request, env, serverInfo, googleScopes);
       }
 
       if (pathname === "/authorize" && request.method === "POST") {
-        return handleAuthorizePost(request, env);
+        return handleAuthorizePost(request, env, googleScopes);
       }
 
       if (pathname === "/callback" && request.method === "GET") {
@@ -400,7 +414,12 @@ export function createGoogleAuthHandler(options: { widgetHtml: string }): Export
   };
 }
 
-async function handleAuthorizeGet(request: Request, env: GoogleAuthHandlerEnv): Promise<Response> {
+async function handleAuthorizeGet(
+  request: Request,
+  env: GoogleAuthHandlerEnv,
+  serverInfo: { name: string; description?: string },
+  googleScopes: string[],
+): Promise<Response> {
   let oauthReqInfo: AuthRequest;
   try {
     oauthReqInfo = await env.OAUTH_PROVIDER.parseAuthRequest(request);
@@ -428,20 +447,24 @@ async function handleAuthorizeGet(request: Request, env: GoogleAuthHandlerEnv): 
     const { setCookie: sessionBindingCookie } = await bindStateToSession(stateToken);
     const headers = new Headers();
     headers.append("Set-Cookie", sessionBindingCookie);
-    return redirectToGoogle(request, env, stateToken, headers);
+    return redirectToGoogle(request, env, stateToken, headers, googleScopes);
   }
 
   const { token: csrfToken, setCookie } = generateCSRFProtection();
   return renderApprovalDialog(request, {
     client: await env.OAUTH_PROVIDER.lookupClient(clientId),
     csrfToken,
-    server: SERVER_INFO,
+    server: serverInfo,
     setCookie,
     state: { oauthReqInfo },
   });
 }
 
-async function handleAuthorizePost(request: Request, env: GoogleAuthHandlerEnv): Promise<Response> {
+async function handleAuthorizePost(
+  request: Request,
+  env: GoogleAuthHandlerEnv,
+  googleScopes: string[],
+): Promise<Response> {
   try {
     if (!env.COOKIE_ENCRYPTION_KEY) {
       return missingConfigPage();
@@ -479,7 +502,7 @@ async function handleAuthorizePost(request: Request, env: GoogleAuthHandlerEnv):
     headers.append("Set-Cookie", approvedClientCookie);
     headers.append("Set-Cookie", sessionBindingCookie);
 
-    return redirectToGoogle(request, env, stateToken, headers);
+    return redirectToGoogle(request, env, stateToken, headers, googleScopes);
   } catch (error) {
     if (error instanceof OAuthError) {
       return error.toResponse();

@@ -77,7 +77,6 @@ const FALLBACK_STYLE = `
     color: #162313; font-weight: 800; letter-spacing: .04em;
     text-transform: uppercase; font-size: 14px;
   }
-  .fallback-brand img { width: 40px; height: 40px; }
   .fallback-card {
     padding: 32px; background: #fff;
     border: 1px solid rgba(32, 48, 30, .18); border-top: 3px solid #e4c557;
@@ -120,14 +119,16 @@ export function isSafePublishedPanel(html) {
   if (/<(?:form|input|textarea|select|script)\b/i.test(html)) return false;
   if (/\btype\s*=\s*["']?password/i.test(html)) return false;
   if (/\bon[a-z]+\s*=/i.test(html)) return false;
+  // The historical legacy panel brand is retired; never serve it as the
+  // current login surface. A republished Żar i Szlif design passes.
+  if (/Kompas\s+Zbi[oó]rek/i.test(html)) return false;
   return /\bhref\s*=\s*["'](?:https:\/\/panel\.zariszlif\.pl)?\/auth\/(?:[?#][^"']*)?["']/i.test(html);
 }
 
 const FALLBACK_BODY = `
   <main class="fallback">
     <div class="fallback-brand">
-      <img src="/kompas-logo.png" alt="" width="40" height="40" />
-      <span>Kompas Zbiórek</span>
+      <span>Żar i Szlif</span>
     </div>
     <section class="fallback-card">
       <p class="fallback-eyebrow">Konto</p>
@@ -191,7 +192,7 @@ export function renderPanelLoginPage({ design = null, status = "", reason = "" }
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="robots" content="noindex, nofollow" />${statusMeta}${reasonMeta}
-    <title>Panel użytkownika · Kompas Zbiórek</title>
+    <title>Panel użytkownika · Żar i Szlif</title>
     <style>${FALLBACK_STYLE}</style>
   </head>
   <body>

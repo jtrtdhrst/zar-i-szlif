@@ -30,7 +30,7 @@ Build installs root workspace dependencies (shared MCP SDK and knowledge code) a
 
 OAuth 2.1 authorization code flow + PKCE/CSRF (reused audited implementation), DCR allowlist, separate OAuth KV, strict host/origin validation, only authorized tools: `search_knowledge`, `get_knowledge_source`, `search`, `fetch`. User/team scope is derived from verified OAuth grants, not tool arguments. Qdrant retrieval and embeddings are imported, **not reimplemented**. Supabase remains the application's source of truth.
 
-**Known transitional limitation:** sign-in and consent HTML currently reuse the legacy Google handler, so some text still says “Kompas Zbiórek”. The authorization handler's legacy panel/catalog endpoints are denied by this product Worker; rebrand consent pages in a separately tested auth migration before inviting end users. The Qdrant collection and indexed source content also remain legacy until synchronized for Żar i Szlif, and cross-team entitlements are not claimed to be implemented.
+**Product auth branding:** sign-in and consent HTML reuse the shared Google handler with the Żar i Szlif server info and identity-only Google scopes (`openid email profile`); no Drive/Calendar scope is requested. The authorization handler's legacy panel/catalog endpoints remain denied by this product Worker. The Qdrant collection and indexed source content remain legacy until synchronized for Żar i Szlif, and cross-team entitlements are not claimed to be implemented.
 
 Do NOT switch `MCP_PUBLIC_ORIGIN` to a different host without also updating DNS, Google OAuth callback, DCR and the Cloudflare zone. Never deploy this product using `wrangler.panel.jsonc`.
 
