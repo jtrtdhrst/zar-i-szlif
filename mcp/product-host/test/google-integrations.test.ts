@@ -35,6 +35,17 @@ const TOKEN_B = "supabase-token-b";
 const OWNER_A = "8f1c2b3a-4d5e-4f60-9a7b-1c2d3e4f5a6b";
 const OWNER_B = "11111111-2222-4333-8444-555555555555";
 const FIXED_NOW = Date.parse("2026-12-24T12:00:00Z");
+const CANONICAL_GOOGLE_SCOPES = GOOGLE_SCOPES.map((scope) =>
+  scope === "email" ? "https://www.googleapis.com/auth/userinfo.email" : scope,
+);
+
+function flipEnvelopePart(envelope: string, partIndex: number): string {
+  const parts = envelope.split(".");
+  const bytes = Buffer.from(parts[partIndex] ?? "", "base64url");
+  bytes[0] = (bytes[0] ?? 0) ^ 0x01;
+  parts[partIndex] = bytes.toString("base64url");
+  return parts.join(".");
+}
 
 function jsonResponse(status: number, body: unknown, headers: Record<string, string> = {}): Response {
   return new Response(status === 204 ? null : JSON.stringify(body), {
@@ -184,7 +195,7 @@ function createGoogleFixture() {
           access_token: "google-access-1",
           refresh_token: "google-refresh-1",
           expires_in: 3600,
-          scope: GOOGLE_SCOPES.join(" "),
+          scope: CANONICAL_GOOGLE_SCOPES.join(" "),
           token_type: "Bearer",
         });
       }
@@ -194,7 +205,7 @@ function createGoogleFixture() {
         return jsonResponse(200, {
           access_token: `google-access-refreshed-${refreshCounter}`,
           expires_in: 3600,
-          scope: GOOGLE_SCOPES.join(" "),
+          scope: CANONICAL_GOOGLE_SCOPES.join(" "),
           token_type: "Bearer",
         });
       }
@@ -418,6 +429,9 @@ test("completeConnect stores encrypted tokens, creates one calendar and task lis
   assert.equal(row.calendar_id, "calendar-1");
   assert.equal(row.tasklist_id, "tasklist-1");
   assert.equal(row.google_sub, "google-sub-a");
+  assert.equal(String(row.scopes).includes("email"), true);
+  assert.equal(String(row.scopes).includes("https://www.googleapis.com/auth/calendar.app.created"), true);
+  assert.equal(String(row.scopes).includes("https://www.googleapis.com/auth/tasks"), true);
   const ciphertext = String(row.token_ciphertext);
   assert.equal(ciphertext.includes("google-access-1"), false);
   assert.equal(ciphertext.includes("google-refresh-1"), false);
@@ -653,8 +667,15 @@ test("token encryption is authenticated and bound to the owning user", () => {
   assert.equal(envelope.includes("refresh-secret"), false);
   assert.deepEqual(decryptTokenBundle(GOOGLE_CONFIG.tokenKey, OWNER_A, envelope), bundle);
   assert.equal(decryptTokenBundle(GOOGLE_CONFIG.tokenKey, OWNER_B, envelope), null);
-  const tampered = `${envelope.slice(0, -1)}${envelope.endsWith("A") ? "B" : "A"}`;
-  assert.equal(decryptTokenBundle(GOOGLE_CONFIG.tokenKey, OWNER_A, tampered), null);
+  for (const partIndex of [1, 2, 3]) {
+    const tampered = flipEnvelopePart(envelope, partIndex);
+    assert.notEqual(tampered, envelope);
+    assert.equal(
+      decryptTokenBundle(GOOGLE_CONFIG.tokenKey, OWNER_A, tampered),
+      null,
+      `part ${partIndex} tamper must fail authentication`,
+    );
+  }
 });
 
 test("Google integration config fails closed on partial or unsafe values", () => {

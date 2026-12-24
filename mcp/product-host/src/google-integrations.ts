@@ -26,10 +26,14 @@ export const GOOGLE_SCOPES = [
   "https://www.googleapis.com/auth/calendar.app.created",
   "https://www.googleapis.com/auth/tasks",
 ] as const;
-export const GOOGLE_REQUIRED_SCOPES = [
-  "https://www.googleapis.com/auth/calendar.app.created",
-  "https://www.googleapis.com/auth/tasks",
-] as const;
+export const GOOGLE_REQUIRED_SCOPES = GOOGLE_SCOPES;
+// Google's token response expands shorthand scopes to canonical userinfo URIs.
+// Accept both forms so a valid consent response is not mistaken for a missing
+// `email` scope.
+const GOOGLE_SCOPE_ALIASES: Readonly<Record<string, string>> = {
+  "https://www.googleapis.com/auth/userinfo.email": "email",
+  "https://www.googleapis.com/auth/userinfo.profile": "profile",
+};
 
 export type GoogleWriteKind = "calendar_event" | "task";
 export type GoogleIntegrationStatus = "connected" | "needs_reconnect";
@@ -687,12 +691,17 @@ export interface GoogleIntegrationService {
 export const GOOGLE_OAUTH_STATE_TTL_MS = 10 * 60 * 1000;
 
 function scopeSet(scope: string): Set<string> {
-  return new Set(scope.split(/\s+/).filter(Boolean));
+  return new Set(
+    scope
+      .split(/\s+/)
+      .filter(Boolean)
+      .map((value) => GOOGLE_SCOPE_ALIASES[value] ?? value),
+  );
 }
 
 function requireScopes(scope: string): string {
   const granted = scopeSet(scope);
-  for (const required of GOOGLE_SCOPES) {
+  for (const required of GOOGLE_REQUIRED_SCOPES) {
     if (!granted.has(required)) {
       throw new GoogleConsentError(`Google consent is missing required scope ${required}`);
     }
