@@ -1,4 +1,4 @@
-# syntax=docker/dockerfile:1.7
+# syntax=docker/dockerfile:1.10
 # Owned build context: app/web/ (NEVER repository /).
 # Explicit shared inputs: --build-context registry=./registry --build-context config=./ops/coolify
 # Production promotion remains gated; do not deploy raw PR commits.
@@ -20,7 +20,12 @@ ARG PRODUCT_SUPABASE_PUBLISHABLE_KEY=""
 ARG PRODUCT_PLASMIC_PROJECT_ID=""
 ARG PRODUCT_PLASMIC_COMPONENT=""
 ARG PRODUCT_PLASMIC_REVISION=""
+# Coolify skips its build-secret injection on RUN lines that already mount a
+# secret, so mount the public Supabase inputs explicitly with the exact
+# secret id / env names Coolify uses.
 RUN --mount=type=secret,id=PRODUCT_PLASMIC_API_TOKEN \
+    --mount=type=secret,id=PRODUCT_SUPABASE_URL,env=PRODUCT_SUPABASE_URL \
+    --mount=type=secret,id=PRODUCT_SUPABASE_PUBLISHABLE_KEY,env=PRODUCT_SUPABASE_PUBLISHABLE_KEY \
     PRODUCT_PLASMIC_API_TOKEN_FILE=/run/secrets/PRODUCT_PLASMIC_API_TOKEN \
     node web/scripts/build-static.mjs && test -s web/dist/index.html
 
