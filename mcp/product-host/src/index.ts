@@ -7,6 +7,7 @@ import { createAuthenticator, createJwksKeySet } from "./auth.ts";
 import { createSprawnoscRepository } from "./supabase.ts";
 import { createPersonalTaskRepository, createTaskService } from "./tasks.ts";
 import { createTeamService } from "./teams.ts";
+import { createGoogleIntegrationService } from "./google-integrations.ts";
 import { createApp } from "./http.ts";
 
 function start(): void {
@@ -49,6 +50,12 @@ function start(): void {
   const teams = createTeamService({
     config: { url: config.supabaseUrl, anonKey: config.supabaseAnonKey },
   });
+  const googleIntegration = config.googleIntegration
+    ? createGoogleIntegrationService({
+        config: config.googleIntegration,
+        supabase: { url: config.supabaseUrl, anonKey: config.supabaseAnonKey },
+      })
+    : undefined;
   const authenticate = createAuthenticator({
     secret: config.jwtSecret,
     issuer: config.jwtIssuer,
@@ -65,7 +72,7 @@ function start(): void {
       approvedClientIds: config.oauthClientIds,
     },
   });
-  const app = createApp({ config, logger, authenticate, repository, tasks, teams });
+  const app = createApp({ config, logger, authenticate, repository, tasks, teams, googleIntegration });
 
   app.listen(config.port, () => {
     logger.info("product host mcp listening", { port: config.port, origin: config.publicOrigin });

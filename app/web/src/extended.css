@@ -27,6 +27,20 @@
 .pt-draft-copy small { color: #6b6658; }
 @media (max-width: 520px) { .pt-create { flex-direction: column; } .pt-draft-row { align-items: stretch; flex-direction: column; } }
 
+/* Optional Google Calendar/Tasks integration inside the home dashboard. */
+.gi-card { display: grid; gap: .75rem; }
+.gi-card h2 { margin: 0; }
+.gi-note { margin: 0; color: #6b6658; font-size: .8rem; line-height: 1.45; }
+.gi-actions { display: flex; flex-wrap: wrap; gap: .35rem; }
+.gi-success { margin: 0; padding: .5rem .75rem; border: 1px solid #b9c9a8; border-radius: 10px; background: #f2f7ec; color: #3d5a36; font-size: .85rem; }
+.gi-form { display: grid; gap: .5rem; padding-top: .6rem; border-top: 1px solid #e4ddca; }
+.gi-form h3 { margin: 0; font-size: .95rem; }
+.gi-form label { display: grid; gap: .25rem; font-size: .78rem; color: #6b6658; }
+.gi-form input, .gi-form textarea { width: 100%; box-sizing: border-box; padding: .45rem .55rem; border: 1px solid #c8c2ae; border-radius: 8px; background: #fffdf6; color: inherit; font: inherit; }
+.gi-form textarea { min-height: 4rem; resize: vertical; }
+.gi-row { display: grid; grid-template-columns: 1fr 1fr; gap: .5rem; }
+@media (max-width: 520px) { .gi-row { grid-template-columns: 1fr; } }
+
 /* Team membership: the Supabase-backed team section inside the context page. */
 .tm-card { display: grid; gap: .75rem; margin: 1rem 0; }
 .tm-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: .5rem; }
