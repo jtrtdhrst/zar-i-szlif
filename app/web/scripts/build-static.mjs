@@ -86,4 +86,4 @@ const panelLogin = await buildPanelLogin({
 });
 await mkdir("web/dist/panel-login", { recursive: true });
 await writeFile("web/dist/panel-login/index.html", panelLogin.html);
-console.log(`[panel-login] ${panelLogin.status}`);
+console.log(`[panel-login] ${panelLogin.status}${panelLogin.reason ? ` (${panelLogin.reason})` : ""}`);
