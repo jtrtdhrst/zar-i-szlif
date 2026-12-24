@@ -204,16 +204,32 @@ unchanged.
 
 An authenticated user can explicitly connect their own Google account to create events in
 a dedicated **Żar i Szlif** Google Calendar and tasks in a dedicated **Żar i Szlif** Google
-Tasks list. It is incremental consent separate from Supabase sign-in: sign-in/registration
-never requests Calendar or Tasks scopes, and no route writes to Google until the user has
-completed the connection.
+Tasks list. This is separate from Product Web sign-in: the Web sign-in calls Supabase
+GoTrue's Google provider without explicit `scopes` or `queryParams`, so the repository does
+not establish its effective Google scopes; those depend on external Supabase Auth provider
+configuration. After sign-in, the user's explicit connect action starts this service's
+direct Google authorization-code + PKCE flow. The existing Supabase session authenticates
+the integration endpoints, while the Google grant is only for the Calendar/Tasks API and
+does not replace the Product session. No integration route writes to Google until the user
+completes this connection.
+
+The authorization request sends `include_granted_scopes=false`; this is a separate,
+explicit authorization flow, not Google's incremental authorization. Product MCP
+protected-resource scopes, advertised separately as `email` and `profile`, govern access
+to the MCP and are not Google API scopes.
 
 Least scopes: `openid`, `email`,
 `https://www.googleapis.com/auth/calendar.app.created`,
 `https://www.googleapis.com/auth/tasks`. No full `calendar`, `calendar.events` or Drive
-scope is requested. On connect/reconnect the service reuses the stored calendar/list ids or
-one existing matching title, so normal reconnects create no duplicate calendar or list.
-The browser never receives Google access/refresh tokens or the OAuth client secret.
+scope is requested. Google defines `calendar.app.created` for creating secondary calendars
+and managing events on those calendars; the service creates a secondary calendar and writes
+events to its returned ID. Ownership or admin access to another calendar does not replace
+the needed OAuth grant. The Tasks scope is broader at the Google API level, but this
+service writes only to its dedicated list. Operating on primary or arbitrary existing
+calendars would be a changed requirement needing a separately reviewed broader scope.
+On connect/reconnect the service reuses the stored calendar/list ids or one existing
+matching title, so normal reconnects create no duplicate calendar or list. The browser
+never receives Google access/refresh tokens or the OAuth client secret.
 
 | route | method | behaviour |
 | --- | --- | --- |
@@ -224,7 +240,7 @@ The browser never receives Google access/refresh tokens or the OAuth client secr
 | `/api/integrations/google/calendar/events` | POST | `{title,description?,location?,start,end,timeZone?,idempotencyKey}` → `201 {event,replayed}` |
 | `/api/integrations/google/tasks` | POST | `{title,notes?,due?,idempotencyKey}` → `201 {task,replayed}` |
 
-The dedicated OAuth redirect URI is
+The integration OAuth redirect URI is
 `https://panel.zariszlif.pl/integrations/google/callback/` (served by Product Web's static
 callback page). `GOOGLE_INTEGRATION_CLIENT_ID`, `GOOGLE_INTEGRATION_CLIENT_SECRET`,
 `GOOGLE_INTEGRATION_TOKEN_KEY` (32 random bytes, base64url/base64/hex) and the optional
@@ -232,6 +248,17 @@ callback page). `GOOGLE_INTEGRATION_CLIENT_ID`, `GOOGLE_INTEGRATION_CLIENT_SECRE
 partial/invalid values refuse startup. Tokens are encrypted at rest with AES-256-GCM using
 an owner-bound AAD before PostgREST sees them; PostgREST calls carry the caller's Supabase
 token and RLS restricts rows to `auth.uid()`.
+
+Google does not require a second OAuth client for this flow. An existing Web client can be
+used if this exact callback is registered, Product Host has authorized secure access to its
+client ID and secret, and the project's API and consent settings permit the request. A
+separate client is optional isolation. Repository source does not verify which client
+Supabase Auth currently uses or whether either callback is registered externally.
+The legacy Cloudflare worker's `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` and `drive.file`
+scope belong to a separate flow and are not read or reused here. See Google's [web-server
+OAuth documentation](https://developers.google.com/identity/protocols/oauth2/web-server),
+[Calendar scopes](https://developers.google.com/workspace/calendar/api/auth), and
+[Tasks scopes](https://developers.google.com/workspace/tasks/auth).
 
 Idempotency is enforced through `google_integration_writes` for both kinds plus a
 deterministic Google Calendar event id/hash. Calendar writes are safe to retry after an
@@ -241,8 +268,8 @@ response, while an ambiguous provider 5xx followed by retry can still duplicate 
 429/5xx responses retry bounded (3 attempts, `Retry-After` capped at 5s); invalid/expired
 access tokens refresh once; `invalid_grant` marks the connection `needs_reconnect`.
 **Live Google OAuth consent and real Calendar/Tasks writes are NOT_VERIFIED in this
-repository** until the owner provisions the dedicated OAuth client and redirect URI; all
-tests use isolated Google/PostgREST fixtures.
+repository** until the owner provisions or authorizes the integration client configuration
+and registers the redirect URI; all tests use isolated Google/PostgREST fixtures.
 
 Missing, malformed, expired, forged, `alg:none`, unsupported-algorithm, wrong-`aud` or
 unapproved OAuth-`client_id` token on `POST /mcp` ⇒ `401` with
@@ -453,7 +480,7 @@ no `SOURCE_COMMIT`, so provenance being unavailable must not take liveness down.
 | `LOG_LEVEL`           | no       | `info`                      | `debug` \| `info` \| `warn` \| `error`                      |
 | `MCP_ENVIRONMENT`     | no       | `unknown`                   | deployment label echoed in `GET /health` and every tool response (max 64 chars, trimmed, blank ⇒ `unknown`); informational only |
 | `SOURCE_COMMIT`       | no       | unset                       | exact 40-hex Git commit supplied by Coolify for Git-backed deployments; published by `GET /__release.json`. Missing/invalid ⇒ that route is `503`, never a guessed revision |
-| `GOOGLE_INTEGRATION_CLIENT_ID` | no | unset                 | dedicated Google OAuth client id for Calendar/Tasks; none of the four Google vars set ⇒ feature unavailable |
+| `GOOGLE_INTEGRATION_CLIENT_ID` | no | unset                 | Google OAuth web client id used by the Calendar/Tasks integration; a separate client is optional; none of the four Google vars set ⇒ feature unavailable |
 | `GOOGLE_INTEGRATION_CLIENT_SECRET` | no | unset               | matching OAuth client secret; never logged or exposed |
 | `GOOGLE_INTEGRATION_TOKEN_KEY` | no | unset                    | 32-byte AES-256-GCM key (base64url/base64/hex) for owner-bound token and OAuth-state encryption |
 | `GOOGLE_INTEGRATION_REDIRECT_URI` | no | `<PRODUCT_WEB_ORIGIN>/integrations/google/callback/` | exact callback on Product Web allowed by Google Console |
