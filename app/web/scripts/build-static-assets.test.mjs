@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import "./personal-tasks.test.mjs";
 import { PRODUCT_SUPABASE_ORIGIN, parseAuthConfig } from "../public/auth/session.js";
+import { assertPlasmicTokenIsBuildKitSecret } from "../../../tests/dockerfile-contract.mjs";
 
 const run = promisify(execFile);
 const source = new URL("../public/", import.meta.url);
@@ -222,18 +223,32 @@ test("the Plasmic project token is a BuildKit secret, never an ARG or ENV", asyn
   const dockerfiles = ["../Dockerfile", "../../../ops/coolify/Dockerfile"];
   for (const path of dockerfiles) {
     const sourceText = await readFile(new URL(path, import.meta.url), "utf8");
-    assert.doesNotMatch(sourceText, /^(ARG|ENV) PRODUCT_PLASMIC_API_TOKEN(=|$)/m, `${path} must not declare the token`);
-    assert.match(sourceText, /--mount=type=secret,id=PRODUCT_PLASMIC_API_TOKEN/, path);
-    assert.match(
-      sourceText,
-      /PRODUCT_PLASMIC_API_TOKEN_FILE=\/run\/secrets\/PRODUCT_PLASMIC_API_TOKEN/,
-      path
+    assertPlasmicTokenIsBuildKitSecret(sourceText, path);
+  }
+});
+
+test("the Plasmic token contract tolerates Coolify injection but still rejects ARG/ENV tokens", async () => {
+  const dockerfiles = ["../Dockerfile", "../../../ops/coolify/Dockerfile"];
+  for (const path of dockerfiles) {
+    const sourceText = await readFile(new URL(path, import.meta.url), "utf8");
+    const injected = sourceText
+      .replace(
+        /^FROM (.+)$/gm,
+        'FROM $1\nARG COOLIFY_BUILD_SECRETS_HASH="fixture-hash"',
+      )
+      .replace(
+        /^RUN /gm,
+        "RUN --mount=type=secret,id=PRODUCT_PLASMIC_API_TOKEN,env=PRODUCT_PLASMIC_API_TOKEN ",
+      );
+    assert.notEqual(injected, sourceText);
+    assertPlasmicTokenIsBuildKitSecret(injected, `${path} (Coolify-injected)`);
+    assert.throws(
+      () => assertPlasmicTokenIsBuildKitSecret(`${injected}\nARG PRODUCT_PLASMIC_API_TOKEN=fixture`, path),
+      /must not declare the token/,
     );
-    const mountAt = sourceText.indexOf("--mount=type=secret,id=PRODUCT_PLASMIC_API_TOKEN");
-    const buildAt = Math.max(
-      sourceText.lastIndexOf("node web/scripts/build-static.mjs"),
-      sourceText.lastIndexOf("npm --prefix app run build")
+    assert.throws(
+      () => assertPlasmicTokenIsBuildKitSecret(`${injected}\nENV PRODUCT_PLASMIC_API_TOKEN=fixture`, path),
+      /must not declare the token/,
     );
-    assert.ok(mountAt > 0 && mountAt < buildAt, `${path} must mount the secret on the build step`);
   }
 });
