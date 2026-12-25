@@ -8,6 +8,7 @@ import { createLogger } from "../src/logger.ts";
 import { createSprawnoscRepository } from "../src/supabase.ts";
 import { createPersonalTaskRepository, createTaskService } from "../src/tasks.ts";
 import { createTeamService } from "../src/teams.ts";
+import type { GoogleIntegrationService } from "../src/google-integrations.ts";
 import {
   createFetchStub,
   isTeamBootstrap,
@@ -53,6 +54,7 @@ async function withApp(
   run: (harness: Harness) => Promise<void>,
   configOverrides: Partial<Config> = {},
   bootstrap: StubHandler = () => ({ body: JSON.stringify(TEST_TEAM_ID) }),
+  googleIntegration?: GoogleIntegrationService,
 ): Promise<void> {
   const stub = createFetchStub(withTeamBootstrap(handler, bootstrap));
   const logs: string[] = [];
@@ -81,6 +83,7 @@ async function withApp(
       config: { url: appConfig.supabaseUrl, anonKey: appConfig.supabaseAnonKey },
       fetchImpl: stub.fetchImpl,
     }),
+    googleIntegration,
   });
   await new Promise<void>((resolve) => app.listen(0, "127.0.0.1", resolve));
   const { port } = app.address() as AddressInfo;
@@ -129,7 +132,15 @@ test("a valid Supabase token can initialize, list tools and read the catalog", a
       const toolsJson = (await toolsResponse.json()) as { result?: { tools?: Array<{ name: string }> } };
       assert.deepEqual(
         toolsJson.result?.tools?.map((tool) => tool.name).sort(),
-        ["get_sprawnosc", "list_sprawnosci", "list_tasks", "manage_task"],
+        [
+          "get_sprawnosc",
+          "google_integration_status",
+          "list_sprawnosci",
+          "list_tasks",
+          "manage_task",
+          "manage_team_invitation",
+          "team_overview",
+        ],
       );
 
       const callResponse = await mcpPost(
@@ -165,6 +176,213 @@ test("a valid Supabase token can initialize, list tools and read the catalog", a
       assert.equal((forwarded.init.headers as Record<string, string>).authorization, `Bearer ${token}`);
       assert.match(forwarded.url, /tytul\.ilike\.\*ogie%C5%84\*/);
       assert.match(forwarded.url, /limit=3/);
+    },
+  );
+});
+
+test("team MCP reads and invitation writes stay scoped to the caller token", async () => {
+  const invitationId = "55555555-5555-4555-8555-555555555555";
+  const resultId = "66666666-6666-4666-8666-666666666666";
+  await withApp(
+    (url, init) => {
+      const parsed = new URL(url);
+      if (parsed.pathname.endsWith("/product_teams")) {
+        return { body: [{ id: TEST_TEAM_ID, name: "My team", retired_at: null, email: "must not escape" }] };
+      }
+      if (parsed.pathname.endsWith("/product_team_memberships")) {
+        return { body: [{ user_id: TEST_USER_ID, role: "druzynowy", joined_at: "2026-12-25", left_at: null }] };
+      }
+      if (parsed.pathname.endsWith("/product_team_invitations")) {
+        return {
+          body: [{
+            id: invitationId,
+            invitee_id: "77777777-7777-4777-8777-777777777777",
+            created_at: "2026-12-25",
+            expires_at: "2027-01-08",
+            accepted_at: null,
+            revoked_at: null,
+            invitee_email: "must not escape",
+          }],
+        };
+      }
+      if (parsed.pathname.endsWith("/product_team_invite")) {
+        assert.deepEqual(JSON.parse(String(init.body)), { p_email: "member@example.com" });
+        return { body: JSON.stringify(resultId) };
+      }
+      return { status: 404, body: { message: "unexpected request" } };
+    },
+    async ({ origin, calls }) => {
+      const token = validToken();
+      const overviewResponse = await mcpPost(
+        origin,
+        {
+          jsonrpc: "2.0",
+          id: 10,
+          method: "tools/call",
+          params: { name: "team_overview", arguments: {} },
+        },
+        token,
+      );
+      const overviewJson = (await overviewResponse.json()) as {
+        result?: { content?: Array<{ text: string }> };
+      };
+      const overview = JSON.parse(overviewJson.result?.content?.[0]?.text ?? "{}") as {
+        teams: Array<{ id: string }>;
+        members: Array<{ user_id: string }>;
+        invitations: Array<{ id: string }>;
+      };
+      assert.equal(overview.teams[0]?.id, TEST_TEAM_ID);
+      assert.equal(overview.members[0]?.user_id, TEST_USER_ID);
+      assert.equal(overview.invitations[0]?.id, invitationId);
+      assert.equal(JSON.stringify(overview).includes("must not escape"), false);
+
+      const inviteResponse = await mcpPost(
+        origin,
+        {
+          jsonrpc: "2.0",
+          id: 11,
+          method: "tools/call",
+          params: {
+            name: "manage_team_invitation",
+            arguments: { action: "invite", email: "member@example.com" },
+          },
+        },
+        token,
+      );
+      const inviteJson = (await inviteResponse.json()) as {
+        result?: { content?: Array<{ text: string }> };
+      };
+      assert.equal(
+        (JSON.parse(inviteJson.result?.content?.[0]?.text ?? "{}") as { invitation_id: string }).invitation_id,
+        resultId,
+      );
+      const dataCalls = calls.filter((call) => !isTeamBootstrap(call.url));
+      assert.equal(dataCalls.length, 4);
+      for (const call of dataCalls) {
+        assert.equal((call.init.headers as Record<string, string>).authorization, `Bearer ${token}`);
+      }
+    },
+  );
+});
+
+test("Google MCP tools are opt-in and bind writes to the verified Product user", async () => {
+  const calls: Array<{ method: string; ownerId?: string; input?: unknown }> = [];
+  const service = {
+    configured: true,
+    status: async () => ({
+      configured: true,
+      connected: true,
+      status: "connected" as const,
+      googleEmail: "qa@example.test",
+      timeZone: "Europe/Warsaw",
+      calendarReady: true,
+      taskListReady: true,
+    }),
+    createCalendarEvent: async (_token: string, ownerId: string, input: unknown) => {
+      calls.push({ method: "calendar", ownerId, input });
+      return { event: { provider: "google_calendar", id: "event-1" }, replayed: false };
+    },
+    createTask: async (_token: string, ownerId: string, input: unknown) => {
+      calls.push({ method: "task", ownerId, input });
+      return { task: { provider: "google_tasks", id: "task-1" }, replayed: false };
+    },
+  } as unknown as GoogleIntegrationService;
+
+  await withApp(
+    () => ({ body: [] }),
+    async ({ origin }) => {
+      const token = validToken();
+      const list = await mcpPost(origin, { jsonrpc: "2.0", id: 20, method: "tools/list" }, token);
+      const listJson = (await list.json()) as { result?: { tools?: Array<{ name: string }> } };
+      assert.ok(listJson.result?.tools?.some((tool) => tool.name === "create_calendar_event"));
+      assert.ok(listJson.result?.tools?.some((tool) => tool.name === "create_google_task"));
+
+      const event = await mcpPost(
+        origin,
+        {
+          jsonrpc: "2.0",
+          id: 21,
+          method: "tools/call",
+          params: {
+            name: "create_calendar_event",
+            arguments: {
+              title: "Synthetic event",
+              start: "2027-01-01T10:00:00+01:00",
+              end: "2027-01-01T11:00:00+01:00",
+              idempotency_key: "synthetic-event-1",
+              owner_id: "attacker-selected-user",
+            },
+          },
+        },
+        token,
+      );
+      assert.equal(event.status, 200);
+      assert.equal(calls[0]?.ownerId, TEST_USER_ID);
+      assert.deepEqual(calls[0]?.input, {
+        title: "Synthetic event",
+        description: undefined,
+        location: undefined,
+        start: "2027-01-01T10:00:00+01:00",
+        end: "2027-01-01T11:00:00+01:00",
+        timeZone: undefined,
+        idempotencyKey: "synthetic-event-1",
+      });
+
+      const task = await mcpPost(
+        origin,
+        {
+          jsonrpc: "2.0",
+          id: 23,
+          method: "tools/call",
+          params: {
+            name: "create_google_task",
+            arguments: {
+              title: "Synthetic task",
+              idempotency_key: "synthetic-task-1",
+              owner_id: "attacker-selected-user",
+            },
+          },
+        },
+        token,
+      );
+      assert.equal(task.status, 200);
+      assert.equal(calls[1]?.ownerId, TEST_USER_ID);
+      assert.deepEqual(calls[1]?.input, {
+        title: "Synthetic task",
+        notes: undefined,
+        due: undefined,
+        idempotencyKey: "synthetic-task-1",
+      });
+    },
+    {},
+    undefined,
+    service,
+  );
+
+  await withApp(
+    () => ({ body: [] }),
+    async ({ origin }) => {
+      const token = validToken();
+      const response = await mcpPost(origin, { jsonrpc: "2.0", id: 22, method: "tools/list" }, token);
+      const body = (await response.json()) as { result?: { tools?: Array<{ name: string }> } };
+      assert.equal(body.result?.tools?.some((tool) => tool.name === "create_calendar_event"), false);
+      const status = await mcpPost(
+        origin,
+        {
+          jsonrpc: "2.0",
+          id: 24,
+          method: "tools/call",
+          params: { name: "google_integration_status", arguments: {} },
+        },
+        token,
+      );
+      const statusBody = (await status.json()) as { result?: { content?: Array<{ text: string }> } };
+      const statusPayload = JSON.parse(statusBody.result?.content?.[0]?.text ?? "{}") as {
+        configured: boolean;
+        status: string;
+      };
+      assert.equal(statusPayload.configured, false);
+      assert.equal(statusPayload.status, "unavailable");
     },
   );
 });
