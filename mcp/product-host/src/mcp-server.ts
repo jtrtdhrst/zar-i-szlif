@@ -26,10 +26,24 @@ import {
   TaskVersionConflictError,
   type TaskService,
 } from "./tasks.ts";
+import {
+  GoogleConsentError,
+  GoogleIdempotencyConflictError,
+  GoogleNotConnectedError,
+  GooglePermissionError,
+  GoogleReconnectRequiredError,
+  GoogleUpstreamError,
+  GoogleWriteInProgressError,
+  type GoogleIntegrationService,
+} from "./google-integrations.ts";
+import { TeamActionError, type TeamService } from "./teams.ts";
 
 export interface McpServerDeps {
   repository: SprawnoscRepository;
   tasks: TaskService;
+  teams: TeamService;
+  googleIntegration?: GoogleIntegrationService | undefined;
+  userId: string;
   /** Bearer token of the calling user; PostgREST/RLS runs as that user. */
   accessToken: string;
   logger: Logger;
@@ -56,6 +70,23 @@ function describeFailure(error: unknown, tool: string, logger: Logger): string {
   if (error instanceof TaskNotFoundError) return error.message;
   if (error instanceof TaskVersionConflictError) return error.message;
   if (error instanceof InvalidArgumentError) return `invalid arguments: ${error.message}`;
+  if (error instanceof TeamActionError) {
+    return error.reason === "invalid"
+      ? "invitation is invalid or no longer available"
+      : error.reason === "denied"
+        ? "team action is not authorized"
+        : "team service request failed";
+  }
+  if (error instanceof GoogleNotConnectedError) return "Google integration is not connected";
+  if (error instanceof GoogleReconnectRequiredError) return "Google integration requires reconnection";
+  if (error instanceof GoogleConsentError) return "required Google consent was not granted";
+  if (error instanceof GooglePermissionError) return "Google denied the requested operation";
+  if (error instanceof GoogleWriteInProgressError) return "Google write is still in progress; retry with the same key";
+  if (error instanceof GoogleIdempotencyConflictError) return "idempotency key was used for a different request";
+  if (error instanceof GoogleUpstreamError) {
+    logger.warn("Google integration request failed", { tool, status: error.status, retryable: error.retryable });
+    return "Google integration request failed";
+  }
   if (error instanceof CountUnavailableError) {
     logger.warn("postgrest total count unavailable", { tool });
     return error.message;
@@ -72,7 +103,7 @@ function describeFailure(error: unknown, tool: string, logger: Logger): string {
 }
 
 export function createProductMcpServer(deps: McpServerDeps): McpServer {
-  const { repository, tasks, accessToken, logger, environment } = deps;
+  const { repository, tasks, teams, googleIntegration, userId, accessToken, logger, environment } = deps;
 
   const server = new McpServer(
     { name: SERVICE_NAME, version: SERVICE_VERSION },
@@ -80,9 +111,175 @@ export function createProductMcpServer(deps: McpServerDeps): McpServer {
       instructions:
         "Żar i Szlif product tools for the signed-in user. list_sprawnosci/get_sprawnosc " +
         "read the sprawności catalog. list_tasks/manage_task read and change only the " +
-        "caller's own personal tasks; manage_task writes to the product database.",
+        "caller's own personal tasks; manage_task writes to the product database. Team " +
+        "tools use the signed-in user's team permissions. Google writes require the user's " +
+        "separate Google authorization and never accept provider tokens.",
     },
   );
+
+  server.registerTool(
+    "team_overview",
+    {
+      title: "View team",
+      description:
+        "Read the signed-in user's team, visible memberships and invitations. The database " +
+        "applies team and recipient visibility; results omit member email addresses.",
+      inputSchema: {},
+      annotations: { readOnlyHint: true, openWorldHint: false },
+    },
+    async () => {
+      try {
+        return jsonResult({ environment, ...(await teams.overview(accessToken)) });
+      } catch (error) {
+        return toolError(describeFailure(error, "team_overview", logger));
+      }
+    },
+  );
+
+  server.registerTool(
+    "manage_team_invitation",
+    {
+      title: "Manage team invitation",
+      description:
+        "Invite an existing product account by email, accept your invitation, or revoke/resend " +
+        "an invitation for your own team. The database authorizes each action from this signed-in " +
+        "user; this tool does not send email or accept a team/user identity.",
+      inputSchema: {
+        action: z.enum(["invite", "accept", "revoke", "resend"]).describe("Invitation operation."),
+        email: z.string().trim().email().max(320).optional().describe("invite only: existing account email."),
+        invitation_id: z.string().uuid().optional().describe("accept/revoke/resend: invitation id."),
+      },
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: false,
+        openWorldHint: false,
+      },
+    },
+    async (args) => {
+      try {
+        if (args.action === "invite") {
+          if (!args.email) return toolError("invalid arguments: email is required for invite");
+          return jsonResult({ environment, invitation_id: await teams.invite(accessToken, args.email) });
+        }
+        if (!args.invitation_id) {
+          return toolError(`invalid arguments: invitation_id is required for ${args.action}`);
+        }
+        if (args.action === "accept") {
+          return jsonResult({
+            environment,
+            team_id: await teams.acceptInvitation(accessToken, args.invitation_id),
+          });
+        }
+        const expiresAt =
+          args.action === "revoke"
+            ? await teams.revokeInvitation(accessToken, args.invitation_id)
+            : await teams.resendInvitation(accessToken, args.invitation_id);
+        return jsonResult({
+          environment,
+          ...(args.action === "revoke" ? { revoked_at: expiresAt } : { expires_at: expiresAt }),
+        });
+      } catch (error) {
+        return toolError(describeFailure(error, "manage_team_invitation", logger));
+      }
+    },
+  );
+
+  server.registerTool(
+    "google_integration_status",
+    {
+      title: "Google integration status",
+      description: "Read only the signed-in user's optional Google Calendar/Tasks connection status.",
+      inputSchema: {},
+      annotations: { readOnlyHint: true, openWorldHint: false },
+    },
+    async () => {
+      try {
+        const status = googleIntegration
+          ? await googleIntegration.status(accessToken)
+          : {
+              configured: false,
+              connected: false,
+              status: "unavailable" as const,
+              googleEmail: null,
+              timeZone: null,
+              calendarReady: false,
+              taskListReady: false,
+            };
+        return jsonResult({ environment, ...status });
+      } catch (error) {
+        return toolError(describeFailure(error, "google_integration_status", logger));
+      }
+    },
+  );
+
+  if (googleIntegration) {
+    server.registerTool(
+      "create_calendar_event",
+      {
+        title: "Create Google Calendar event",
+        description:
+          "Create an event in the signed-in user's connected Żar i Szlif calendar. Requires " +
+          "prior user-authorized Google Calendar consent; idempotency_key makes retries safe.",
+        inputSchema: {
+          title: z.string().trim().min(1).max(200),
+          description: z.string().max(4000).nullable().optional(),
+          location: z.string().max(500).nullable().optional(),
+          start: z.string().min(1).describe("ISO 8601 date-time."),
+          end: z.string().min(1).describe("ISO 8601 date-time."),
+          time_zone: z.string().optional(),
+          idempotency_key: z.string().min(8).max(128),
+        },
+        annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+      },
+      async (args) => {
+        try {
+          const result = await googleIntegration.createCalendarEvent(accessToken, userId, {
+            title: args.title,
+            description: args.description,
+            location: args.location,
+            start: args.start,
+            end: args.end,
+            timeZone: args.time_zone,
+            idempotencyKey: args.idempotency_key,
+          });
+          return jsonResult({ environment, ...result });
+        } catch (error) {
+          return toolError(describeFailure(error, "create_calendar_event", logger));
+        }
+      },
+    );
+
+    server.registerTool(
+      "create_google_task",
+      {
+        title: "Create Google Task",
+        description:
+          "Create a task in the signed-in user's connected Żar i Szlif Google task list. " +
+          "Requires prior user-authorized Google Tasks consent; idempotency_key makes retries safe.",
+        inputSchema: {
+          title: z.string().trim().min(1).max(200),
+          notes: z.string().max(4000).nullable().optional(),
+          due: z.string().nullable().optional().describe("Optional ISO 8601 due date."),
+          idempotency_key: z.string().min(8).max(128),
+        },
+        annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+      },
+      async (args) => {
+        try {
+          const result = await googleIntegration.createTask(accessToken, userId, {
+            title: args.title,
+            notes: args.notes,
+            due: args.due,
+            idempotencyKey: args.idempotency_key,
+          });
+          return jsonResult({ environment, ...result });
+        } catch (error) {
+          return toolError(describeFailure(error, "create_google_task", logger));
+        }
+      },
+    );
+  }
 
   server.registerTool(
     "list_sprawnosci",

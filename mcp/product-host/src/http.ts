@@ -255,6 +255,9 @@ export function createApp(deps: AppDeps): Server {
     const mcpServer = createProductMcpServer({
       repository,
       tasks,
+      teams,
+      googleIntegration,
+      userId: caller.actor.sub,
       accessToken: caller.accessToken,
       logger,
       environment: config.environment,
