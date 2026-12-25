@@ -182,6 +182,24 @@ describe("mautic contact upsert", () => {
     expect(contactCalls(fetchImpl)).toHaveLength(0);
   });
 
+  it("fails closed before contact writes on a truncated or duplicate tag search", async () => {
+    const cases = [
+      [json({ total: 101, tags: [{ id: 3, tag: "product-registered" }] }), "malformed", true],
+      [json({ total: 2, tags: [{ id: 3, tag: "product-registered" }, { id: 4, tag: "product-registered" }] }), "tag_ambiguous", false],
+    ] as const;
+    for (const [tagResponse, reason, retryable] of cases) {
+      const fetchImpl = fakeFetch(
+        () => json({ total: 0, contacts: {} }),
+        () => tokenJson(),
+        () => tagResponse,
+      );
+      expect(await upsertMauticContact("user@example.com", CONFIG, fetchImpl)).toMatchObject({
+        ok: false, retryable, reason,
+      });
+      expect(contactCalls(fetchImpl)).toHaveLength(0);
+    }
+  });
+
   it("retries an unverified tag write, then confirms the same contact without creating another", async () => {
     let patchFails = true;
     const fetchImpl = fakeFetch(
