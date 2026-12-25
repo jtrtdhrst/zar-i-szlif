@@ -109,6 +109,11 @@ test("Web release canary asserts provenance only after bounded HTTP readiness", 
     line.includes("/usr/share/nginx/html/__release.json"),
   );
   assert.notEqual(runAt, -1, "canary start is missing");
+  assert.match(
+    lines[runAt],
+    /--network none .*--add-host supabase-staging\.51\.89\.174\.58\.sslip\.io:127\.0\.0\.1/,
+    "isolated canary must use a deterministic local mapping for nginx startup DNS",
+  );
   assert.notEqual(healthAt, -1, "HTTP readiness probe is missing");
   assert.notEqual(releaseAt, -1, "release provenance assertion is missing");
   assert.ok(runAt < healthAt, "the container must start before readiness is probed");
@@ -127,6 +132,10 @@ test("Web release canary asserts provenance only after bounded HTTP readiness", 
   assert.match(script, /trap 'docker rm -f "\$name" >\/dev\/null 2>&1 \|\| true' EXIT/);
   assert.match(script, /if \[ "\$ready" -ne 1 \]; then/);
   assert.match(script, /exit 1/);
+
+  const negative = stepScript(workflow, "Reject versionless container starts");
+  assert.match(negative, /docker run --rm --network none/);
+  assert.doesNotMatch(negative, /--add-host/, "negative startup must keep its original environment");
 });
 
 // The real nginx entrypoint writes __release.json before nginx listens. The
