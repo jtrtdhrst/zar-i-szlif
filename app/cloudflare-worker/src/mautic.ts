@@ -6,8 +6,8 @@
 // retry the current task requires: a failed upsert is kept in the worker's KV
 // under a deterministic per-e-mail key and retried with exponential backoff by
 // the scheduled handler. Contact creation is NOT marketing consent: the
-// integration never assigns segments, never tags, never sends e-mail and
-// never touches unsubscribe/suppression state, which stays native to Mautic.
+// integration assigns only the product-registered tag; it never infers
+// marketing consent, sends e-mail or touches unsubscribe/suppression state.
 //
 // Entries carry the normalized e-mail only (minimal data). Logs always mask
 // it. Credentials come from server-side worker secrets, never from source.
@@ -49,7 +49,7 @@ export interface MauticUpsertResult {
   status: number;
   action?: "existing" | "created";
   /** PII-free diagnosis of a fail-closed result. */
-  reason?: "malformed" | "ambiguous" | "mismatch" | "create_unverified" | "token";
+  reason?: "malformed" | "ambiguous" | "mismatch" | "create_unverified" | "token" | "tag_missing" | "tag_ambiguous" | "tag_unverified";
 }
 
 export interface MauticDrainResult {
@@ -136,7 +136,7 @@ export function resetMauticTokenCache(): void {
 interface MauticFailure {
   retryable: boolean;
   status: number;
-  reason?: "token";
+  reason?: MauticUpsertResult["reason"];
 }
 
 type MauticToken = { ok: true; token: string } | ({ ok: false } & MauticFailure);
@@ -205,7 +205,7 @@ async function mauticToken(
 type MauticResponse = { response: Response } | { failure: MauticFailure };
 
 /**
- * Authorized GET/POST: attaches the bearer token and, when Mautic rejects it
+ * Authorized API calls: attaches the bearer token and, when Mautic rejects it
  * with 401, drops the cached token and retries exactly once with a fresh one.
  * The loop is bounded, so an expired or revoked token can never spin.
  */
@@ -336,6 +336,100 @@ type ContactSearch =
   | { kind: "one"; id: number }
   | { kind: "invalid"; reason: "malformed" | "ambiguous" | "mismatch" };
 
+const REGISTRATION_TAG = "product-registered";
+
+type TagSearch = { kind: "found" } | { kind: "missing" } | { kind: "ambiguous" | "malformed" };
+
+async function parseRegistrationTagSearch(response: Response): Promise<TagSearch> {
+  let body: unknown;
+  try {
+    body = await response.json();
+  } catch {
+    return { kind: "malformed" };
+  }
+  if (!body || typeof body !== "object" || Array.isArray(body)) return { kind: "malformed" };
+  const raw = body as { total?: unknown; tags?: unknown };
+  const total = typeof raw.total === "number"
+    ? raw.total
+    : typeof raw.total === "string" && /^\d+$/.test(raw.total.trim())
+      ? Number(raw.total.trim())
+      : NaN;
+  if (!Number.isInteger(total) || total < 0 || !raw.tags || typeof raw.tags !== "object") {
+    return { kind: "malformed" };
+  }
+  const tags = Array.isArray(raw.tags) ? raw.tags : Object.values(raw.tags);
+  if (tags.length > total) return { kind: "malformed" };
+  if (tags.some((tag) => !tag || typeof tag !== "object" || typeof (tag as { tag?: unknown }).tag !== "string")) {
+    return { kind: "malformed" };
+  }
+  const exact = tags.filter((tag) => (tag as { tag: string }).tag === REGISTRATION_TAG);
+  if (exact.length > 1) return { kind: "ambiguous" };
+  if (total > tags.length) return { kind: "malformed" };
+  if (exact.length === 1) return { kind: "found" };
+  return { kind: "missing" };
+}
+
+async function ensureRegistrationTag(
+  config: MauticConfig,
+  fetchImpl: typeof fetch,
+  now: () => number,
+): Promise<MauticFailure | null> {
+  const result = await authorizedMauticFetch(
+    fetchImpl,
+    config,
+    now,
+    `${config.baseUrl}/api/tags?search=${encodeURIComponent(REGISTRATION_TAG)}&limit=100`,
+  );
+  if ("failure" in result) return result.failure;
+  if (result.response.status === 429 || result.response.status >= 500) {
+    return { retryable: true, status: result.response.status };
+  }
+  if (!result.response.ok) return { retryable: false, status: result.response.status };
+  const parsed = await parseRegistrationTagSearch(result.response);
+  if (parsed.kind === "found") return null;
+  return {
+    retryable: parsed.kind === "malformed",
+    status: result.response.status,
+    reason: parsed.kind === "missing" ? "tag_missing" : parsed.kind === "ambiguous" ? "tag_ambiguous" : "malformed",
+  };
+}
+
+async function parseTaggedContact(response: Response, expectedEmail: string, expectedId: number): Promise<boolean> {
+  let body: unknown;
+  try {
+    body = await response.json();
+  } catch {
+    return false;
+  }
+  const contact = (body as { contact?: MauticContactPayload & { tags?: unknown } } | null)?.contact;
+  if (!contact || Number(contact.id) !== expectedId || contactEmail(contact) !== expectedEmail) return false;
+  if (!Array.isArray(contact.tags)) return false;
+  return contact.tags.some((tag) => tag && typeof tag === "object" && (tag as { tag?: unknown }).tag === REGISTRATION_TAG);
+}
+
+async function addRegistrationTag(
+  id: number,
+  email: string,
+  config: MauticConfig,
+  fetchImpl: typeof fetch,
+  now: () => number,
+): Promise<MauticFailure | null> {
+  const result = await authorizedMauticFetch(fetchImpl, config, now, `${config.baseUrl}/api/contacts/${id}/edit`, {
+    method: "PATCH",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ tags: [REGISTRATION_TAG] }),
+  });
+  if ("failure" in result) return result.failure;
+  if (result.response.status === 429 || result.response.status >= 500) {
+    return { retryable: true, status: result.response.status };
+  }
+  if (!result.response.ok) return { retryable: false, status: result.response.status };
+  if (!(await parseTaggedContact(result.response, email, id))) {
+    return { retryable: true, status: result.response.status, reason: "tag_unverified" };
+  }
+  return null;
+}
+
 /**
  * Strict parser for the dedupe search. A malformed or ambiguous body is never
  * treated as "no contact" (that would issue a blind create), and the single
@@ -413,6 +507,9 @@ export async function upsertMauticContact(
   const normalized = normalizeEmail(email);
   if (!normalized) return { ok: false, retryable: false, status: 0 };
 
+  const tagFailure = await ensureRegistrationTag(config, fetchImpl, now);
+  if (tagFailure) return { ok: false, ...tagFailure };
+
   const search = await authorizedMauticFetch(
     fetchImpl,
     config,
@@ -431,9 +528,10 @@ export async function upsertMauticContact(
     return { ok: false, retryable: true, status: searchResponse.status, reason: parsed.reason };
   }
   if (parsed.kind === "one") {
-    // Nothing to update: the entry carries e-mail only and consent is never
-    // inferred here, so an existing contact is already the desired state.
-    return { ok: true, retryable: false, status: searchResponse.status, action: "existing" };
+    const tagged = await addRegistrationTag(parsed.id, normalized, config, fetchImpl, now);
+    return tagged
+      ? { ok: false, ...tagged }
+      : { ok: true, retryable: false, status: searchResponse.status, action: "existing" };
   }
 
   const created = await authorizedMauticFetch(fetchImpl, config, now, `${config.baseUrl}/api/contacts/new`, {
@@ -451,6 +549,8 @@ export async function upsertMauticContact(
   if (createdId === null) {
     return { ok: false, retryable: true, status: createdResponse.status, reason: "create_unverified" };
   }
+  const tagged = await addRegistrationTag(createdId, normalized, config, fetchImpl, now);
+  if (tagged) return { ok: false, ...tagged };
   return { ok: true, retryable: false, status: createdResponse.status, action: "created" };
 }
 
@@ -475,7 +575,7 @@ async function attemptKey(
   }
   if (!result.retryable) {
     await kv.delete(key);
-    deps.log(`mautic: permanent failure ${result.status} for ${maskEmail(entry.email)}, dropping`);
+    deps.log(`mautic: permanent failure ${result.status}${result.reason ? ` (${result.reason})` : ""} for ${maskEmail(entry.email)}, dropping`);
     return "dropped";
   }
   const attempts = entry.attempts + 1;
