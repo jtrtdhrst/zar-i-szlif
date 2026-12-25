@@ -364,8 +364,9 @@ async function parseRegistrationTagSearch(response: Response): Promise<TagSearch
   }
   const exact = tags.filter((tag) => (tag as { tag: string }).tag === REGISTRATION_TAG);
   if (exact.length > 1) return { kind: "ambiguous" };
+  if (total > tags.length) return { kind: "malformed" };
   if (exact.length === 1) return { kind: "found" };
-  return total > tags.length ? { kind: "malformed" } : { kind: "missing" };
+  return { kind: "missing" };
 }
 
 async function ensureRegistrationTag(
