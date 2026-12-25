@@ -38,7 +38,9 @@ Date: 2026-12-23 (ZARI-722). Scope: `jtrtdhrst/zar-i-szlif`.
   must prove the contact id and the exact e-mail, otherwise the retry's search
   is the readback. Before any contact write, it verifies that the exact
   `product-registered` tag already exists through `GET /api/tags`; if missing
-  or ambiguous, it fails closed without creating or modifying a contact.
+  or ambiguous, it fails closed without creating or modifying a contact. An
+  incomplete/truncated search (Mautic's `total` exceeds the returned tags) is
+  treated as malformed and retried; no contact request is made.
   It applies the tag with `PATCH /api/contacts/{id}/edit` using only
   `{"tags":["product-registered"]}` and requires the returned contact ID,
   e-mail and tag to match before deleting the outbox entry. This uses Mautic
@@ -71,9 +73,10 @@ Date: 2026-12-23 (ZARI-722). Scope: `jtrtdhrst/zar-i-szlif`.
 - `npm --prefix app run test` — all Product Web suites pass, including the new
   OAuth cases: authorize URL, PKCE state under the Product key only, callback
   exchange, missing-verifier failure, `access_denied`, malformed code.
-- `npm --prefix app/cloudflare-worker run test` — 73 tests pass, including
-  tag existence, existing/new contact tag assignment, retry/readback, no
-  consent writes, OAuth2, dedupe, outbox and webhook denials.
+- `npm --prefix app/cloudflare-worker run test` — 74 tests pass, including
+  tag existence, truncated/duplicate tag-search failure, existing/new contact
+  tag assignment, retry/readback, no consent writes, OAuth2, dedupe, outbox
+  and webhook denials.
 - `npm run validate:code` — PASS (10 live integration tests skipped because
   their external test credentials/URLs are not configured).
 
