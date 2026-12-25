@@ -26,10 +26,22 @@ import {
   TaskVersionConflictError,
   type TaskService,
 } from "./tasks.ts";
+import {
+  TEAM_TASK_MUTABLE_STATUSES,
+  TEAM_TASK_STATUSES,
+  TEAM_TASKS_LIMIT_DEFAULT,
+  TEAM_TASKS_LIMIT_MAX,
+  TeamActivityNotFoundError,
+  TeamTaskNotFoundError,
+  TeamTaskVersionConflictError,
+  type TeamTaskService,
+} from "./team-tasks.ts";
 
 export interface McpServerDeps {
   repository: SprawnoscRepository;
   tasks: TaskService;
+  teamTasks: TeamTaskService;
+  teamTasksPocEnabled: boolean;
   /** Bearer token of the calling user; PostgREST/RLS runs as that user. */
   accessToken: string;
   logger: Logger;
@@ -55,6 +67,9 @@ function describeFailure(error: unknown, tool: string, logger: Logger): string {
   if (error instanceof SprawnoscNotFoundError) return error.message;
   if (error instanceof TaskNotFoundError) return error.message;
   if (error instanceof TaskVersionConflictError) return error.message;
+  if (error instanceof TeamActivityNotFoundError) return error.message;
+  if (error instanceof TeamTaskNotFoundError) return error.message;
+  if (error instanceof TeamTaskVersionConflictError) return error.message;
   if (error instanceof InvalidArgumentError) return `invalid arguments: ${error.message}`;
   if (error instanceof CountUnavailableError) {
     logger.warn("postgrest total count unavailable", { tool });
@@ -72,7 +87,15 @@ function describeFailure(error: unknown, tool: string, logger: Logger): string {
 }
 
 export function createProductMcpServer(deps: McpServerDeps): McpServer {
-  const { repository, tasks, accessToken, logger, environment } = deps;
+  const {
+    repository,
+    tasks,
+    teamTasks,
+    teamTasksPocEnabled,
+    accessToken,
+    logger,
+    environment,
+  } = deps;
 
   const server = new McpServer(
     { name: SERVICE_NAME, version: SERVICE_VERSION },
@@ -80,7 +103,12 @@ export function createProductMcpServer(deps: McpServerDeps): McpServer {
       instructions:
         "Żar i Szlif product tools for the signed-in user. list_sprawnosci/get_sprawnosc " +
         "read the sprawności catalog. list_tasks/manage_task read and change only the " +
-        "caller's own personal tasks; manage_task writes to the product database.",
+        "caller's own personal tasks." +
+        (teamTasksPocEnabled
+          ? " Team activities and tasks are scoped to the caller's active team; team task " +
+            "creation is leader-only and status changes are assignee-only. These tools are " +
+            "enabled only for the isolated test POC."
+          : ""),
     },
   );
 
@@ -248,6 +276,197 @@ export function createProductMcpServer(deps: McpServerDeps): McpServer {
         return jsonResult({ environment, task });
       } catch (error) {
         return toolError(describeFailure(error, "manage_task", logger));
+      }
+    },
+  );
+
+  if (!teamTasksPocEnabled) return server;
+
+  server.registerTool(
+    "create_team_activity",
+    {
+      title: "Create team activity",
+      description:
+        "Create an activity for the signed-in leader's active team. The server derives the " +
+        "team and creator from the Supabase session; no team or acting user can be supplied.",
+      inputSchema: {
+        title: z.string().min(1).max(200),
+        description: z.string().max(4000).nullable().optional(),
+      },
+      annotations: { readOnlyHint: false, openWorldHint: false },
+    },
+    async (args) => {
+      try {
+        return jsonResult({
+          environment,
+          activity: await teamTasks.createActivity(accessToken, {
+            title: args.title,
+            description: args.description,
+          }),
+        });
+      } catch (error) {
+        return toolError(describeFailure(error, "create_team_activity", logger));
+      }
+    },
+  );
+
+  server.registerTool(
+    "get_team_activity",
+    {
+      title: "Get team activity",
+      description: "Read one activity visible to the signed-in user's active team.",
+      inputSchema: { activity_id: z.string().uuid() },
+      annotations: { readOnlyHint: true, openWorldHint: false },
+    },
+    async (args) => {
+      try {
+        return jsonResult({
+          environment,
+          activity: await teamTasks.getActivity(accessToken, args.activity_id),
+        });
+      } catch (error) {
+        return toolError(describeFailure(error, "get_team_activity", logger));
+      }
+    },
+  );
+
+  server.registerTool(
+    "create_team_task",
+    {
+      title: "Assign team task",
+      description:
+        "Create an activity-linked task for an active member of the signed-in leader's team. " +
+        "Creation is idempotent by idempotency_key; the assignee and acting leader cannot " +
+        "be changed by request-supplied identity fields.",
+      inputSchema: {
+        activity_id: z.string().uuid(),
+        assignee_id: z.string().uuid(),
+        title: z.string().min(1).max(200),
+        description: z.string().max(4000).nullable().optional(),
+        due_at: z.string().datetime({ offset: true }).nullable().optional(),
+        idempotency_key: z.string().min(8).max(128),
+      },
+      annotations: { readOnlyHint: false, openWorldHint: false },
+    },
+    async (args) => {
+      try {
+        return jsonResult({
+          environment,
+          task: await teamTasks.createTask(accessToken, {
+            activityId: args.activity_id,
+            assigneeId: args.assignee_id,
+            title: args.title,
+            description: args.description,
+            dueAt: args.due_at,
+            idempotencyKey: args.idempotency_key,
+          }),
+        });
+      } catch (error) {
+        return toolError(describeFailure(error, "create_team_task", logger));
+      }
+    },
+  );
+
+  server.registerTool(
+    "list_team_tasks",
+    {
+      title: "List visible team tasks",
+      description:
+        "List team tasks visible to the caller: all active-team tasks for its leader, or " +
+        "only assigned tasks for a member. Archived rows are hidden by default.",
+      inputSchema: {
+        status: z.enum(TEAM_TASK_STATUSES).optional(),
+        limit: z.number().int().min(1).max(TEAM_TASKS_LIMIT_MAX).optional(),
+        offset: z.number().int().min(0).optional(),
+      },
+      annotations: { readOnlyHint: true, openWorldHint: false },
+    },
+    async (args) => {
+      try {
+        return jsonResult({
+          environment,
+          ...(await teamTasks.listTasks(accessToken, {
+            status: args.status,
+            limit: args.limit ?? TEAM_TASKS_LIMIT_DEFAULT,
+            offset: args.offset ?? 0,
+          })),
+        });
+      } catch (error) {
+        return toolError(describeFailure(error, "list_team_tasks", logger));
+      }
+    },
+  );
+
+  server.registerTool(
+    "get_team_task",
+    {
+      title: "Get visible team task",
+      description: "Read one team task visible to the signed-in leader or assigned member.",
+      inputSchema: { task_id: z.string().uuid() },
+      annotations: { readOnlyHint: true, openWorldHint: false },
+    },
+    async (args) => {
+      try {
+        return jsonResult({
+          environment,
+          task: await teamTasks.getTask(accessToken, args.task_id),
+        });
+      } catch (error) {
+        return toolError(describeFailure(error, "get_team_task", logger));
+      }
+    },
+  );
+
+  server.registerTool(
+    "manage_team_task",
+    {
+      title: "Update team task",
+      description:
+        "Update the assigned member's task status, complete it, or archive it. Every action " +
+        "requires the version from a previous read; a stale version is rejected. Only the " +
+        "assignee can change status or complete; the leader or assignee can archive.",
+      inputSchema: {
+        action: z.enum(["update", "complete", "archive"]),
+        task_id: z.string().uuid(),
+        expected_version: z.number().int().min(1),
+        status: z.enum(TEAM_TASK_MUTABLE_STATUSES).optional(),
+      },
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: true,
+        idempotentHint: false,
+        openWorldHint: false,
+      },
+    },
+    async (args) => {
+      try {
+        if (args.action === "update") {
+          if (args.status === undefined) {
+            throw new InvalidArgumentError("status is required for update");
+          }
+          return jsonResult({
+            environment,
+            task: await teamTasks.manageTask(accessToken, {
+              action: "update",
+              taskId: args.task_id,
+              expectedVersion: args.expected_version,
+              status: args.status,
+            }),
+          });
+        }
+        if (args.status !== undefined) {
+          throw new InvalidArgumentError(`${args.action} does not accept status`);
+        }
+        return jsonResult({
+          environment,
+          task: await teamTasks.manageTask(accessToken, {
+            action: args.action,
+            taskId: args.task_id,
+            expectedVersion: args.expected_version,
+          }),
+        });
+      } catch (error) {
+        return toolError(describeFailure(error, "manage_team_task", logger));
       }
     },
   );

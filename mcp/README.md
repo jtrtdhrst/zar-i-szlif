@@ -16,13 +16,18 @@ Supabase bearer token to PostgREST, where RLS applies. See
 [`mcp/product-host/README.md`](product-host/README.md) for schemas and source/migration
 evidence.
 
-The Product team membership and invitation model is server-backed, but it is not a team-task
-API: Product Host exposes no team-owned task, task-assignment tool, or activity-task
-relation. Its read-only `sprawnosci` catalog is not a team activity/task relation. Product
-Web localStorage task/activity drafts are a separate client-side feature. Optional Google
-Tasks writes are a separate external integration, not team assignment or one of these four
-MCP tools.
+The established four-tool contract above has no team-owned task, task-assignment tool, or
+activity-task relation. The source-only gated POC below is separate. Its read-only
+`sprawnosci` catalog is not a team activity/task relation. Product Web localStorage
+task/activity drafts are a separate client-side feature. Optional Google Tasks writes are a
+separate external integration, not team assignment or one of these four MCP tools.
 
-The team-activity/assigned-task work in ZARI-794 is a **test-only POC proposal**, not current
-behavior or a live schema/tool contract. Do not infer implementation or live authenticated
-POC evidence from this documentation.
+ZARI-794 adds a **source-level, TEST-only POC** with `create_team_activity`,
+`get_team_activity`, `create_team_task`, `list_team_tasks`, `get_team_task` and
+`manage_team_task`. Its separate UUID-backed activity/task model is implemented in
+`mcp/product-host/migrations/20261225_team_activities_tasks.sql` with a matching rollback.
+The tools are disabled by default and require both `MCP_TEAM_TASKS_POC_ENABLED=true` and
+`MCP_ENVIRONMENT=test`. The migration has not been applied or independently read back on the
+TEST service, and no authenticated MCP-to-PostgREST POC flow is verified. These source
+additions do not change the production contract above; do not infer production DDL or live
+POC behavior.
