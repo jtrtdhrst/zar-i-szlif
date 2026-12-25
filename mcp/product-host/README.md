@@ -22,13 +22,24 @@ no arbitrary URL fetch, no admin surface and no way to address another user's ro
 
 ## Current tasks vs. team-task POC
 
-The four MCP tools below are the complete current Product Host tool surface. `list_tasks`
-and `manage_task` operate only on caller-owned `public.personal_tasks`: ownership is derived
-from the verified Supabase session (`auth.uid()`/RLS), and PostgREST receives the caller's
-bearer token. Team membership, invitations, and the bootstrap call described below are
-server-backed, but there is no team-owned task model, task-assignment tool, or
-activity-task relation in this MCP surface. The `sprawnosci` tools read a catalog; they do
-not associate a team task with a catalog item.
+The original four tools are joined by `team_overview`, `manage_team_invitation`, and
+`google_integration_status`. `manage_team_invitation` supports invite, accept, revoke and
+resend. These calls pass the verified caller's Supabase token to RLS-scoped reads and
+authenticated database functions; the database derives the acting user/team and enforces
+leader or invitee authority. Invitation results omit email addresses, and the tool does not
+send email. There is no client-supplied team/member selector.
+
+When optional Google integration credentials are configured, the host also registers
+`create_calendar_event` and `create_google_task`. Each call uses the authenticated Product
+user id, that user's stored connection, and the Google grant they previously authorized in
+the Product Web consent flow. The tools accept no Google tokens and do not initiate OAuth
+consent. They are absent when the integration is not configured; `google_integration_status`
+then returns `configured:false`.
+
+`list_tasks` and `manage_task` still operate only on caller-owned `public.personal_tasks`.
+Team invitations do not create team tasks, and the host exposes no task-assignment tool or
+activity-task relation. The `sprawnosci` tools read a catalog; they do not associate tasks
+with a catalog item.
 
 Do not conflate these distinct features:
 
@@ -36,8 +47,8 @@ Do not conflate these distinct features:
 - `personal_tasks` are server-backed personal tasks, not team-assigned tasks.
 - Product team membership and invitations are server-backed, but do not create a task/
   activity relation.
-- Optional Google Tasks is an external Google integration; it is not Product team task
-  assignment or an MCP tool in the four-tool surface above.
+- Optional Google Calendar/Tasks writes are external-provider actions, not Product team-task
+  assignment. They require an existing user-authorized connection.
 
 ZARI-794 proposes a separate, test-only team-activity/assigned-task POC. Its schema,
 authorization contract, and tool names remain proposals until that issue implements and
@@ -144,6 +155,46 @@ a version-conflict tool error when `expected_version` is stale, so a concurrent 
 never overwritten. `create` with an `idempotency_key` is retry-safe. The tool is declared as
 a write (`readOnlyHint: false`), potentially destructive (`destructiveHint: true`) and not
 generally idempotent (`idempotentHint: false`).
+
+### `team_overview`
+
+No arguments. Returns `{ environment, teams, members, invitations }` from fixed projections
+of the Product team tables. Every query carries the caller's bearer token; database RLS
+limits team and invitation visibility. Results omit email addresses and are capped at 100
+rows per collection.
+
+### `manage_team_invitation`
+
+| arg             | type                                         | notes                                   |
+| --------------- | -------------------------------------------- | --------------------------------------- |
+| `action`        | `invite` \| `accept` \| `revoke` \| `resend` | required                                |
+| `email`         | valid email, max 320 chars                   | `invite` only; existing Product account |
+| `invitation_id` | UUID                                         | `accept`, `revoke` and `resend`         |
+
+The authenticated database function derives the acting user/team from `auth.uid()` and
+enforces leader/invitee permission, invitation state and expiry. The tool does not send
+email, accept a team/user selector, or expose an invitation recipient email. Invitation
+retries/acceptance use database idempotency; revoked, accepted, expired and foreign
+invitations fail closed.
+
+### `google_integration_status`
+
+No arguments. Returns the signed-in user's `{ configured, connected, status, googleEmail,
+timeZone, calendarReady, taskListReady }`. When optional Google credentials are absent,
+returns `configured:false`, `status:"unavailable"`; the Google write tools are not registered.
+
+### `create_calendar_event` and `create_google_task`
+
+These tools are registered only when the optional Google integration is configured:
+
+- `create_calendar_event`: `title` (1–200 chars), `start`, `end`, `idempotency_key`
+  (8–128 chars); optional `description`, `location`, `time_zone`.
+- `create_google_task`: `title` (1–200 chars), `idempotency_key` (8–128 chars); optional
+  `notes` and `due`.
+
+Both use the verified Product session subject and its encrypted, previously user-authorized
+Google connection. They do not accept Google tokens or initiate consent. Provider actions
+remain owner-scoped and idempotent by key.
 
 ## HTTP contract
 
