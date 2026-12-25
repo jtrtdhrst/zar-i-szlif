@@ -7,6 +7,7 @@ import { createApp } from "../src/http.ts";
 import { createLogger } from "../src/logger.ts";
 import { createSprawnoscRepository } from "../src/supabase.ts";
 import { createPersonalTaskRepository, createTaskService } from "../src/tasks.ts";
+import { createTeamTaskRepository, createTeamTaskService } from "../src/team-tasks.ts";
 import { createTeamService } from "../src/teams.ts";
 import type { GoogleIntegrationService } from "../src/google-integrations.ts";
 import {
@@ -39,6 +40,7 @@ const config: Config = {
   resourceAudience: "https://mcp.zariszlif.pl/mcp",
   oauthClientIds: ["approved-oauth-client"],
   environment: "unit-test",
+  teamTasksPocEnabled: false,
   logLevel: "debug",
   sourceCommit: TEST_COMMIT,
 };
@@ -75,6 +77,12 @@ async function withApp(
     }),
     tasks: createTaskService(
       createPersonalTaskRepository({
+        config: { url: appConfig.supabaseUrl, anonKey: appConfig.supabaseAnonKey },
+        fetchImpl: stub.fetchImpl,
+      }),
+    ),
+    teamTasks: createTeamTaskService(
+      createTeamTaskRepository({
         config: { url: appConfig.supabaseUrl, anonKey: appConfig.supabaseAnonKey },
         fetchImpl: stub.fetchImpl,
       }),
@@ -177,6 +185,202 @@ test("a valid Supabase token can initialize, list tools and read the catalog", a
       assert.match(forwarded.url, /tytul\.ilike\.\*ogie%C5%84\*/);
       assert.match(forwarded.url, /limit=3/);
     },
+  );
+});
+
+test("test-only MCP tools cover the team activity and assigned-task lifecycle", async () => {
+  const activityId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+  const taskId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+  const assigneeId = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+  let status = "open";
+  let version = 1;
+  let archivedAt: string | null = null;
+  await withApp(
+    (url, init) => {
+      if (url.endsWith("/rpc/product_team_activity_create")) {
+        return { body: JSON.stringify(activityId) };
+      }
+      if (url.endsWith("/rpc/product_team_task_create")) {
+        return { body: JSON.stringify(taskId) };
+      }
+      if (url.endsWith("/rpc/product_team_task_mutate")) {
+        const command = JSON.parse(String(init.body)) as { p_action: string; p_status: string | null };
+        status =
+          command.p_action === "complete"
+            ? "done"
+            : command.p_action === "archive"
+              ? "archived"
+              : command.p_status ?? status;
+        archivedAt = status === "archived" ? "2026-12-25T10:00:00Z" : null;
+        version += 1;
+        return { body: JSON.stringify(taskId) };
+      }
+      if (url.includes("/product_team_activities?")) {
+        return {
+          body: [{
+            id: activityId,
+            title: "Nocna gra",
+            description: null,
+            created_at: "2026-12-25T10:00:00Z",
+            updated_at: "2026-12-25T10:00:00Z",
+            team_id: TEST_TEAM_ID,
+            created_by: TEST_USER_ID,
+          }],
+        };
+      }
+      if (url.includes("/product_team_tasks?")) {
+        return {
+          body: [{
+            id: taskId,
+            activity_id: activityId,
+            title: "Zabierz latarkę",
+            description: null,
+            status,
+            due_at: null,
+            version,
+            created_at: "2026-12-25T10:00:00Z",
+            updated_at: "2026-12-25T10:00:00Z",
+            archived_at: archivedAt,
+            assignee_id: assigneeId,
+            created_by: TEST_USER_ID,
+            idempotency_key: "create-task-01",
+          }],
+          headers: { "content-range": "0-0/1" },
+        };
+      }
+      throw new Error(`unexpected PostgREST request: ${url}`);
+    },
+    async ({ origin, calls }) => {
+      const token = validToken();
+      const list = await mcpPost(origin, { jsonrpc: "2.0", id: 2, method: "tools/list" }, token);
+      const listed = (await list.json()) as {
+        result?: { tools?: Array<{ name: string; inputSchema?: unknown }> };
+      };
+      assert.equal(list.status, 200);
+      assert.deepEqual(
+        listed.result?.tools?.map((tool) => tool.name).sort(),
+        [
+          "create_team_activity",
+          "create_team_task",
+          "get_sprawnosc",
+          "get_team_activity",
+          "get_team_task",
+          "google_integration_status",
+          "list_sprawnosci",
+          "list_tasks",
+          "list_team_tasks",
+          "manage_task",
+          "manage_team_invitation",
+          "manage_team_task",
+          "team_overview",
+        ],
+      );
+      const teamSchemas = JSON.stringify(
+        listed.result?.tools?.filter((tool) => tool.name.includes("team_")),
+      );
+      assert.doesNotMatch(teamSchemas, /team_id|user_id|actor_id|created_by/);
+
+      type TeamToolPayload = {
+        activity?: { id: string };
+        task?: { id: string; status: string; version: number };
+        count?: number;
+        items?: Array<{ id: string }>;
+      };
+      async function callTool(
+        name: string,
+        args: Record<string, unknown>,
+      ): Promise<TeamToolPayload> {
+        const response = await mcpPost(
+          origin,
+          {
+            jsonrpc: "2.0",
+            id: 3,
+            method: "tools/call",
+            params: { name, arguments: args },
+          },
+          token,
+        );
+        assert.equal(response.status, 200, name);
+        const body = (await response.json()) as {
+          result?: { isError?: boolean; content?: Array<{ text: string }> };
+        };
+        assert.equal(body.result?.isError, undefined, name);
+        return JSON.parse(body.result?.content?.[0]?.text ?? "{}") as TeamToolPayload;
+      }
+
+      assert.equal(
+        (await callTool("create_team_activity", { title: "Nocna gra" })).activity?.id,
+        activityId,
+      );
+      assert.equal(
+        (await callTool("get_team_activity", { activity_id: activityId })).activity?.id,
+        activityId,
+      );
+      assert.equal(
+        (await callTool("create_team_task", {
+          activity_id: activityId,
+          assignee_id: assigneeId,
+          title: "Zabierz latarkę",
+          idempotency_key: "create-task-01",
+        })).task?.id,
+        taskId,
+      );
+      const listedTasks = await callTool("list_team_tasks", {});
+      assert.equal(listedTasks.count, 1);
+      assert.equal(listedTasks.items?.[0]?.id, taskId);
+      assert.equal((await callTool("get_team_task", { task_id: taskId })).task?.version, 1);
+
+      const update = await callTool("manage_team_task", {
+        action: "update",
+        task_id: taskId,
+        expected_version: 1,
+        status: "in_progress",
+      });
+      assert.equal(update.task?.status, "in_progress");
+      assert.equal(update.task?.version, 2);
+      const complete = await callTool("manage_team_task", {
+        action: "complete",
+        task_id: taskId,
+        expected_version: 2,
+      });
+      assert.equal(complete.task?.status, "done");
+      assert.equal(complete.task?.version, 3);
+      const archive = await callTool("manage_team_task", {
+        action: "archive",
+        task_id: taskId,
+        expected_version: 3,
+      });
+      assert.equal(archive.task?.status, "archived");
+      assert.equal(archive.task?.version, 4);
+
+      const dataCalls = calls.filter(
+        (call) => !isTeamBootstrap(call.url),
+      );
+      assert.equal(dataCalls.length, 13);
+      for (const call of dataCalls) {
+        assert.equal(
+          (call.init.headers as Record<string, string>).authorization,
+          `Bearer ${token}`,
+        );
+        assert.equal(
+          (call.init.headers as Record<string, string>).apikey,
+          config.supabaseAnonKey,
+        );
+      }
+      const createCall = dataCalls.find((call) =>
+        call.url.endsWith("/rpc/product_team_task_create"),
+      );
+      assert.ok(createCall);
+      assert.deepEqual(JSON.parse(String(createCall.init.body)), {
+        p_activity_id: activityId,
+        p_assignee_id: assigneeId,
+        p_title: "Zabierz latarkę",
+        p_description: null,
+        p_due_at: null,
+        p_idempotency_key: "create-task-01",
+      });
+    },
+    { teamTasksPocEnabled: true, environment: "test" },
   );
 });
 
