@@ -5,7 +5,6 @@ import {
   GOOGLE_INTEGRATION_CALLBACK_PATH,
   browserTimeZone,
   buildCalendarEventPayload,
-  buildGoogleTaskPayload,
   createGoogleIdempotencyKey,
   createGoogleIntegrationClient,
   isGoogleAuthorizationUrl,
@@ -55,7 +54,6 @@ test("Google integration client sends the Supabase bearer and never stores Googl
           googleEmail: "a@example.com",
           timeZone: "Europe/Warsaw",
           calendarReady: true,
-          taskListReady: true,
         });
       }
       if (path === "/connect") {
@@ -67,9 +65,6 @@ test("Google integration client sends the Supabase bearer and never stores Googl
       if (path === "/disconnect") return jsonResponse(200, { connected: false });
       if (path === "/calendar/events") {
         return jsonResponse(201, { event: { id: "app123", title: "Zbiórka" }, replayed: false });
-      }
-      if (path === "/tasks") {
-        return jsonResponse(201, { task: { id: "task-1", title: "Latarka" }, replayed: false });
       }
       return jsonResponse(404, { error: "not_found" });
     },
@@ -98,14 +93,6 @@ test("Google integration client sends the Supabase bearer and never stores Googl
   assert.equal(event.event.id, "app123");
   assert.equal(calls[2].init.headers.authorization, "Bearer supabase-token-a");
   assert.equal(JSON.parse(calls[2].init.body).idempotencyKey, "web.event.0001");
-
-  const task = await client.createTask({
-    title: "Latarka",
-    notes: null,
-    due: null,
-    idempotencyKey: "web.task.0001",
-  });
-  assert.equal(task.task.id, "task-1");
 
   const disconnected = await client.disconnect();
   assert.equal(disconnected.status, "disconnected");
@@ -150,13 +137,6 @@ test("client payloads convert visible dates to RFC3339 and keep idempotency keys
   assert.equal(event.end, "2026-12-27T17:00:00.000Z");
   assert.equal(event.idempotencyKey, "web.event.0001");
 
-  const task = buildGoogleTaskPayload(
-    { title: " Latarka ", due: "2026-12-27T18:00:00+01:00", notes: "" },
-    "web.task.0001",
-  );
-  assert.equal(task.title, "Latarka");
-  assert.equal(task.notes, null);
-  assert.equal(task.due, "2026-12-27T17:00:00.000Z");
   const key = createGoogleIdempotencyKey("google.event", 1700000000000, "abc12345");
   assert.match(key, /^[A-Za-z0-9._:-]{8,128}$/);
   assert.equal(typeof browserTimeZone(), "string");
