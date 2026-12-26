@@ -1,15 +1,12 @@
 name: Product CI
-# RELEASE_OWNER: native-paperclip-product-promotion-v1
-# This workflow validates source but NEVER advances ci-approved or deploys.
-# Reviewed promotion is performed by the versioned Ubuntu controller only after
-# verifying each merged main PR, first-class Paperclip decision, exact SHA/CI
-# and Coolify HTTP readback. See Harness KOMAA-1513 and Product KOMAA-1611.
+# Product CI validates trusted main; Git-backed Coolify owns production delivery.
 
 on:
   push:
     branches: [main]
     paths:
       - "app/**"
+      - "panel/**"
       - "registry/**"
       - "content/**"
       - "ops/coolify/**"
@@ -146,7 +143,7 @@ jobs:
           }
 
           const triggerBlock = workflow.split('    paths:\n')[1]?.split('\n  workflow_dispatch:')[0] ?? '';
-          for (const requiredTrigger of ['"mcp/**"', '"package-lock.json"', '"app/**"', '"ops/coolify/**"']) {
+          for (const requiredTrigger of ['"mcp/**"', '"package-lock.json"', '"app/**"', '"panel/**"', '"ops/coolify/**"']) {
             assert.ok(triggerBlock.includes(requiredTrigger), `missing Product CI trigger: ${requiredTrigger}`);
           }
           assert.match(workflow, /permissions:\n  contents: read/);
@@ -226,11 +223,10 @@ jobs:
           appendFileSync(process.env.GITHUB_OUTPUT, `web=${buildWeb}\n`);
           console.log(`Web selector: event=${eventName}; changed=${changedPaths.length}; build=${buildWeb}`);
           NODE
-      - name: Enforce external reviewed-promotion contract
-        run: python3 -m unittest discover -s tests -p test_release_promotion_contract.py -v
-      # The repository root is never a Docker build context. Full-repository
-      # validation instead uses a read-only checkout bind mount and an ephemeral
-      # disposable volume, then reruns tests with all container networking disabled.
+      - name: Enforce Product CI source and trust contract
+        run: python3 -m unittest discover -s tests -p test_product_ci_contract.py -v
+      # Full-repository validation uses a read-only checkout bind mount and an
+      # ephemeral volume; the separate Web build below uses Coolify's root context.
       - name: Reclaim disposable hosted BuildKit cache only when disk reserve is low
         shell: bash
         run: |
@@ -275,13 +271,13 @@ jobs:
             --mount "type=volume,src=$volume,dst=/workspace" \
             --workdir /workspace "$CI_VALIDATION_TAG" \
             sh -ec 'npm run validate:code'
-      - name: Build web OCI image from panel and named shared inputs only
+      - name: Build Web from the Git-backed Coolify source lane
         if: steps.web_source.outputs.web == 'true'
         run: |
           set -euo pipefail
-          docker build --build-context registry=./registry --build-context config=./ops/coolify \
-            --file panel/Dockerfile --label "org.opencontainers.image.revision=$GITHUB_SHA" \
-            --tag "$CI_VERIFIED_TAG" panel
+          docker build --file ops/coolify/Dockerfile \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --tag "$CI_VERIFIED_TAG" .
       - name: Verify source SHA is emitted by the real nginx entrypoint
         if: steps.web_source.outputs.web == 'true'
         run: |

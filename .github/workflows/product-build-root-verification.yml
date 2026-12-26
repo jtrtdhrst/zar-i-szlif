@@ -10,6 +10,7 @@ on:
     branches: [main]
     paths:
       - 'app/**'
+      - 'panel/**'
       - 'registry/kompas/**'
       - 'ops/coolify/**'
       - 'ops/mascot-worker/**'
@@ -134,7 +135,7 @@ jobs:
           ]), 'Web registry dependency closure changed; update selectors and tests');
           const triggerPaths = workflow.split('    paths:\n')[1]?.split('\n\npermissions:')[0] ?? '';
           for (const requiredTrigger of [
-            "'app/**'", "'registry/kompas/**'", "'ops/coolify/**'", "'ops/mascot-worker/**'", "'mcp/product-host/**'",
+            "'app/**'", "'panel/**'", "'registry/kompas/**'", "'ops/coolify/**'", "'ops/mascot-worker/**'", "'mcp/product-host/**'",
             "'package-lock.json'", "'app/package-lock.json'", "'mcp/product-host/package-lock.json'",
             "'scripts/mascot-factory.mjs'", "'scripts/mascot-factory-service.mjs'",
             "'.github/workflows/product-build-root-verification.yml'"
