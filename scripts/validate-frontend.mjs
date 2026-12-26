@@ -1,7 +1,7 @@
 // Frontend gate (KOMAA-457).
 //
 // Validates the static frontend artifact that the deployment target ships:
-// `app/web/dist` (index.html + logo), built exactly like the self-hosted
+// `panel/dist` (index.html + logo), built exactly like the self-hosted
 // Coolify target builds it (Node 24, `npm --prefix app run build`).
 //
 // The gate is candidate validation: no platform link, no provider API, no
@@ -13,9 +13,9 @@ import { spawnSync } from "node:child_process";
 
 // Publish directory of the frontend target. Must stay in sync with
 // `ops/coolify/Dockerfile` (the container copies this directory verbatim).
-const INDEX_FILE = "app/web/dist/index.html";
-const LOGO_FILE = "app/web/dist/kompas-logo.png";
-const PUBLISH_DIR_IN_IMAGE = "/app/app/web/dist";
+const INDEX_FILE = "panel/dist/index.html";
+const LOGO_FILE = "panel/dist/kompas-logo.png";
+const PUBLISH_DIR_IN_IMAGE = "/app/panel/dist";
 
 function run(cmd, args) {
   const result = spawnSync(cmd, args, { stdio: "inherit", shell: process.platform === "win32" });

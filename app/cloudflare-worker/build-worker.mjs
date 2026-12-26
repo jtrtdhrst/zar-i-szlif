@@ -1,6 +1,6 @@
 import { readFile, writeFile } from "node:fs/promises";
 
-const widget = await readFile("../web/dist/index.html", "utf8");
+const widget = await readFile("../../panel/dist/index.html", "utf8");
 
 // Generowany entrypoint jest cienki: logika OAuth leży w src/oauth.ts, logika
 // MCP w src/mcp.ts (ten sam createPluginServer + rdzeń retrieval co lokalna

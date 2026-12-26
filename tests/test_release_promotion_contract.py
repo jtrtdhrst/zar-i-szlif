@@ -187,7 +187,7 @@ class ReleaseContractTests(unittest.TestCase):
         self.assertIn("${{ github.run_id }}", self.source)
         self.assertIn("${{ github.run_attempt }}", self.source)
         self.assertNotIn("SOURCE_BUILD_IMAGE=$CI_BUILD_TAG", self.source)
-        self.assertIn('--tag "$CI_VERIFIED_TAG" app/web', self.source)
+        self.assertIn('--tag "$CI_VERIFIED_TAG" panel', self.source)
         self.assertIn('name="$CI_CANARY_NAME"', self.source)
         self.assertNotIn("--tag product-ci:build", self.source)
         self.assertNotIn("--tag product-ci:validation", self.source)
