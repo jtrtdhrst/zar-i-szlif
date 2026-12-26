@@ -27,7 +27,10 @@ export interface MauticRegistrationService {
     rawBody: string;
   }): Promise<{ status: number; body: Record<string, unknown>; headers?: Record<string, string> }>;
   drainOnce(): Promise<{ claimed: number; succeeded: number; failed: number; dead: number }>;
-  startConsumer(): () => void;
+  handleDrain(input: { secretHeader: string | null }): Promise<{
+    status: number;
+    body: Record<string, unknown>;
+  }>;
 }
 
 interface SupabaseUserRecord {
@@ -571,18 +574,24 @@ export function createMauticRegistrationService(config: MauticRegistrationConfig
     }
   }
 
-  function startConsumer(): () => void {
-    if (!consumerEnabled) return () => {};
-    const intervalMs = config.drainIntervalMs ?? 0;
-    if (!intervalMs || intervalMs <= 0) return () => {};
-    const handle = setInterval(() => {
-      void drainOnce();
-    }, intervalMs);
-    void drainOnce();
-    return () => clearInterval(handle);
+  async function handleDrain(input: { secretHeader: string | null }): Promise<{
+    status: number;
+    body: Record<string, unknown>;
+  }> {
+    if (!config.webhookSecret) {
+      return { status: 503, body: { ok: false, error: "registration_not_configured" } };
+    }
+    if (!constantTimeEqual(input.secretHeader ?? "", config.webhookSecret)) {
+      return { status: 401, body: { ok: false } };
+    }
+    if (!consumerEnabled) {
+      return { status: 503, body: { ok: false, error: "registration_consumer_not_configured" } };
+    }
+    const summary = await drainOnce();
+    return { status: 200, body: { ok: true, ...summary } };
   }
 
-  return { handleWebhook, drainOnce, startConsumer };
+  return { handleWebhook, drainOnce, handleDrain };
 }
 
 export async function handleMauticRegistrationWebhook(

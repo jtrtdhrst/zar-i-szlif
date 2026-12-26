@@ -192,17 +192,3 @@ test("consumer crash/replay processes same event twice idempotently", async () =
   assert.equal(processCount, 4); // two get_contact reads per drain (existing + readback) x2 drains
 });
 
-test("startConsumer returns a stop function", () => {
-  const service = createMauticRegistrationService({
-    enabled: true,
-    webhookSecret: SECRET,
-    mcpUrl: "http://bridge/mcp",
-    mcpToken: "bridge-token",
-    supabaseUrl: SUPABASE_URL,
-    supabaseAnonKey: "anon-key",
-    drainIntervalMs: 0,
-  });
-  const stop = service.startConsumer();
-  assert.equal(typeof stop, "function");
-  stop();
-});

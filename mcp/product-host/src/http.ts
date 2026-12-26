@@ -526,6 +526,36 @@ export function createApp(deps: AppDeps): Server {
     sendJson(res, result.status, result.body);
   }
 
+  async function handleMauticRegistrationDrainApi(
+    req: IncomingMessage,
+    res: ServerResponse,
+  ): Promise<void> {
+    if (!mauticRegistration) {
+      sendJson(res, 503, { ok: false, error: "mautic_registration_unavailable" });
+      return;
+    }
+    const chunks: Buffer[] = [];
+    let size = 0;
+    try {
+      for await (const chunk of req) {
+        const buffer = chunk as Buffer;
+        size += buffer.byteLength;
+        if (size > 64 * 1024) throw new HttpError(413, "request body too large");
+        chunks.push(buffer);
+      }
+    } catch (error) {
+      sendApiError(res, error);
+      return;
+    }
+    const rawBody = Buffer.concat(chunks).toString("utf8");
+    // Drain trigger is secret-gated; body is optional and ignored.
+    const secretHeader = req.headers["x-mautic-webhook-secret"];
+    const result = await mauticRegistration.handleDrain({
+      secretHeader: typeof secretHeader === "string" ? secretHeader : null,
+    });
+    sendJson(res, result.status, result.body);
+  }
+
   return createServer((req, res) => {
     void (async () => {
       const method = req.method ?? "GET";
@@ -625,6 +655,10 @@ export function createApp(deps: AppDeps): Server {
         }
         if (pathname === "/api/registration/mautic") {
           await handleMauticRegistrationApi(req, res);
+          return;
+        }
+        if (pathname === "/api/registration/mautic/drain") {
+          await handleMauticRegistrationDrainApi(req, res);
           return;
         }
         sendJson(res, 404, { error: "not_found" });

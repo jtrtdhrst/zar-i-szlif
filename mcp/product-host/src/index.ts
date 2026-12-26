@@ -73,7 +73,6 @@ function start(): void {
       "",
     supabaseUrl: config.supabaseUrl,
     supabaseAnonKey: config.supabaseAnonKey,
-    drainIntervalMs: Number(process.env.MAUTIC_REGISTRATION_DRAIN_INTERVAL_MS ?? "30000") || 0,
     drainBatchSize: Number(process.env.MAUTIC_REGISTRATION_DRAIN_BATCH_SIZE ?? "10") || 10,
   });
   const authenticate = createAuthenticator({
@@ -94,14 +93,12 @@ function start(): void {
   });
   const app = createApp({ config, logger, authenticate, repository, tasks, teams, googleIntegration, mauticRegistration });
 
-  const stopMauticConsumer = mauticRegistration.startConsumer();
   app.listen(config.port, () => {
     logger.info("product host mcp listening", { port: config.port, origin: config.publicOrigin });
   });
 
   const shutdown = (signal: string) => {
     logger.info("shutting down", { signal });
-    stopMauticConsumer();
     app.close(() => process.exit(0));
     setTimeout(() => process.exit(0), 5_000).unref();
   };
