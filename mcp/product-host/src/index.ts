@@ -6,6 +6,7 @@ import { createLogger, type Logger } from "./logger.ts";
 import { createAuthenticator, createJwksKeySet } from "./auth.ts";
 import { createSprawnoscRepository } from "./supabase.ts";
 import { createPersonalTaskRepository, createTaskService } from "./tasks.ts";
+import { createTeamTaskRepository, createTeamTaskService } from "./team-tasks.ts";
 import { createTeamService } from "./teams.ts";
 import { createGoogleIntegrationService } from "./google-integrations.ts";
 import { createMauticRegistrationService } from "./mautic-registration.ts";
@@ -45,6 +46,11 @@ function start(): void {
   });
   const tasks = createTaskService(
     createPersonalTaskRepository({
+      config: { url: config.supabaseUrl, anonKey: config.supabaseAnonKey },
+    }),
+  );
+  const teamTasks = createTeamTaskService(
+    createTeamTaskRepository({
       config: { url: config.supabaseUrl, anonKey: config.supabaseAnonKey },
     }),
   );
@@ -91,7 +97,17 @@ function start(): void {
       approvedClientIds: config.oauthClientIds,
     },
   });
-  const app = createApp({ config, logger, authenticate, repository, tasks, teams, googleIntegration, mauticRegistration });
+  const app = createApp({
+    config,
+    logger,
+    authenticate,
+    repository,
+    tasks,
+    teamTasks,
+    teams,
+    googleIntegration,
+    mauticRegistration,
+  });
 
   app.listen(config.port, () => {
     logger.info("product host mcp listening", { port: config.port, origin: config.publicOrigin });

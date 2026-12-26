@@ -1,26 +1,36 @@
 # Product host MCP — Żar i Szlif
 
 Host-deployed MCP server for the Żar i Szlif `sprawnosci` catalog and the signed-in user's
-own personal tasks. It runs as a plain Node 24 + TypeScript container (Streamable HTTP,
-stateless) and authenticates callers with **the same Supabase Auth session the application
-already uses** — the JWT Supabase issues to the browser/mobile client. No new identity
-provider, no separate MCP token exchange, no service-role credentials.
+own personal tasks. A separate team activity/task POC is opt-in and test-only. It runs as a
+plain Node 24 + TypeScript container (Streamable HTTP, stateless) and authenticates callers
+with **the same Supabase Auth session the application already uses** — the JWT Supabase
+issues to the browser/mobile client. No new identity provider, no separate MCP token
+exchange, no service-role credentials.
 
 ```
 MCP client ──Authorization: Bearer <Supabase access token>──▶ mcp/product-host
                                                                  │ verifies HS256 (shared secret)
                                                                  │ or ES256 (trusted Supabase JWKS)
                                                                  ▼
-                                               Supabase PostgREST /rest/v1/sprawnosci
-                                               Supabase PostgREST /rest/v1/personal_tasks
-                                                    as the calling user (RLS applies)
+                                                Supabase PostgREST /rest/v1/sprawnosci
+                                                Supabase PostgREST /rest/v1/personal_tasks
+                                                test-only team activity/task tables + RPCs
+                                                     as the calling user (RLS applies)
 ```
 
-Two read-only catalog tools plus two owner-scoped task tools, fixed column projections and
-one shared task domain service behind both MCP and `/api/tasks`. There is no SQL executor,
-no arbitrary URL fetch, no admin surface and no way to address another user's rows.
+By default, two read-only catalog tools and two owner-scoped personal-task tools use fixed
+column projections and the same task domain service behind MCP and `/api/tasks`. The gated
+team-task POC uses separate tables and does not change personal-task behavior. There is no
+SQL executor, arbitrary URL fetch or admin surface.
 
 ## Current tasks vs. team-task POC
+
+The four tools below are the established Product Host contract. `list_tasks`
+and `manage_task` operate only on caller-owned `public.personal_tasks`: ownership is derived
+from the verified Supabase session (`auth.uid()`/RLS), and PostgREST receives the caller's
+bearer token. Team membership, invitations, and the bootstrap call described below are
+server-backed, but do not create a team-task relation in this established contract. The
+`sprawnosci` tools read a catalog; they do not associate a team task with a catalog item.
 
 The original four tools are joined by `team_overview`, `manage_team_invitation`, and
 `google_integration_status`. `manage_team_invitation` supports invite, accept, revoke and
@@ -37,9 +47,8 @@ consent. They are absent when the integration is not configured; `google_integra
 then returns `configured:false`.
 
 `list_tasks` and `manage_task` still operate only on caller-owned `public.personal_tasks`.
-Team invitations do not create team tasks, and the host exposes no task-assignment tool or
-activity-task relation. The `sprawnosci` tools read a catalog; they do not associate tasks
-with a catalog item.
+Team invitations do not create the separate ZARI-794 POC tasks. The `sprawnosci` tools read
+a catalog; they do not associate tasks with a catalog item.
 
 Do not conflate these distinct features:
 
@@ -50,10 +59,43 @@ Do not conflate these distinct features:
 - Optional Google Calendar/Tasks writes are external-provider actions, not Product team-task
   assignment. They require an existing user-authorized connection.
 
-ZARI-794 proposes a separate, test-only team-activity/assigned-task POC. Its schema,
-authorization contract, and tool names remain proposals until that issue implements and
-verifies them against its dedicated TEST target. Do not infer POC implementation, production
-DDL, or authenticated POC calls from the team membership schema or this README.
+ZARI-794 implements a **separate source-level TEST POC** in this branch. It does not change
+`personal_tasks` or the established production contract above.
+
+| POC tool | Source behavior |
+| --- | --- |
+| `create_team_activity` / `get_team_activity` | A leader creates an activity with a stable UUID; an active member can read activities for their team. |
+| `create_team_task` | A leader assigns an activity-linked task to an active member of the same team. Creation requires an idempotency key. |
+| `list_team_tasks` / `get_team_task` | A leader sees their team's tasks; a member sees only tasks assigned to them. |
+| `manage_team_task` | The assignee updates status or completes a task; the leader or assignee can archive it. Mutations require an expected version. |
+
+Exact input fields (all team IDs and acting-user IDs are derived server-side, never supplied):
+
+| Tool | Input |
+| --- | --- |
+| `create_team_activity` | `title` (string, 1–200); optional `description` (string or null, max 4000) |
+| `get_team_activity` | `activity_id` (UUID) |
+| `create_team_task` | `activity_id`, `assignee_id` (UUIDs), `title` (1–200), optional `description` (string or null, max 4000), optional `due_at` (ISO 8601 with offset or null), required `idempotency_key` (8–128 chars) |
+| `list_team_tasks` | optional `status` (`open`/`in_progress`/`done`/`archived`), `limit` (1–100, default 25), `offset` (integer ≥ 0, default 0) |
+| `get_team_task` | `task_id` (UUID) |
+| `manage_team_task` | `action` (`update`/`complete`/`archive`), `task_id` (UUID), `expected_version` (integer ≥ 1); `status` (`open`/`in_progress`/`done`) is required for `update` and forbidden for other actions |
+
+The POC tools are **disabled by default**. Registration requires
+`MCP_TEAM_TASKS_POC_ENABLED=true` and `MCP_ENVIRONMENT=test`; the config loader rejects an
+enabled POC with any other environment label. This is an exposure guard, not proof that a
+server points at the authorized TEST service.
+
+The model is in `20261225_team_activities_tasks.sql`; rollback and SQL fixture are in
+`20261225_team_activities_tasks_rollback.sql` and `20261225_team_activities_tasks_test.sql`.
+The migration creates a separate UUID-backed activity table because the existing host has no
+server-backed activity identifier. All row reads use the caller's bearer token and RLS; writes
+go through authenticated-only, caller-derived RPCs. No service-role path is added.
+
+**Verification boundary:** the migration, schema/RLS readback, authenticated leader/assignee
+MCP flows, denials and fixture cleanup passed on dedicated TEST for source SHA
+`7627ba3b09ec131d68a5ab4b0fc53dd9e8be10ca`. Live TEST E2E has not been repeated on the
+integrated follow-up head. After integrating ZARI-774, local typecheck, build and tests pass;
+fresh independent CTO review is pending. Nothing here authorizes production DDL or deployment.
 
 ### Source and migration evidence (2026-12-24)
 
@@ -529,7 +571,8 @@ no `SOURCE_COMMIT`, so provenance being unavailable must not take liveness down.
 | `MCP_RESOURCE_AUDIENCE` | no     | `<MCP_PUBLIC_ORIGIN>/mcp`    | exact `aud` entry an OAuth token must carry; also the metadata `resource` |
 | `MCP_OAUTH_CLIENT_IDS` | no      | unset (none trusted)        | comma/whitespace separated OAuth client ids allowed to call this MCP |
 | `LOG_LEVEL`           | no       | `info`                      | `debug` \| `info` \| `warn` \| `error`                      |
-| `MCP_ENVIRONMENT`     | no       | `unknown`                   | deployment label echoed in `GET /health` and every tool response (max 64 chars, trimmed, blank ⇒ `unknown`); informational only |
+| `MCP_ENVIRONMENT`     | no       | `unknown`                   | deployment label echoed in `GET /health` and every tool response (max 64 chars, trimmed, blank ⇒ `unknown`); team-task POC opt-in additionally requires exact value `test` |
+| `MCP_TEAM_TASKS_POC_ENABLED` | no | `false`                  | `true` exposes the isolated team-task POC tools only when `MCP_ENVIRONMENT=test`; does not prove the configured Supabase target |
 | `SOURCE_COMMIT`       | no       | unset                       | exact 40-hex Git commit supplied by Coolify for Git-backed deployments; published by `GET /__release.json`. Missing/invalid ⇒ that route is `503`, never a guessed revision |
 | `GOOGLE_INTEGRATION_CLIENT_ID` | no | unset                 | Google OAuth web client id used by the Calendar/Tasks integration; a separate client is optional; none of the four Google vars set ⇒ feature unavailable |
 | `GOOGLE_INTEGRATION_CLIENT_SECRET` | no | unset               | matching OAuth client secret; never logged or exposed |

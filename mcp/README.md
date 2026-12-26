@@ -20,11 +20,20 @@ evidence.
 Team reads and invitation changes rely on caller-token RLS and authenticated database
 functions; no request can select a team or user, and invitation actions do not send email.
 Google write tools never accept provider tokens and require a previously authorized,
-user-owned connection. They are not team assignment. The Product Host still exposes no
-team-owned task, task-assignment tool, or activity-task relation. Its read-only `sprawnosci`
+user-owned connection. They are not team assignment. The established tools do not provide
+team-owned tasks or an activity-task relation. Its read-only `sprawnosci`
 catalog is not a team activity/task relation. Product Web localStorage task/activity drafts
 are a separate client-side feature.
+Optional Google Tasks writes are a separate external integration, not team assignment.
 
-The team-activity/assigned-task work in ZARI-794 is a **test-only POC proposal**, not current
-behavior or a live schema/tool contract. Do not infer implementation or live authenticated
-POC evidence from this documentation.
+ZARI-794 adds a **source-level, TEST-only POC** with `create_team_activity`,
+`get_team_activity`, `create_team_task`, `list_team_tasks`, `get_team_task` and
+`manage_team_task`. Its separate UUID-backed activity/task model is implemented in
+`mcp/product-host/migrations/20261225_team_activities_tasks.sql` with a matching rollback.
+The tools are disabled by default and require both `MCP_TEAM_TASKS_POC_ENABLED=true` and
+`MCP_ENVIRONMENT=test`. Migration/schema and authenticated MCP-to-PostgREST flows passed
+independent TEST acceptance on source SHA `7627ba3b09ec131d68a5ab4b0fc53dd9e8be10ca`.
+Local Product Host typecheck, build and tests also pass after integrating ZARI-774. Live TEST
+acceptance has not been repeated on this integrated head and a fresh CTO review is pending.
+This POC does not change the production contract above; no production DDL or deployment is
+authorized.

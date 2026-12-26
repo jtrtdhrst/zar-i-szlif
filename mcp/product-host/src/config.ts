@@ -86,10 +86,12 @@ export interface Config {
   oauthClientIds: string[];
   /**
    * Deployment environment reported in every tool response (`staging`,
-   * `production`, ...). Purely informational: it is never used for routing or
-   * data access, so a wrong value cannot widen what a caller can read.
+   * `production`, ...). It never selects data scope; the isolated POC opt-in
+   * additionally requires the exact value `test`.
    */
   environment: string;
+  /** Explicit opt-in for the isolated team-task POC; only enabled in a `test` environment. */
+  teamTasksPocEnabled: boolean;
   logLevel: LogLevel;
   /**
    * Exact 40-hex Git commit this process was built from (`SOURCE_COMMIT`,
@@ -206,11 +208,11 @@ export const ENVIRONMENT_MAX_LENGTH = 64;
 
 /**
  * Deployment environment echoed in tool responses, so a caller (or the release
- * canary) can tell whether it reached staging or production.
+ * canary) can tell whether it reached staging or production. The team-task POC
+ * opt-in additionally requires the exact label `test`.
  *
- * Informational only — it selects no behaviour. A value that is too long is a
- * configuration error rather than a silent truncation, because callers compare
- * it for equality.
+ * A value that is too long is a configuration error rather than a silent
+ * truncation, because callers compare it for equality.
  */
 function parseEnvironment(env: NodeJS.ProcessEnv): string {
   const raw = env.MCP_ENVIRONMENT?.trim();
@@ -221,6 +223,18 @@ function parseEnvironment(env: NodeJS.ProcessEnv): string {
     );
   }
   return raw;
+}
+
+function parseTeamTasksPocEnabled(env: NodeJS.ProcessEnv, environment: string): boolean {
+  const raw = env.MCP_TEAM_TASKS_POC_ENABLED?.trim();
+  if (!raw || raw === "false") return false;
+  if (raw !== "true") {
+    throw new ConfigError("MCP_TEAM_TASKS_POC_ENABLED must be true or false");
+  }
+  if (environment !== "test") {
+    throw new ConfigError("MCP_TEAM_TASKS_POC_ENABLED requires MCP_ENVIRONMENT=test");
+  }
+  return true;
 }
 
 /**
@@ -410,6 +424,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const normalizedIssuer = jwtIssuer ? stripTrailingSlash(jwtIssuer) : undefined;
   const legacyIssuer = parseLegacyIssuer(env, normalizedIssuer);
   const publicSupabase = resolvePublicSupabaseUrl(env, supabaseUrl);
+  const environment = parseEnvironment(env);
 
   return {
     port,
@@ -426,7 +441,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     jwksUrl: parseJwksUrl(env, publicSupabase.url),
     resourceAudience: parseResourceAudience(env, publicOrigin),
     oauthClientIds: parseOAuthClientIds(env.MCP_OAUTH_CLIENT_IDS),
-    environment: parseEnvironment(env),
+    environment,
+    teamTasksPocEnabled: parseTeamTasksPocEnabled(env, environment),
     logLevel: parseLogLevel(env),
     sourceCommit: parseSourceCommit(env.SOURCE_COMMIT),
     googleIntegration: parseGoogleIntegrationConfig(env, productWebOrigin),

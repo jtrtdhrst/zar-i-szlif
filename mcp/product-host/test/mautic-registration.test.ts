@@ -24,6 +24,7 @@ const config: Config = {
   environment: "test",
   logLevel: "error",
   sourceCommit: null,
+  teamTasksPocEnabled: false,
 };
 
 function makeService(overrides: Record<string, unknown> = {}, fetchImpl?: (url: string, init?: RequestInit) => Promise<Response>) {
@@ -92,6 +93,7 @@ test("wrong secret is denied", async () => {
     authenticate: async () => ({ sub: "user", clientId: undefined }),
     repository: {} as never,
     tasks: {} as never,
+    teamTasks: {} as never,
     teams: {} as never,
     mauticRegistration: service,
   });
@@ -110,6 +112,7 @@ test("unconfirmed registration is ignored", async () => {
     authenticate: async () => ({ sub: "user", clientId: undefined }),
     repository: {} as never,
     tasks: {} as never,
+    teamTasks: {} as never,
     teams: {} as never,
     mauticRegistration: service,
   });
@@ -130,6 +133,7 @@ test("already-confirmed update is ignored", async () => {
     authenticate: async () => ({ sub: "user", clientId: undefined }),
     repository: {} as never,
     tasks: {} as never,
+    teamTasks: {} as never,
     teams: {} as never,
     mauticRegistration: service,
   });
@@ -151,6 +155,7 @@ test("malformed payload is rejected", async () => {
     authenticate: async () => ({ sub: "user", clientId: undefined }),
     repository: {} as never,
     tasks: {} as never,
+    teamTasks: {} as never,
     teams: {} as never,
     mauticRegistration: service,
   });
@@ -176,6 +181,7 @@ test("disabled mode does not queue", async () => {
     authenticate: async () => ({ sub: "user", clientId: undefined }),
     repository: {} as never,
     tasks: {} as never,
+    teamTasks: {} as never,
     teams: {} as never,
     mauticRegistration: service,
   });
@@ -196,6 +202,7 @@ test("not configured returns 503", async () => {
     authenticate: async () => ({ sub: "user", clientId: undefined }),
     repository: {} as never,
     tasks: {} as never,
+    teamTasks: {} as never,
     teams: {} as never,
     mauticRegistration: service,
   });
@@ -219,6 +226,7 @@ test("transient MCP failure returns retryable 502", async () => {
     authenticate: async () => ({ sub: "user", clientId: undefined }),
     repository: {} as never,
     tasks: {} as never,
+    teamTasks: {} as never,
     teams: {} as never,
     mauticRegistration: service,
   });
@@ -241,6 +249,7 @@ test("missing tag is permanent and not retryable", async () => {
     authenticate: async () => ({ sub: "user", clientId: undefined }),
     repository: {} as never,
     tasks: {} as never,
+    teamTasks: {} as never,
     teams: {} as never,
     mauticRegistration: service,
   });
@@ -281,6 +290,7 @@ test("happy path creates contact and tag", async () => {
     authenticate: async () => ({ sub: "user", clientId: undefined }),
     repository: {} as never,
     tasks: {} as never,
+    teamTasks: {} as never,
     teams: {} as never,
     mauticRegistration: service,
   });
@@ -337,6 +347,7 @@ test("existing contact is idempotent and tagged", async () => {
     authenticate: async () => ({ sub: "user", clientId: undefined }),
     repository: {} as never,
     tasks: {} as never,
+    teamTasks: {} as never,
     teams: {} as never,
     mauticRegistration: service,
   });
@@ -377,6 +388,7 @@ test("replay after transient failure eventually succeeds", async () => {
     authenticate: async () => ({ sub: "user", clientId: undefined }),
     repository: {} as never,
     tasks: {} as never,
+    teamTasks: {} as never,
     teams: {} as never,
     mauticRegistration: service,
   });
@@ -410,6 +422,7 @@ test("replay after transient failure eventually succeeds", async () => {
     authenticate: async () => ({ sub: "user", clientId: undefined }),
     repository: {} as never,
     tasks: {} as never,
+    teamTasks: {} as never,
     teams: {} as never,
     mauticRegistration: service2,
   });
@@ -441,6 +454,7 @@ test("duplicate confirmed INSERT replay is idempotent", async () => {
     authenticate: async () => ({ sub: "user", clientId: undefined }),
     repository: {} as never,
     tasks: {} as never,
+    teamTasks: {} as never,
     teams: {} as never,
     mauticRegistration: service,
   });
