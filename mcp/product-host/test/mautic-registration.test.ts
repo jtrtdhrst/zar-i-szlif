@@ -348,3 +348,108 @@ test("existing contact is idempotent and tagged", async () => {
   assert.equal((result.body as any).queued, true);
   assert.equal((result.body as any).action, "existing");
 });
+
+test("replay after transient failure eventually succeeds", async () => {
+  let attempts = 0;
+  const fetchImpl = async (_url: string, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body));
+    if (body.method === "initialize") return initOk();
+    attempts += 1;
+    if (attempts <= 2) {
+      return new Response("server error", { status: 500 });
+    }
+    const tool = body.params.name;
+    if (tool === "list_tags") {
+      return mcpOk({ content: [{ type: "text", text: 'Found 1 tags:\n{"total":1,"tags":[{"tag":"product-registered"}]}' }] });
+    }
+    if (tool === "get_contact") {
+      return mcpOk({ content: [{ type: "text", text: "No contact found with email: a@example.com" }] });
+    }
+    if (tool === "create_contact") {
+      return mcpOk({ content: [{ type: "text", text: 'Contact created successfully:\n{"id":42,"email":"a@example.com","tags":[{"tag":"product-registered"}]}' }] });
+    }
+    throw new Error("unexpected tool " + tool);
+  };
+  const service = makeService({ maxAttempts: 1 }, fetchImpl);
+  const app = createApp({
+    config,
+    logger: createLogger("error"),
+    authenticate: async () => ({ sub: "user", clientId: undefined }),
+    repository: {} as never,
+    tasks: {} as never,
+    teams: {} as never,
+    mauticRegistration: service,
+  });
+  const payload = {
+    type: "INSERT", schema: "auth", table: "users",
+    record: { email: "a@example.com", email_confirmed_at: "2026-01-01T00:00:00Z" },
+  };
+  const first = await post(app, "/api/registration/mautic", payload, { "x-mautic-webhook-secret": "hook-secret" });
+  assert.equal(first.status, 502);
+  attempts = 0;
+  // second replay: reset counter by reusing; simulate success on first attempt now
+  const fetchImpl2 = async (_url: string, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body));
+    if (body.method === "initialize") return initOk();
+    const tool = body.params.name;
+    if (tool === "list_tags") {
+      return mcpOk({ content: [{ type: "text", text: 'Found 1 tags:\n{"total":1,"tags":[{"tag":"product-registered"}]}' }] });
+    }
+    if (tool === "get_contact") {
+      return mcpOk({ content: [{ type: "text", text: 'Contact details:\n{"id":42,"email":"a@example.com","tags":[{"tag":"product-registered"}]}' }] });
+    }
+    if (tool === "add_contact_tags") {
+      return mcpOk({ content: [{ type: "text", text: "Tags confirmed" }] });
+    }
+    throw new Error("unexpected tool " + tool);
+  };
+  const service2 = makeService({ maxAttempts: 2 }, fetchImpl2);
+  const app2 = createApp({
+    config,
+    logger: createLogger("error"),
+    authenticate: async () => ({ sub: "user", clientId: undefined }),
+    repository: {} as never,
+    tasks: {} as never,
+    teams: {} as never,
+    mauticRegistration: service2,
+  });
+  const second = await post(app2, "/api/registration/mautic", payload, { "x-mautic-webhook-secret": "hook-secret" });
+  assert.equal(second.status, 202);
+  assert.equal((second.body as any).queued, true);
+});
+
+test("duplicate confirmed INSERT replay is idempotent", async () => {
+  const fetchImpl = async (_url: string, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body));
+    if (body.method === "initialize") return initOk();
+    const tool = body.params.name;
+    if (tool === "list_tags") {
+      return mcpOk({ content: [{ type: "text", text: 'Found 1 tags:\n{"total":1,"tags":[{"tag":"product-registered"}]}' }] });
+    }
+    if (tool === "get_contact") {
+      return mcpOk({ content: [{ type: "text", text: 'Contact details:\n{"id":7,"email":"a@example.com","tags":[{"tag":"product-registered"}]}' }] });
+    }
+    if (tool === "add_contact_tags") {
+      return mcpOk({ content: [{ type: "text", text: "Tags confirmed" }] });
+    }
+    throw new Error("unexpected tool " + tool);
+  };
+  const service = makeService({}, fetchImpl);
+  const app = createApp({
+    config,
+    logger: createLogger("error"),
+    authenticate: async () => ({ sub: "user", clientId: undefined }),
+    repository: {} as never,
+    tasks: {} as never,
+    teams: {} as never,
+    mauticRegistration: service,
+  });
+  const payload = {
+    type: "INSERT", schema: "auth", table: "users",
+    record: { email: "a@example.com", email_confirmed_at: "2026-01-01T00:00:00Z" },
+  };
+  const first = await post(app, "/api/registration/mautic", payload, { "x-mautic-webhook-secret": "hook-secret" });
+  const second = await post(app, "/api/registration/mautic", payload, { "x-mautic-webhook-secret": "hook-secret" });
+  assert.equal(first.status, 202);
+  assert.equal(second.status, 202);
+});
