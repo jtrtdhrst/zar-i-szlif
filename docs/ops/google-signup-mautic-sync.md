@@ -4,7 +4,7 @@ Date: 2026-12-23 (ZARI-722). Scope: `jtrtdhrst/zar-i-szlif`.
 
 ## What the source implements
 
-- `app/web/public/auth/` (Product Web sign-in page): a "Kontynuuj z Google"
+- `panel/public/auth/` (Product Web sign-in page): a "Kontynuuj z Google"
   button starts Supabase `signInWithOAuth({ provider: "google" })` against the
   existing Product Supabase project. The client is pinned to the PKCE flow;
   the return redirect (`?code=…` / `?error=…`) is parsed by
@@ -36,8 +36,19 @@ Date: 2026-12-23 (ZARI-722). Scope: `jtrtdhrst/zar-i-szlif`.
   e-mail differs from ours fails closed and is retried; it is never treated as
   "no contact" and never falls through to a blind create. The create response
   must prove the contact id and the exact e-mail, otherwise the retry's search
-  is the readback. It writes **no** segment, tag or e-mail, so contact creation
-  is not marketing consent. Failures are kept in the worker KV outbox under a
+  is the readback. Before any contact write, it verifies that the exact
+  `product-registered` tag already exists through `GET /api/tags`; if missing
+  or ambiguous, it fails closed without creating or modifying a contact. An
+  incomplete/truncated search (Mautic's `total` exceeds the returned tags) is
+  treated as malformed and retried; no contact request is made.
+  It applies the tag with `PATCH /api/contacts/{id}/edit` using only
+  `{"tags":["product-registered"]}` and requires the returned contact ID,
+  e-mail and tag to match before deleting the outbox entry. This uses Mautic
+  7 contact-edit tag semantics
+  ([Contacts API](https://devdocs.mautic.org/en/7.3/rest_api/contacts.html))
+  and does not replace other fields or tags.
+  The tag is not consent: no consent field, unsubscribe/suppression state or
+  email is changed or sent. Failures are kept in the worker KV outbox under a
   deterministic per-e-mail key and retried by the scheduled handler with
   exponential backoff (1 min … 6 h, 12 attempts); 429/5xx/network are retried,
   4xx auth/validation failures are dropped. Entries carry the e-mail only and
@@ -62,12 +73,12 @@ Date: 2026-12-23 (ZARI-722). Scope: `jtrtdhrst/zar-i-szlif`.
 - `npm --prefix app run test` — all Product Web suites pass, including the new
   OAuth cases: authorize URL, PKCE state under the Product key only, callback
   exchange, missing-verifier failure, `access_denied`, malformed code.
-- `npm --prefix app/cloudflare-worker run test` — 66 tests pass, including the
-  Mautic OAuth2 exchange/expiry/401 cases, token fail-closed cases, dedupe,
-  blind-create prevention, retry/backoff, permanent denial, webhook secret and
-  payload denials, and no credential/token leakage.
-- `npm run lint`, `npm run typecheck`, root `node --test tests/*.test.mjs`
-  (111 pass) and `node scripts/ci-path-coverage.mjs` pass.
+- `npm --prefix app/cloudflare-worker run test` — 74 tests pass, including
+  tag existence, truncated/duplicate tag-search failure, existing/new contact
+  tag assignment, retry/readback, no consent writes, OAuth2, dedupe, outbox
+  and webhook denials.
+- `npm run validate:code` — PASS (10 live integration tests skipped because
+  their external test credentials/URLs are not configured).
 
 ## External configuration still required (not verifiable from this checkout)
 
@@ -99,7 +110,14 @@ Supabase configuration). Owner of Mautic: the Mautic infrastructure owner.
    `{ "type": "INSERT"|"UPDATE", "schema": "auth", "table": "users", "record": { "email": "…", "email_confirmed_at": "…" } }`.
    The worker host must be reachable from Supabase; the trigger is
    operator-owned and is not shipped applied by this repository.
-5. Cloudflare Worker secrets (never source): `MAUTIC_BASE_URL` (the existing
+5. In Mautic, create the exact `product-registered` tag before enabling the
+   worker; the registration worker intentionally does not create tags. The
+   OAuth2 API credential needs permission to read tags and edit contacts.
+   Verify the tag exists before enabling. If it is missing, the worker fails
+   closed before any contact write and drops that permanent configuration
+   failure under the existing policy; after creating the tag, the registration
+   owner must retry the registration to queue it again.
+6. Cloudflare Worker secrets (never source): `MAUTIC_BASE_URL` (the existing
    Mautic origin), `MAUTIC_CLIENT_ID` and `MAUTIC_CLIENT_SECRET` (one dedicated
    Mautic OAuth2 API credential created in Mautic's API Credentials; never the
    existing Mautic MCP identity), and `MAUTIC_WEBHOOK_SECRET`. The worker uses
@@ -109,8 +127,9 @@ Supabase configuration). Owner of Mautic: the Mautic infrastructure owner.
    Mautic request and writes no outbox entry until it is exactly `true`. Set it
    to `true` only after the secrets are configured and a TEST contact readback
    succeeded. Outstanding live prerequisites before enabling: the dedicated
-   credential exists on the Mautic host, a real token exchange and contact
-   create/readback is verified with it, and the approved identity is recorded
+   credential exists on the Mautic host, the exact tag exists, the credential
+   can read tags and edit contacts, a real token exchange and contact/tag
+   readback is verified with it, and the approved identity is recorded
    (ZARI-747).
 
 ## Not verified

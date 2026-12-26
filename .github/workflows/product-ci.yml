@@ -82,13 +82,13 @@ jobs:
           assert.ok(Number(process.versions.node.split('.')[0]) >= 18, 'Product CI runner Node must be >= 18');
           const workflow = readFileSync('.github/workflows/product-ci.yml', 'utf8');
           const buildRoots = JSON.parse(readFileSync('ops/service-build-roots.json', 'utf8'));
-          const registryInputs = [...readFileSync('app/web/scripts/build-static.mjs', 'utf8').matchAll(/['"](\.\.\/registry\/[^'"]+)['"]/g)]
+          const registryInputs = [...readFileSync('panel/scripts/build-static.mjs', 'utf8').matchAll(/['"](\.\.\/registry\/[^'"]+)['"]/g)]
             .map(([, imported]) => path.posix.normalize(path.posix.join('app', imported)));
-          const webConfigInputs = [...readFileSync('app/web/Dockerfile', 'utf8').matchAll(/COPY --from=config \/([^\s]+)/g)]
+          const webConfigInputs = [...readFileSync('panel/Dockerfile', 'utf8').matchAll(/COPY --from=config \/([^\s]+)/g)]
             .map(([, input]) => `ops/coolify/${input}`);
           const webResourceRoots = new Map([
-            ['k0vwdsjazxguvgmh4qixjgxn', 'app/web'],
-            ['cs847jiwtuq5rlm8ntjeohgf', 'app/web'],
+            ['k0vwdsjazxguvgmh4qixjgxn', 'panel'],
+            ['cs847jiwtuq5rlm8ntjeohgf', 'panel'],
             ['e8rnh91jkim7cladg7lqdmfu', 'ops/mascot-worker'],
             ['xevk2uwgf7lgbnflyvwkaoqp', 'mcp/product-host'],
             ['z4ikllc2j5zvhjr2tyloovmg', 'mcp/product-host']
@@ -106,7 +106,7 @@ jobs:
           ]), 'Web registry dependency closure changed; update the selector');
 
           function selectsWeb(changedPath) {
-            if (changedPath.startsWith('app/web/')) return true;
+            if (changedPath.startsWith('panel/')) return true;
             if (registryInputs.includes(changedPath) || webConfigInputs.includes(changedPath)) return true;
             if (['package.json', 'package-lock.json', 'app/package.json', 'app/package-lock.json'].includes(changedPath)) return true;
             if (changedPath === 'ops/service-build-roots.json' || changedPath === '.github/workflows/product-ci.yml') return true;
@@ -161,7 +161,7 @@ jobs:
           assert.ok(workflow.includes('workflow_dispatch'), 'manual full validation remains available');
 
           const fixtures = [
-            [['app/web/src/static-app-v2.js'], true],
+            [['panel/src/static-app-v2.js'], true],
             [[...registryInputs], true],
             [['ops/coolify/nginx.conf', 'ops/coolify/40-release-provenance.sh'], true],
             [['package-lock.json'], true],
@@ -178,19 +178,19 @@ jobs:
             [['scripts/ci-path-coverage.mjs'], false],
             [['registry/kompas/blocks/site-header.js'], false],
             [['docs/README.md'], false],
-            [['app/web/old-file.js', 'mcp/product-host/new-file.ts'], true],
+            [['panel/old-file.js', 'mcp/product-host/new-file.ts'], true],
             [['unclassified/new-input.bin'], true]
           ];
           for (const [paths, expected] of fixtures) {
             assert.equal(shouldBuildWeb(paths), expected, `wrong Web selection for ${paths.join(', ')}`);
           }
-          assert.deepEqual(parseNameStatus('R100\0app/web/old.js\0mcp/product-host/new.ts\0'),
-            ['app/web/old.js', 'mcp/product-host/new.ts'], 'renames must retain both paths');
-          assert.equal(shouldBuildWeb(parseNameStatus('R100\0app/web/old.js\0mcp/product-host/new.ts\0')), true,
+          assert.deepEqual(parseNameStatus('R100\0panel/old.js\0mcp/product-host/new.ts\0'),
+            ['panel/old.js', 'mcp/product-host/new.ts'], 'renames must retain both paths');
+          assert.equal(shouldBuildWeb(parseNameStatus('R100\0panel/old.js\0mcp/product-host/new.ts\0')), true,
             'a rename out of Web must build Web');
-          assert.equal(shouldBuildWeb(parseNameStatus('R100\0mcp/product-host/old.ts\0app/web/new.js\0')), true,
+          assert.equal(shouldBuildWeb(parseNameStatus('R100\0mcp/product-host/old.ts\0panel/new.js\0')), true,
             'a rename into Web must build Web');
-          assert.equal(shouldBuildWeb(parseNameStatus('D\0app/web/removed.js\0')), true,
+          assert.equal(shouldBuildWeb(parseNameStatus('D\0panel/removed.js\0')), true,
             'a Web deletion must build Web');
           assert.equal(shouldBuildWeb(parseNameStatus('A\0mcp/product-host/new.ts\0')), false,
             'an MCP-only addition must not build Web');
@@ -275,13 +275,13 @@ jobs:
             --mount "type=volume,src=$volume,dst=/workspace" \
             --workdir /workspace "$CI_VALIDATION_TAG" \
             sh -ec 'npm run validate:code'
-      - name: Build web OCI image from app/web and named shared inputs only
+      - name: Build web OCI image from panel and named shared inputs only
         if: steps.web_source.outputs.web == 'true'
         run: |
           set -euo pipefail
           docker build --build-context registry=./registry --build-context config=./ops/coolify \
-            --file app/web/Dockerfile --label "org.opencontainers.image.revision=$GITHUB_SHA" \
-            --tag "$CI_VERIFIED_TAG" app/web
+            --file panel/Dockerfile --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --tag "$CI_VERIFIED_TAG" panel
       - name: Verify source SHA is emitted by the real nginx entrypoint
         if: steps.web_source.outputs.web == 'true'
         run: |

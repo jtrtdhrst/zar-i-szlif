@@ -6,7 +6,7 @@ on:
     branches: [main]
     paths:
       - 'mcp/product-host/**'
-      - 'app/web/**'
+      - 'panel/**'
       - 'ops/mascot-worker/**'
       - 'ops/service-build-roots.json'
       - 'tests/service-source-roots.test.mjs'

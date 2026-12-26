@@ -8,7 +8,7 @@ separate image and must never be smuggled into that one: the panel image is, and
 stays, a static nginx site.
 
 The problem this exists to fix: `ops/mascot-worker/mascot-factory.mjs` was merged, but the
-only deployed image served `app/web/dist` through nginx, so the Mascot Factory
+only deployed image served `panel/dist` through nginx, so the Mascot Factory
 had no executable runtime anywhere in production.
 
 ## What runs

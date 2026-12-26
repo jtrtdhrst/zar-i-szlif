@@ -25,7 +25,7 @@ import { COLLECTION_NAME } from "./knowledge/schema.js";
 import type { TokenProps } from "./knowledge/mcp-tools.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const bundlePath = join(here, "../../web/dist/index.html");
+const bundlePath = join(here, "../../../panel/dist/index.html");
 
 // Singleton backendu wiedzy (serwer jest bezstanowy per request MCP,
 // ale store w procesie musi przetrwać między requestami).

@@ -2,7 +2,7 @@ name: Product source build-root verification
 
 # The owner-provided live Web selector is main + Base Directory / +
 # ops/coolify/Dockerfile; the Product source lane expects ci-approved.
-# The validated app/web Dockerfile needs BuildKit named inputs registry/config.
+# The validated panel Dockerfile needs BuildKit named inputs registry/config.
 # Current native named-context support is unverified; COO readback is required.
 # This PR-only lane proves source builds and never performs a live cutover.
 on:
@@ -66,15 +66,15 @@ jobs:
           const workflowPath = '.github/workflows/product-build-root-verification.yml';
           const workflow = readFileSync(workflowPath, 'utf8');
           const buildRoots = JSON.parse(readFileSync('ops/service-build-roots.json', 'utf8'));
-          const importedRegistryPaths = [...readFileSync('app/web/scripts/build-static.mjs', 'utf8').matchAll(/['"](\.\.\/registry\/[^'"]+)['"]/g)]
+          const importedRegistryPaths = [...readFileSync('panel/scripts/build-static.mjs', 'utf8').matchAll(/['"](\.\.\/registry\/[^'"]+)['"]/g)]
             .map(([, imported]) => path.posix.normalize(path.posix.join('app', imported)));
-          const webConfigPaths = [...readFileSync('app/web/Dockerfile', 'utf8').matchAll(/COPY --from=config \/([^\s]+)/g)]
+          const webConfigPaths = [...readFileSync('panel/Dockerfile', 'utf8').matchAll(/COPY --from=config \/([^\s]+)/g)]
             .map(([, input]) => `ops/coolify/${input}`);
 
           const allRoots = () => new Set(['web', 'mascot', 'mcp']);
           function rootsForPath(changedPath) {
             const selected = new Set();
-            if (changedPath.startsWith('app/web/')) selected.add('web');
+            if (changedPath.startsWith('panel/')) selected.add('web');
             else if (importedRegistryPaths.includes(changedPath) || webConfigPaths.includes(changedPath)) selected.add('web');
             else if (changedPath.startsWith('ops/mascot-worker/') || /^scripts\/mascot-factory(?:-service)?\.mjs$/.test(changedPath)) selected.add('mascot');
             else if (changedPath.startsWith('mcp/product-host/')) selected.add('mcp');
@@ -115,8 +115,8 @@ jobs:
           }
 
           const expectedResources = new Map([
-            ['k0vwdsjazxguvgmh4qixjgxn', 'app/web'],
-            ['cs847jiwtuq5rlm8ntjeohgf', 'app/web'],
+            ['k0vwdsjazxguvgmh4qixjgxn', 'panel'],
+            ['cs847jiwtuq5rlm8ntjeohgf', 'panel'],
             ['e8rnh91jkim7cladg7lqdmfu', 'ops/mascot-worker'],
             ['xevk2uwgf7lgbnflyvwkaoqp', 'mcp/product-host'],
             ['z4ikllc2j5zvhjr2tyloovmg', 'mcp/product-host']
@@ -141,7 +141,7 @@ jobs:
           ]) assert.ok(triggerPaths.includes(requiredTrigger), `missing workflow trigger: ${requiredTrigger}`);
 
           const fixtures = [
-            [['app/web/src/page.js'], ['web']],
+            [['panel/src/page.js'], ['web']],
             [[...importedRegistryPaths], ['web']],
             [['ops/coolify/nginx.conf'], ['web']],
             [['ops/mascot-worker/src/server.mjs'], ['mascot']],
@@ -154,16 +154,16 @@ jobs:
             [['tests/mascot-factory.test.mjs'], []],
             [['docs/README.md'], []],
             [['registry/kompas/blocks/site-header.js'], []],
-            [['ops/mascot-worker/old.mjs', 'app/web/src/new-name.js'], ['web', 'mascot']],
+            [['ops/mascot-worker/old.mjs', 'panel/src/new-name.js'], ['web', 'mascot']],
             [['unclassified/new-input.bin'], ['web', 'mascot', 'mcp']],
             [['.github/workflows/product-build-root-verification.yml'], ['web', 'mascot', 'mcp']]
           ];
           for (const [paths, expected] of fixtures) {
             assert.deepEqual(rootsForChanges(paths), new Set(expected), `wrong selection for ${paths.join(', ')}`);
           }
-          assert.deepEqual(parseNameStatus('R100\0app/web/old.js\0mcp/product-host/new.ts\0'),
-            ['app/web/old.js', 'mcp/product-host/new.ts'], 'renames must retain both source paths');
-          assert.deepEqual(rootsForChanges(parseNameStatus('R100\0app/web/old.js\0mcp/product-host/new.ts\0')),
+          assert.deepEqual(parseNameStatus('R100\0panel/old.js\0mcp/product-host/new.ts\0'),
+            ['panel/old.js', 'mcp/product-host/new.ts'], 'renames must retain both source paths');
+          assert.deepEqual(rootsForChanges(parseNameStatus('R100\0panel/old.js\0mcp/product-host/new.ts\0')),
             new Set(['web', 'mcp']), 'renames across roots must select both Docker builds');
           assert.deepEqual(parseNameStatus('A\0ops/mascot-worker/new.mjs\0D\0mcp/product-host/old.ts\0'),
             ['ops/mascot-worker/new.mjs', 'mcp/product-host/old.ts'], 'additions and deletions must remain visible');
@@ -179,7 +179,7 @@ jobs:
           ]) assert.equal(workflow.includes(forbidden), false, `forbidden CI capability: ${forbidden}`);
           for (const argument of [
             '--build-context registry=./registry', '--build-context config=./ops/coolify',
-            '--file app/web/Dockerfile', 'app/web', '--file ops/mascot-worker/Dockerfile',
+            '--file panel/Dockerfile', 'panel', '--file ops/mascot-worker/Dockerfile',
             'ops/mascot-worker', '--file mcp/product-host/Dockerfile', 'mcp/product-host',
             'github.event.pull_request.head.sha',
             '--file ops/coolify/Dockerfile',
@@ -216,9 +216,9 @@ jobs:
           docker build --pull
           --build-context registry=./registry
           --build-context config=./ops/coolify
-          --file app/web/Dockerfile
+          --file panel/Dockerfile
           --tag product-web-root-verify:${{ github.event.pull_request.head.sha }}
-          app/web
+          panel
       - name: Verify Product Web public auth configuration build inputs
         if: steps.select.outputs.web == 'true'
         run: |
@@ -230,7 +230,7 @@ jobs:
             --build-context config=./ops/coolify \
             --build-arg PRODUCT_SUPABASE_URL=https://supabase-staging.51.89.174.58.sslip.io \
             --build-arg PRODUCT_SUPABASE_PUBLISHABLE_KEY=sb_publishable_fixture \
-            --file app/web/Dockerfile --tag "$image" app/web
+            --file panel/Dockerfile --tag "$image" panel
           expected='{"supabaseUrl":"https://supabase-staging.51.89.174.58.sslip.io","supabaseAnonKey":"sb_publishable_fixture"}'
           for path in /usr/share/nginx/html/auth/config.json /usr/share/nginx/html/oauth/consent/config.json; do
             actual="$(docker run --rm --entrypoint cat "$image" "$path")"
@@ -241,7 +241,7 @@ jobs:
             --build-context config=./ops/coolify \
             --build-arg PRODUCT_SUPABASE_URL=https://supabase-staging.51.89.174.58.sslip.io \
             --build-arg "PRODUCT_SUPABASE_PUBLISHABLE_KEY=  sb_secret_fixture  " \
-            --file app/web/Dockerfile --tag "${image}-rejected" app/web; then
+            --file panel/Dockerfile --tag "${image}-rejected" panel; then
             echo "FAIL: a secret key must fail the Product Web build" >&2
             exit 1
           fi

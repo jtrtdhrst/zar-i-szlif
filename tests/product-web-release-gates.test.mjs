@@ -48,10 +48,10 @@ test("production E2E push paths equal the reviewed Coolify watch-path boundary",
   // Added, deleted and renamed paths: GitHub evaluates both sides of a rename,
   // so crossing the scope boundary in either direction must trigger.
   const renameTriggers = (from, to) => matches(from) || matches(to);
-  assert.equal(matches("app/web/src/added-file.js"), true);
-  assert.equal(matches("app/web/src/deleted-file.js"), true);
-  assert.equal(renameTriggers("app/web/old.js", "docs/old.js"), true, "rename out of Web triggers");
-  assert.equal(renameTriggers("docs/new.js", "app/web/new.js"), true, "rename into Web triggers");
+  assert.equal(matches("panel/src/added-file.js"), true);
+  assert.equal(matches("panel/src/deleted-file.js"), true);
+  assert.equal(renameTriggers("panel/old.js", "docs/old.js"), true, "rename out of Web triggers");
+  assert.equal(renameTriggers("docs/new.js", "panel/new.js"), true, "rename into Web triggers");
   assert.equal(renameTriggers("app/plugin/old.ts", "app/plugin/new.ts"), true);
   assert.equal(
     renameTriggers("app/cloudflare-worker/old.ts", "app/plugin/new.ts"),

@@ -506,7 +506,7 @@ test("the vendored browser bundle is the pinned installed SDK", async () => {
   const installed = await readFile(join(packageRoot, "dist/umd/supabase.js"));
   const vendored = await readFile(new URL("../public/auth/vendor/supabase-js-2.120.1.js", import.meta.url));
   assert.deepEqual(vendored, installed);
-  const appPackage = JSON.parse(await readFile(new URL("../../package.json", import.meta.url), "utf8"));
+  const appPackage = JSON.parse(await readFile(new URL("../../app/package.json", import.meta.url), "utf8"));
   assert.equal(appPackage.devDependencies["@supabase/supabase-js"], version);
 });
 
