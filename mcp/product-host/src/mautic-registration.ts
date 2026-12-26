@@ -431,12 +431,18 @@ export function createMauticRegistrationService(config: MauticRegistrationConfig
       }
       lastTransient = { reason: result.reason };
       if (attempt < maxAttempts - 1) {
-        await new Promise<void>((resolve) => setTimeout(resolve, 10));
+        const delay = Math.min(250, 10 * Math.pow(5, attempt));
+        await new Promise<void>((resolve) => setTimeout(resolve, delay));
       }
     }
     return {
       status: 502,
-      body: { ok: false, retryable: true, reason: lastTransient?.reason ?? "transient_failure" },
+      body: {
+        ok: false,
+        retryable: true,
+        attempts: maxAttempts,
+        reason: lastTransient?.reason ?? "transient_failure",
+      },
     };
   }
 
