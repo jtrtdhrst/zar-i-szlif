@@ -160,7 +160,10 @@ begin
   where e.id in (
     select x.id
     from public.zari_product_registration_events as x
-    where x.status in ('pending', 'failed')
+    where (
+          x.status in ('pending', 'failed')
+          or (x.status = 'processing' and x.updated_at < now() - interval '5 minutes')
+        )
       and x.next_attempt_at <= now()
       and x.attempt_count < 12
     order by x.created_at
@@ -171,11 +174,14 @@ begin
 end;
 $$;
 
+drop function if exists public.zari_complete_registration_event(text, uuid, boolean, text);
+
 create or replace function public.zari_complete_registration_event(
   p_secret text,
   p_id uuid,
   p_success boolean,
-  p_error text default null
+  p_error text default null,
+  p_retryable boolean default true
 )
 returns void
 language plpgsql
@@ -209,6 +215,15 @@ begin
   from public.zari_product_registration_events
   where id = p_id;
 
+  if coalesce(p_retryable, true) is false then
+    update public.zari_product_registration_events
+    set status = 'dead',
+        last_error = left(coalesce(p_error, 'permanent_failure'), 500),
+        updated_at = now()
+    where id = p_id;
+    return;
+  end if;
+
   update public.zari_product_registration_events
   set status = case when coalesce(current_attempts, 0) >= 12 then 'dead' else 'failed' end,
       last_error = left(coalesce(p_error, 'transient_failure'), 500),
@@ -223,4 +238,4 @@ $$;
 revoke all on function public.zari_claim_registration_events(text, integer) from public;
 revoke all on function public.zari_complete_registration_event(text, uuid, boolean, text) from public;
 grant execute on function public.zari_claim_registration_events(text, integer) to anon, authenticated, service_role;
-grant execute on function public.zari_complete_registration_event(text, uuid, boolean, text) to anon, authenticated, service_role;
+grant execute on function public.zari_complete_registration_event(text, uuid, boolean, text, boolean) to anon, authenticated, service_role;

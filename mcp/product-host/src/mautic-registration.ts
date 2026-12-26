@@ -10,6 +10,10 @@ export interface MauticRegistrationConfig {
   webhookSecret: string;
   mcpUrl: string;
   mcpToken: string;
+  supabaseUrl?: string;
+  supabaseAnonKey?: string;
+  drainIntervalMs?: number;
+  drainBatchSize?: number;
   fetchImpl?: typeof fetch;
   now?: () => number;
   timeoutMs?: number;
@@ -22,6 +26,8 @@ export interface MauticRegistrationService {
     secretHeader: string | null;
     rawBody: string;
   }): Promise<{ status: number; body: Record<string, unknown>; headers?: Record<string, string> }>;
+  drainOnce(): Promise<{ claimed: number; succeeded: number; failed: number; dead: number }>;
+  startConsumer(): () => void;
 }
 
 interface SupabaseUserRecord {
@@ -446,7 +452,137 @@ export function createMauticRegistrationService(config: MauticRegistrationConfig
     };
   }
 
-  return { handleWebhook };
+  // Durable consumer: claims persisted outbox rows, delivers via the scoped Mautic
+  // MCP path, then acknowledges success/retry/dead-letter through Supabase RPC.
+  const supabaseUrl = (config.supabaseUrl ?? "").trim().replace(/\/+$/, "");
+  const supabaseAnonKey = (config.supabaseAnonKey ?? "").trim();
+  const drainBatchSize = Math.max(1, Math.min(100, config.drainBatchSize ?? 10));
+  const consumerEnabled = Boolean(supabaseUrl && supabaseAnonKey && config.webhookSecret);
+
+  interface ClaimedEvent {
+    id: string;
+    user_id: string;
+    email: string;
+    confirmed_at: string;
+    previous_confirmed_at: string | null;
+    attempt_count: number;
+  }
+
+  async function rpc(name: string, args: Record<string, unknown>): Promise<unknown> {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), config.timeoutMs ?? 5_000);
+    try {
+      const response = await fetchImpl(`${supabaseUrl}/rest/v1/rpc/${name}`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          apikey: supabaseAnonKey,
+          authorization: `Bearer ${supabaseAnonKey}`,
+        },
+        body: JSON.stringify(args),
+        signal: controller.signal,
+      });
+      if (!response.ok) {
+        const text = await response.text().catch(() => "");
+        throw new Error(`supabase rpc ${name} failed (${response.status}): ${text}`);
+      }
+      return await response.json();
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+
+  async function claimEvents(): Promise<ClaimedEvent[]> {
+    if (!consumerEnabled) return [];
+    const rows = await rpc("zari_claim_registration_events", {
+      p_secret: config.webhookSecret,
+      p_limit: drainBatchSize,
+    });
+    return Array.isArray(rows) ? (rows as ClaimedEvent[]) : [];
+  }
+
+  async function completeEvent(
+    id: string,
+    success: boolean,
+    error: string | null,
+    retryable: boolean,
+  ): Promise<void> {
+    if (!consumerEnabled) return;
+    await rpc("zari_complete_registration_event", {
+      p_secret: config.webhookSecret,
+      p_id: id,
+      p_success: success,
+      p_error: error,
+      p_retryable: retryable,
+    });
+  }
+
+  async function processClaimedEvent(event: ClaimedEvent): Promise<"succeeded" | "failed" | "dead"> {
+    const email = normalizeEmail(event.email);
+    if (!email) {
+      await completeEvent(event.id, false, "invalid_email", false);
+      return "dead";
+    }
+    const result = await performRegistration(email);
+    if (result.ok) {
+      await completeEvent(event.id, true, null, true);
+      return "succeeded";
+    }
+    await completeEvent(event.id, false, result.reason, result.retryable);
+    return result.retryable ? "failed" : "dead";
+  }
+
+  let drainPromise: Promise<{ claimed: number; succeeded: number; failed: number; dead: number }> | null = null;
+
+  async function drainOnce(): Promise<{ claimed: number; succeeded: number; failed: number; dead: number }> {
+    if (drainPromise) return drainPromise;
+    const promise = (async () => {
+      const summary = { claimed: 0, succeeded: 0, failed: 0, dead: 0 };
+      if (!consumerEnabled) return summary;
+      let claimed: ClaimedEvent[] = [];
+      try {
+        claimed = await claimEvents();
+      } catch {
+        return summary;
+      }
+      summary.claimed = claimed.length;
+      for (const event of claimed) {
+        try {
+          const outcome = await processClaimedEvent(event);
+          if (outcome === "succeeded") summary.succeeded += 1;
+          else if (outcome === "failed") summary.failed += 1;
+          else summary.dead += 1;
+        } catch {
+          try {
+            await completeEvent(event.id, false, "consumer_exception", true);
+          } catch {
+            // Best effort; the row will be reclaimed after the stale-processing timeout.
+          }
+          summary.failed += 1;
+        }
+      }
+      return summary;
+    })();
+    drainPromise = promise;
+    try {
+      return await promise;
+    } finally {
+      drainPromise = null;
+    }
+  }
+
+  function startConsumer(): () => void {
+    if (!consumerEnabled) return () => {};
+    const intervalMs = config.drainIntervalMs ?? 0;
+    if (!intervalMs || intervalMs <= 0) return () => {};
+    const handle = setInterval(() => {
+      void drainOnce();
+    }, intervalMs);
+    void drainOnce();
+    return () => clearInterval(handle);
+  }
+
+  return { handleWebhook, drainOnce, startConsumer };
 }
 
 export async function handleMauticRegistrationWebhook(
