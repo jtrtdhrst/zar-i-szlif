@@ -61,6 +61,12 @@ No full `calendar`, `calendar.events`, or Drive scope is currently requested.
    - `GOOGLE_INTEGRATION_TOKEN_KEY` — 32 random bytes as base64url, base64 or 64
      hex characters (generate locally and keep out of output)
    - optionally `GOOGLE_INTEGRATION_REDIRECT_URI` if the exact URI differs
+
+   For scoped GitHub Actions consumption, the repository Actions secrets are named
+   `CLIENT_ID` and `CLIENT_SECRET`; the manual main-only workflow
+   `.github/workflows/product-agent-secret-consumption.yml` maps them to the
+   Product Host env names above. Secret values are never printed, logged,
+   exported or committed; only presence and lengths are reported.
 5. Apply the additive migration after independent review:
    `mcp/product-host/migrations/20261224_google_integrations.sql` with the
    authorized operator/controller. Rollback:
