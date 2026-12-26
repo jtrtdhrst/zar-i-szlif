@@ -1,4 +1,5 @@
 import { cp, lstat, mkdir, readFile, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseAuthConfig } from "../public/auth/session.js";
@@ -6,11 +7,17 @@ import { buildPanelLogin } from "./panel-login.mjs";
 const PANEL_DIR = dirname(dirname(fileURLToPath(import.meta.url)));
 const panelPath = (...parts) => join(PANEL_DIR, ...parts);
 await mkdir(panelPath("dist"), { recursive: true });
+const registryRoot = [
+  join(PANEL_DIR, "..", "registry"),
+  join(PANEL_DIR, "..", "..", "registry"),
+  join(process.cwd(), "registry"),
+  join(process.cwd(), "..", "registry"),
+].find((candidate) => existsSync(join(candidate, "kompas", "ui", "kompas-button.js"))) || join(PANEL_DIR, "..", "registry");
 const runtimeParts = [
-  panelPath("../registry/kompas/ui/kompas-button.js"),
-  panelPath("../registry/kompas/components/brand-header.js"),
-  panelPath("../registry/kompas/blocks/stage-checklist.js"),
-  panelPath("../registry/kompas/shells/app-shell.js")
+  join(registryRoot, "kompas", "ui", "kompas-button.js"),
+  join(registryRoot, "kompas", "components", "brand-header.js"),
+  join(registryRoot, "kompas", "blocks", "stage-checklist.js"),
+  join(registryRoot, "kompas", "shells", "app-shell.js")
 ];
 const [baseCss, extraCss, sharedSession, personalTasks, googleIntegration, teamMembership, app, ...runtime] = await Promise.all([
   readFile(panelPath("src/styles.css"), "utf8"),
