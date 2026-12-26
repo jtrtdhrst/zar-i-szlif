@@ -47,6 +47,7 @@ import {
   GoogleWriteInProgressError,
   type GoogleIntegrationService,
 } from "./google-integrations.ts";
+import type { MauticRegistrationService } from "./mautic-registration.ts";
 
 const MAX_BODY_BYTES = 256 * 1024;
 
@@ -79,6 +80,7 @@ export interface AppDeps {
   tasks: TaskService;
   teams: TeamService;
   googleIntegration?: GoogleIntegrationService | undefined;
+  mauticRegistration?: MauticRegistrationService | undefined;
 }
 
 class HttpError extends Error {
@@ -178,7 +180,7 @@ function intParam(raw: string | null, fallback: number, name: string): number {
 }
 
 export function createApp(deps: AppDeps): Server {
-  const { config, logger, authenticate, repository, tasks, teams, googleIntegration } = deps;
+  const { config, logger, authenticate, repository, tasks, teams, googleIntegration, mauticRegistration } = deps;
   const challenge = `Bearer resource_metadata="${config.publicOrigin}/.well-known/oauth-protected-resource"`;
 
   /**
@@ -490,6 +492,40 @@ export function createApp(deps: AppDeps): Server {
     }
   }
 
+  async function handleMauticRegistrationApi(
+    req: IncomingMessage,
+    res: ServerResponse,
+  ): Promise<void> {
+    if (!mauticRegistration) {
+      sendJson(res, 503, { ok: false, error: "mautic_registration_unavailable" });
+      return;
+    }
+    const chunks: Buffer[] = [];
+    let size = 0;
+    try {
+      for await (const chunk of req) {
+        const buffer = chunk as Buffer;
+        size += buffer.byteLength;
+        if (size > 64 * 1024) throw new HttpError(413, "request body too large");
+        chunks.push(buffer);
+      }
+    } catch (error) {
+      sendApiError(res, error);
+      return;
+    }
+    const rawBody = Buffer.concat(chunks).toString("utf8");
+    const secretHeader = req.headers["x-mautic-webhook-secret"];
+    const result = await mauticRegistration.handleWebhook({
+      method: req.method ?? "GET",
+      secretHeader: typeof secretHeader === "string" ? secretHeader : null,
+      rawBody,
+    });
+    if (result.headers?.allow) {
+      res.setHeader("Allow", result.headers.allow);
+    }
+    sendJson(res, result.status, result.body);
+  }
+
   return createServer((req, res) => {
     void (async () => {
       const method = req.method ?? "GET";
@@ -585,6 +621,10 @@ export function createApp(deps: AppDeps): Server {
           pathname.startsWith(`${GOOGLE_INTEGRATION_PREFIX}/`)
         ) {
           await handleGoogleIntegrationApi(req, res, pathname);
+          return;
+        }
+        if (pathname === "/api/registration/mautic") {
+          await handleMauticRegistrationApi(req, res);
           return;
         }
         sendJson(res, 404, { error: "not_found" });

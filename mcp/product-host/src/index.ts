@@ -8,6 +8,7 @@ import { createSprawnoscRepository } from "./supabase.ts";
 import { createPersonalTaskRepository, createTaskService } from "./tasks.ts";
 import { createTeamService } from "./teams.ts";
 import { createGoogleIntegrationService } from "./google-integrations.ts";
+import { createMauticRegistrationService } from "./mautic-registration.ts";
 import { createApp } from "./http.ts";
 
 function start(): void {
@@ -56,6 +57,21 @@ function start(): void {
         supabase: { url: config.supabaseUrl, anonKey: config.supabaseAnonKey },
       })
     : undefined;
+  const mauticRegistration = createMauticRegistrationService({
+    enabled:
+      process.env.MAUTIC_REGISTRATION_ENABLED === "true" ||
+      process.env.MAUTIC_ONBOARDING_ENABLED === "true",
+    webhookSecret: process.env.MAUTIC_WEBHOOK_SECRET?.trim() ?? "",
+    mcpUrl:
+      process.env.MAUTIC_MCP_URL?.trim() ||
+      process.env.MANTIC_MCP_URL?.trim() ||
+      "http://mantic-mcp-host-bridge:8090/mcp",
+    mcpToken:
+      process.env.MAUTIC_MCP_TOKEN?.trim() ||
+      process.env.MANTIC_MCP_TOKEN?.trim() ||
+      process.env.BRIDGE_TOKEN?.trim() ||
+      "",
+  });
   const authenticate = createAuthenticator({
     secret: config.jwtSecret,
     issuer: config.jwtIssuer,
@@ -72,7 +88,7 @@ function start(): void {
       approvedClientIds: config.oauthClientIds,
     },
   });
-  const app = createApp({ config, logger, authenticate, repository, tasks, teams, googleIntegration });
+  const app = createApp({ config, logger, authenticate, repository, tasks, teams, googleIntegration, mauticRegistration });
 
   app.listen(config.port, () => {
     logger.info("product host mcp listening", { port: config.port, origin: config.publicOrigin });
