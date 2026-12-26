@@ -10,6 +10,7 @@ import { createPersonalTaskRepository, createTaskService } from "../src/tasks.ts
 import { createTeamTaskRepository, createTeamTaskService } from "../src/team-tasks.ts";
 import { createTeamService } from "../src/teams.ts";
 import type { GoogleIntegrationService } from "../src/google-integrations.ts";
+import type { MauticContactsService } from "../src/mautic-contacts.ts";
 import {
   createFetchStub,
   isTeamBootstrap,
@@ -17,6 +18,7 @@ import {
   TEST_TEAM_ID,
   withTeamBootstrap,
   type StubHandler,
+  type StubReply,
 } from "./helpers/postgrest.ts";
 import { TEST_SECRET, TEST_USER_ID, signToken, validClaims, validToken } from "./helpers/jwt.ts";
 
@@ -57,6 +59,7 @@ async function withApp(
   configOverrides: Partial<Config> = {},
   bootstrap: StubHandler = () => ({ body: JSON.stringify(TEST_TEAM_ID) }),
   googleIntegration?: GoogleIntegrationService,
+  mauticContacts?: MauticContactsService,
 ): Promise<void> {
   const stub = createFetchStub(withTeamBootstrap(handler, bootstrap));
   const logs: string[] = [];
@@ -92,6 +95,7 @@ async function withApp(
       fetchImpl: stub.fetchImpl,
     }),
     googleIntegration,
+    mauticContacts,
   });
   await new Promise<void>((resolve) => app.listen(0, "127.0.0.1", resolve));
   const { port } = app.address() as AddressInfo;
@@ -1264,6 +1268,91 @@ test("first authenticated MCP access enrolls the caller before the tool, and rep
       assert.equal(bootstrap[0]?.init.body, "{}");
       assert.equal(bootstrap[0]?.url.includes(TEST_TEAM_ID), false);
     },
+  );
+});
+
+test("Mautic contact and tag routes require a Product leader and map only fixed safe actions", async () => {
+  const calls: Array<{ action: string; args: unknown[] }> = [];
+  const mautic: MauticContactsService = {
+    search: async (search) => { calls.push({ action: "search", args: [search] }); return { items: [] }; },
+    get: async (id) => { calls.push({ action: "get", args: [id] }); return { id }; },
+    create: async (contact) => { calls.push({ action: "create", args: [contact] }); return { id: 77 }; },
+    update: async (id, contact) => { calls.push({ action: "update", args: [id, contact] }); return { id }; },
+    tags: async (search) => { calls.push({ action: "tags", args: [search] }); return { tags: [] }; },
+    addTags: async (id, tags) => { calls.push({ action: "addTags", args: [id, tags] }); return { id, tags }; },
+  };
+  const teamReply = (url: string): StubReply => {
+    if (url.includes("/rest/v1/product_teams?")) {
+      return { body: [{ id: TEST_TEAM_ID, name: "Team", retired_at: null }] };
+    }
+    if (url.includes("/rest/v1/product_team_memberships?")) {
+      return { body: [{ user_id: TEST_USER_ID, role: "druzynowy", joined_at: "2026-01-01", left_at: null }] };
+    }
+    if (url.includes("/rest/v1/product_team_invitations?")) return { body: [] };
+    return { body: [] };
+  };
+
+  await withApp(
+    (url) => teamReply(url),
+    async ({ origin }) => {
+      const headers = { authorization: `Bearer ${validToken()}`, "content-type": "application/json" };
+      const created = await fetch(`${origin}/api/mautic/contacts`, {
+        method: "POST", headers, body: JSON.stringify({ email: "synthetic@example.test", firstName: "Test" }),
+      });
+      assert.equal(created.status, 201);
+      assert.deepEqual(calls.at(-1), {
+        action: "create",
+        args: [{ email: "synthetic@example.test", firstName: "Test" }],
+      });
+      assert.equal((await fetch(`${origin}/api/mautic/contacts/77`, { headers })).status, 200);
+      const updated = await fetch(`${origin}/api/mautic/contacts/77`, {
+        method: "PATCH", headers, body: JSON.stringify({ firstName: "Changed" }),
+      });
+      assert.equal(updated.status, 200);
+      const tagged = await fetch(`${origin}/api/mautic/contacts/77/tags`, {
+        method: "POST", headers, body: JSON.stringify({ tags: ["product-registered"] }),
+      });
+      assert.equal(tagged.status, 200);
+      assert.deepEqual(calls.at(-1), { action: "addTags", args: [77, ["product-registered"]] });
+
+      const deniedArg = await fetch(`${origin}/api/mautic/contacts/77`, {
+        method: "PATCH", headers, body: JSON.stringify({ doNotContact: true }),
+      });
+      assert.equal(deniedArg.status, 400);
+      const deniedTool = await fetch(`${origin}/api/mautic/campaigns/activate`, { method: "POST", headers });
+      assert.equal(deniedTool.status, 405);
+      assert.equal(calls.some((call) => call.action === "activateCampaign"), false);
+      const unauthenticated = await fetch(`${origin}/api/mautic/contacts`);
+      assert.equal(unauthenticated.status, 401);
+    },
+    {},
+    undefined,
+    undefined,
+    mautic,
+  );
+});
+
+test("Mautic routes deny ordinary Product members", async () => {
+  const mautic: MauticContactsService = {
+    search: async () => ({}), get: async () => ({}), create: async () => ({}),
+    update: async () => ({}), tags: async () => ({}), addTags: async () => ({}),
+  };
+  await withApp(
+    (url) => url.includes("/rest/v1/product_teams?")
+      ? { body: [{ id: TEST_TEAM_ID, name: "Team", retired_at: null }] }
+      : url.includes("/rest/v1/product_team_memberships?")
+        ? { body: [{ user_id: TEST_USER_ID, role: "member", joined_at: "2026-01-01", left_at: null }] }
+        : { body: [] },
+    async ({ origin }) => {
+      const response = await fetch(`${origin}/api/mautic/contacts`, {
+        headers: { authorization: `Bearer ${validToken()}` },
+      });
+      assert.equal(response.status, 403);
+    },
+    {},
+    undefined,
+    undefined,
+    mautic,
   );
 });
 

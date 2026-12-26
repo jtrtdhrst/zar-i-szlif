@@ -25,12 +25,13 @@ const registryDependencyClosure = [
 const runtimeParts = registryDependencyClosure.map((relativePath) =>
   join(registryRoot, relativePath.replace(/^\.\.\/registry\//, ""))
 );
-const [baseCss, extraCss, sharedSession, personalTasks, googleIntegration, teamMembership, app, ...runtime] = await Promise.all([
+const [baseCss, extraCss, sharedSession, personalTasks, googleIntegration, mauticContacts, teamMembership, app, ...runtime] = await Promise.all([
   readFile(panelPath("src/styles.css"), "utf8"),
   readFile(panelPath("src/extended.css"), "utf8"),
   readFile(panelPath("public/auth/session.js"), "utf8"),
   readFile(panelPath("src/personal-tasks.js"), "utf8"),
   readFile(panelPath("src/google-integration.js"), "utf8"),
+  readFile(panelPath("src/mautic-contacts.js"), "utf8"),
   readFile(panelPath("src/team-membership.js"), "utf8"),
   readFile(panelPath("src/static-app-v2.js"), "utf8"),
   ...runtimeParts.map((path) => readFile(path, "utf8"))
@@ -44,8 +45,9 @@ const stripBrowserModule = (source) =>
     .replace(/^export /gm, "");
 const personalTasksRuntime = stripBrowserModule(personalTasks);
 const googleIntegrationRuntime = stripBrowserModule(googleIntegration);
+const mauticContactsRuntime = stripBrowserModule(mauticContacts);
 const teamMembershipRuntime = stripBrowserModule(teamMembership);
-const applicationRuntime = sharedSessionRuntime + "\n" + personalTasksRuntime + "\n" + googleIntegrationRuntime + "\n" + teamMembershipRuntime + "\n" + app.replace("__SKILL_ICON_ASSETS__", "{}");
+const applicationRuntime = sharedSessionRuntime + "\n" + personalTasksRuntime + "\n" + googleIntegrationRuntime + "\n" + mauticContactsRuntime + "\n" + teamMembershipRuntime + "\n" + app.replace("__SKILL_ICON_ASSETS__", "{}");
 await writeFile(panelPath("dist/index.html"), `<!doctype html><html lang="pl"><head><meta charset="UTF-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/><title>Żar i Szlif</title><style>${css}</style></head><body><div id="root"></div><script>${registryRuntime}\n${applicationRuntime}</script></body></html>`);
 // Ship every declared public asset, not just the logo. Reject symlinks and
 // special files so a PR cannot copy outside the tracked public tree.

@@ -9,6 +9,7 @@ import { createPersonalTaskRepository, createTaskService } from "./tasks.ts";
 import { createTeamTaskRepository, createTeamTaskService } from "./team-tasks.ts";
 import { createTeamService } from "./teams.ts";
 import { createGoogleIntegrationService } from "./google-integrations.ts";
+import { createMauticContactsService } from "./mautic-contacts.ts";
 import { createApp } from "./http.ts";
 
 function start(): void {
@@ -62,6 +63,10 @@ function start(): void {
         supabase: { url: config.supabaseUrl, anonKey: config.supabaseAnonKey },
       })
     : undefined;
+  const mauticContacts = createMauticContactsService({
+    token: process.env.MAUTIC_MCP_TOKEN,
+    url: process.env.MAUTIC_MCP_URL,
+  });
   const authenticate = createAuthenticator({
     secret: config.jwtSecret,
     issuer: config.jwtIssuer,
@@ -87,6 +92,7 @@ function start(): void {
     teamTasks,
     teams,
     googleIntegration,
+    mauticContacts,
   });
 
   app.listen(config.port, () => {
