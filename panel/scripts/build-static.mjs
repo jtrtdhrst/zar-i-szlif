@@ -13,12 +13,18 @@ const registryRoot = [
   join(process.cwd(), "registry"),
   join(process.cwd(), "..", "registry"),
 ].find((candidate) => existsSync(join(candidate, "kompas", "ui", "kompas-button.js"))) || join(PANEL_DIR, "..", "registry");
-const runtimeParts = [
-  join(registryRoot, "kompas", "ui", "kompas-button.js"),
-  join(registryRoot, "kompas", "components", "brand-header.js"),
-  join(registryRoot, "kompas", "blocks", "stage-checklist.js"),
-  join(registryRoot, "kompas", "shells", "app-shell.js")
+// Keep the registry dependency closure as literal relative paths so the Product
+// CI/source-root scanners can extract it; resolve each against registryRoot for
+// both repository-root and named-context build layouts.
+const registryDependencyClosure = [
+  "../registry/kompas/ui/kompas-button.js",
+  "../registry/kompas/components/brand-header.js",
+  "../registry/kompas/blocks/stage-checklist.js",
+  "../registry/kompas/shells/app-shell.js",
 ];
+const runtimeParts = registryDependencyClosure.map((relativePath) =>
+  join(registryRoot, relativePath.replace(/^\.\.\/registry\//, ""))
+);
 const [baseCss, extraCss, sharedSession, personalTasks, googleIntegration, teamMembership, app, ...runtime] = await Promise.all([
   readFile(panelPath("src/styles.css"), "utf8"),
   readFile(panelPath("src/extended.css"), "utf8"),
