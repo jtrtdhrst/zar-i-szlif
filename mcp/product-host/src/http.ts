@@ -36,6 +36,7 @@ import {
   type TaskService,
 } from "./tasks.ts";
 import { TeamEnrollmentError, type TeamService } from "./teams.ts";
+import type { TeamTaskService } from "./team-tasks.ts";
 import {
   GoogleConsentError,
   GoogleIdempotencyConflictError,
@@ -77,6 +78,7 @@ export interface AppDeps {
   authenticate: Authenticator;
   repository: SprawnoscRepository;
   tasks: TaskService;
+  teamTasks: TeamTaskService;
   teams: TeamService;
   googleIntegration?: GoogleIntegrationService | undefined;
 }
@@ -178,7 +180,7 @@ function intParam(raw: string | null, fallback: number, name: string): number {
 }
 
 export function createApp(deps: AppDeps): Server {
-  const { config, logger, authenticate, repository, tasks, teams, googleIntegration } = deps;
+  const { config, logger, authenticate, repository, tasks, teamTasks, teams, googleIntegration } = deps;
   const challenge = `Bearer resource_metadata="${config.publicOrigin}/.well-known/oauth-protected-resource"`;
 
   /**
@@ -255,6 +257,8 @@ export function createApp(deps: AppDeps): Server {
     const mcpServer = createProductMcpServer({
       repository,
       tasks,
+      teamTasks,
+      teamTasksPocEnabled: config.teamTasksPocEnabled,
       teams,
       googleIntegration,
       userId: caller.actor.sub,

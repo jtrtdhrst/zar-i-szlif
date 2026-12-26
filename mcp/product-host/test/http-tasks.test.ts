@@ -7,6 +7,7 @@ import { createApp } from "../src/http.ts";
 import { createLogger } from "../src/logger.ts";
 import { createSprawnoscRepository } from "../src/supabase.ts";
 import { createPersonalTaskRepository, createTaskService } from "../src/tasks.ts";
+import { createTeamTaskRepository, createTeamTaskService } from "../src/team-tasks.ts";
 import { createTeamService } from "../src/teams.ts";
 import {
   createFetchStub,
@@ -35,6 +36,7 @@ const config: Config = {
   resourceAudience: "https://mcp.zariszlif.pl/mcp",
   oauthClientIds: [],
   environment: "unit-test",
+  teamTasksPocEnabled: false,
   logLevel: "debug",
   sourceCommit: "0123456789abcdef0123456789abcdef01234567",
 };
@@ -79,6 +81,12 @@ async function withApp(
     }),
     tasks: createTaskService(
       createPersonalTaskRepository({
+        config: { url: config.supabaseUrl, anonKey: config.supabaseAnonKey },
+        fetchImpl: stub.fetchImpl,
+      }),
+    ),
+    teamTasks: createTeamTaskService(
+      createTeamTaskRepository({
         config: { url: config.supabaseUrl, anonKey: config.supabaseAnonKey },
         fetchImpl: stub.fetchImpl,
       }),

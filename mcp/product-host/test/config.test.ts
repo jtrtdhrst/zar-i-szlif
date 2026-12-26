@@ -129,6 +129,32 @@ test("MCP_ENVIRONMENT is reported verbatim after trimming", () => {
   );
 });
 
+test("team-task POC tools are opt-in and require the test environment label", () => {
+  assert.equal(loadConfig({ ...baseEnv }).teamTasksPocEnabled, false);
+  assert.equal(
+    loadConfig({ ...baseEnv, MCP_ENVIRONMENT: "test", MCP_TEAM_TASKS_POC_ENABLED: "true" })
+      .teamTasksPocEnabled,
+    true,
+  );
+  assert.equal(
+    loadConfig({ ...baseEnv, MCP_TEAM_TASKS_POC_ENABLED: "false" }).teamTasksPocEnabled,
+    false,
+  );
+  assert.throws(
+    () => loadConfig({ ...baseEnv, MCP_TEAM_TASKS_POC_ENABLED: "true" }),
+    (error: unknown) => error instanceof ConfigError && /MCP_ENVIRONMENT=test/.test(error.message),
+  );
+  assert.throws(
+    () =>
+      loadConfig({
+        ...baseEnv,
+        MCP_ENVIRONMENT: "test",
+        MCP_TEAM_TASKS_POC_ENABLED: "yes",
+      }),
+    (error: unknown) => error instanceof ConfigError && /true or false/.test(error.message),
+  );
+});
+
 test("SOURCE_COMMIT is optional and only an exact 40-hex commit is accepted", () => {
   const commit = "0123456789abcdef0123456789abcdef01234567";
   assert.equal(loadConfig({ ...baseEnv }).sourceCommit, null, "absent is not an error: the image deployment has none");
