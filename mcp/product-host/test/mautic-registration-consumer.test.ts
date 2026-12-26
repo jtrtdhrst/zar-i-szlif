@@ -191,4 +191,3 @@ test("consumer crash/replay processes same event twice idempotently", async () =
   assert.equal(second.succeeded, 1);
   assert.equal(processCount, 4); // two get_contact reads per drain (existing + readback) x2 drains
 });
-

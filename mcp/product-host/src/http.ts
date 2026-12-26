@@ -530,6 +530,10 @@ export function createApp(deps: AppDeps): Server {
     req: IncomingMessage,
     res: ServerResponse,
   ): Promise<void> {
+    if (req.method !== "POST") {
+      sendJson(res, 405, { ok: false }, { allow: "POST" });
+      return;
+    }
     if (!mauticRegistration) {
       sendJson(res, 503, { ok: false, error: "mautic_registration_unavailable" });
       return;
