@@ -66,7 +66,7 @@ No full `calendar`, `calendar.events`, or Drive scope is currently requested.
    `CLIENT_ID` and `CLIENT_SECRET`; the manual main-only workflow
    `.github/workflows/product-agent-secret-consumption.yml` maps them to the
    Product Host env names above. Secret values are never printed, logged,
-   exported or committed; only presence and lengths are reported.
+   exported or committed; only non-disclosing presence is reported.
 5. Apply the additive migration after independent review:
    `mcp/product-host/migrations/20261224_google_integrations.sql` with the
    authorized operator/controller. Rollback:
