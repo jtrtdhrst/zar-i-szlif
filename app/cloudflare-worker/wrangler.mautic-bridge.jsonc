@@ -23,7 +23,7 @@
   "kv_namespaces": [
     {
       "binding": "OAUTH_KV",
-      "id": "2a0acb7d28e249a989ca9ca8ffeca24e"
+      "id": "39c40cc1669841b88f0611f2080eef22"
     }
   ],
   // Evidenced live state: cron */10 * * * *.

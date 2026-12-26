@@ -31,5 +31,5 @@ test('approved config preserves the OAUTH_KV binding required by the scheduled d
     ? config.kv_namespaces.find((entry) => entry?.binding === 'OAUTH_KV')
     : null;
   assert.ok(kv, 'OAUTH_KV binding must be present');
-  assert.equal(kv.id, '2a0acb7d28e249a989ca9ca8ffeca24e');
+  assert.equal(kv.id, '39c40cc1669841b88f0611f2080eef22');
 });
