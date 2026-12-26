@@ -131,6 +131,14 @@ Supabase configuration). Owner of Mautic: the Mautic infrastructure owner.
   configuration; their live behavior is unverified until the owners apply and
   read back steps 1–5.
 
+## Cloudflare target and provenance (ZARI-838)
+
+- Approved target only: Worker `zariszlif-mautic-bridge`, route `mautic-bridge.zariszlif.pl/api/registration/mautic*`.
+- Source selector: `app/cloudflare-worker/wrangler.mautic-bridge.jsonc` (aliases `wrangler.mautic.jsonc`, `wrangler.bridge.jsonc`, `wrangler.zariszlif-mautic-bridge.jsonc`). Deploy with `--config` explicitly; never use `wrangler.jsonc` (`wtyczka-rr`) or `wrangler.panel.jsonc` (`panel-kompaszbiorek`) for this target.
+- Historical source SHA for currently serving version 10 (`a36d11d7-ceb2-4636-9c5a-4624b78f96e5`, deployment `ddbdcf6b-d7d1-4441-8bcd-814b79de2d3f`) is not present in Cloudflare metadata; do not invent it. Artifact equivalence to merged SHA `3ab2cc456ababee407bf0975f22b2a1c3f44211c` is operator-attested.
+- Future deploys must record source SHA and Worker version via `--tag "$(git rev-parse HEAD)" --message "source-sha=$(git rev-parse HEAD)"`, with dry-run and wrong-target checks first.
+- Preserve bindings, route, cron `*/10 * * * *`, and `MAUTIC_ONBOARDING_ENABLED=true`. Rollback target: version 10 / deployment above, or set `MAUTIC_ONBOARDING_ENABLED=false`.
+
 ## Rollback
 
 - Set `MAUTIC_ONBOARDING_ENABLED=false` (stops requests and retries) and

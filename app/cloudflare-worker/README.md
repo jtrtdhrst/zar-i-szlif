@@ -91,8 +91,12 @@ npm run build
 # w katalogu cloudflare-worker
 node build-worker.mjs
 npx tsc --noEmit
-npx wrangler deploy --keep-vars
+# Approved target only: zariszlif-mautic-bridge (mautic-bridge.zariszlif.pl/api/registration/mautic*).
+# Select the config explicitly; never use the wtyczka-rr or panel-kompaszbiorek config for this target.
+npx wrangler deploy --config wrangler.mautic-bridge.jsonc --keep-vars --tag "$(git rev-parse HEAD)" --message "source-sha=$(git rev-parse HEAD)"
 ```
+
+Rollback for this target: deploy the previously serving version 10 (`a36d11d7-ceb2-4636-9c5a-4624b78f96e5`) / Cloudflare deployment `ddbdcf6b-d7d1-4441-8bcd-814b79de2d3f`, or set `MAUTIC_ONBOARDING_ENABLED=false` to stop requests/retries. Preserve routes, bindings, cron `*/10 * * * *` and onboarding state.
 
 Endpoint produkcyjny: `https://mcp-kompas.kompaszbiorek.pl/mcp` (Worker `panel-kompaszbiorek`; kanon `MCP_PUBLIC_ORIGIN=https://mcp-kompas.kompaszbiorek.pl`). Drugi `custom_domain` tego samego Workera, `panel.kompaszbiorek.pl`, nadal obsługuje `/mcp` (host widgetu), ale w metadanych OAuth reklamowany jest wyłącznie jeden zasób: `https://mcp-kompas.kompaszbiorek.pl/mcp`. Workers.dev służy wyłącznie do smoke, nie jest adresem produkcyjnym.
 

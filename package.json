@@ -24,7 +24,9 @@
     "validate:coverage": "node scripts/ci-path-coverage.mjs",
     "validate:paths": "npm run validate:frontend",
     "validate:worker": "npm run validate:code && npm run validate:cloudflare",
-    "validate:release": "node scripts/release-targets.mjs"
+    "validate:release": "node scripts/release-targets.mjs",
+    "validate:cloudflare:mautic-bridge": "npm run build && cd app/cloudflare-worker && npx wrangler deploy --dry-run --config wrangler.mautic-bridge.jsonc",
+    "verify:cloudflare-mautic-target": "node scripts/verify-cloudflare-mautic-target.mjs"
   },
   "dependencies": {
     "@cloudflare/workers-oauth-provider": "^0.10.3"
