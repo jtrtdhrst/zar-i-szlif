@@ -18,6 +18,14 @@
   "vars": {
     "MAUTIC_ONBOARDING_ENABLED": "true"
   },
+  // Binding evidenced by the repository's existing Worker configs and required by
+  // worker.js scheduled handler (drainMauticOutbox). Preserve on deploy.
+  "kv_namespaces": [
+    {
+      "binding": "OAUTH_KV",
+      "id": "2a0acb7d28e249a989ca9ca8ffeca24e"
+    }
+  ],
   // Evidenced live state: cron */10 * * * *.
   "triggers": {
     "crons": ["*/10 * * * *"]
