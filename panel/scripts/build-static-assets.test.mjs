@@ -135,7 +135,7 @@ async function makeBuildWorkspace() {
     recursive: true,
     filter: (path) => !path.split(sep).includes("dist"),
   });
-  await cp(fileURLToPath(new URL("../../registry/kompas", import.meta.url)), join(workspace, "registry/kompas"), {
+  await cp(fileURLToPath(new URL("../../registry/kompas", import.meta.url)), join(workspace, "app/registry/kompas"), {
     recursive: true,
   });
   return workspace;

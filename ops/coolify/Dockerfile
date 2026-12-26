@@ -1,6 +1,6 @@
 # Self-hosted deployment of the static frontend (Coolify).
 #
-# Stage 1 builds the static frontend artifact (`npm --prefix app run build` ->
+# Stage 1 builds the static frontend artifact (`node panel/scripts/build-static.mjs` ->
 # `panel/dist`), stage 2 serves that artifact with nginx. The
 # runtime container is a plain static site: no API, OAuth or MCP runtime lives
 # here — those stay on the Cloudflare Worker.
@@ -47,7 +47,7 @@ RUN --mount=type=secret,id=PRODUCT_PLASMIC_API_TOKEN \
     --mount=type=secret,id=PRODUCT_SUPABASE_URL,env=SECRET_PRODUCT_SUPABASE_URL \
     --mount=type=secret,id=PRODUCT_SUPABASE_PUBLISHABLE_KEY,env=SECRET_PRODUCT_SUPABASE_PUBLISHABLE_KEY \
     PRODUCT_PLASMIC_API_TOKEN_FILE=/run/secrets/PRODUCT_PLASMIC_API_TOKEN \
-    sh -c 'export PRODUCT_SUPABASE_URL="${SECRET_PRODUCT_SUPABASE_URL:-$PRODUCT_SUPABASE_URL}" PRODUCT_SUPABASE_PUBLISHABLE_KEY="${SECRET_PRODUCT_SUPABASE_PUBLISHABLE_KEY:-$PRODUCT_SUPABASE_PUBLISHABLE_KEY}"; npm --prefix app run build'
+    sh -c 'export PRODUCT_SUPABASE_URL="${SECRET_PRODUCT_SUPABASE_URL:-$PRODUCT_SUPABASE_URL}" PRODUCT_SUPABASE_PUBLISHABLE_KEY="${SECRET_PRODUCT_SUPABASE_PUBLISHABLE_KEY:-$PRODUCT_SUPABASE_PUBLISHABLE_KEY}"; node panel/scripts/build-static.mjs'
 
 # The official nginx entrypoint writes the exact runtime SOURCE_COMMIT into
 # the served static artifact; it is present even when Coolify excludes source

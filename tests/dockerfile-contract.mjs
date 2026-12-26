@@ -24,7 +24,7 @@ export function assertProductWebBuildContract(sourceText) {
   assert.match(dockerfile, /RUN npm ci --include=dev/);
   assert.match(dockerfile, /RUN npm run lint && npm run typecheck && npm test/);
   assert.match(dockerfile, /node scripts\/coolify-healthz-smoke\.mjs/);
-  assert.match(dockerfile, /npm --prefix app run build/);
+  assert.match(dockerfile, /node panel\/scripts\/build-static\.mjs/);
 }
 
 export const PUBLIC_BUILD_SECRET_NAMES = [

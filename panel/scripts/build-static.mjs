@@ -7,10 +7,10 @@ const PANEL_DIR = dirname(dirname(fileURLToPath(import.meta.url)));
 const panelPath = (...parts) => join(PANEL_DIR, ...parts);
 await mkdir(panelPath("dist"), { recursive: true });
 const runtimeParts = [
-  "../registry/kompas/ui/kompas-button.js",
-  "../registry/kompas/components/brand-header.js",
-  "../registry/kompas/blocks/stage-checklist.js",
-  "../registry/kompas/shells/app-shell.js"
+  panelPath("../registry/kompas/ui/kompas-button.js"),
+  panelPath("../registry/kompas/components/brand-header.js"),
+  panelPath("../registry/kompas/blocks/stage-checklist.js"),
+  panelPath("../registry/kompas/shells/app-shell.js")
 ];
 const [baseCss, extraCss, sharedSession, personalTasks, googleIntegration, teamMembership, app, ...runtime] = await Promise.all([
   readFile(panelPath("src/styles.css"), "utf8"),
