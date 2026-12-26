@@ -12,7 +12,7 @@ import { PRODUCT_SUPABASE_ORIGIN, parseAuthConfig } from "../public/auth/session
 import {
   assertCoolifyBuildSecretsReachBuild,
   assertPlasmicTokenIsBuildKitSecret,
-} from "../../../tests/dockerfile-contract.mjs";
+} from "../../tests/dockerfile-contract.mjs";
 
 const run = promisify(execFile);
 const source = new URL("../public/", import.meta.url);
@@ -127,15 +127,15 @@ function fixtureJwt(payload) {
   return `${part({ alg: "HS256", typ: "JWT" })}.${part(payload)}.signature`;
 }
 
-// Mirrors the Docker layout: cwd is the app root, web/ is its child and the
+// Mirrors the Docker layout: cwd is the app root, panel/ is its child and the
 // shared registry is a sibling (../registry).
 async function makeBuildWorkspace() {
   const workspace = await mkdtemp(join(tmpdir(), "product-web-config-"));
-  await cp(fileURLToPath(new URL("../", import.meta.url)), join(workspace, "app/web"), {
+  await cp(fileURLToPath(new URL("../", import.meta.url)), join(workspace, "app/panel"), {
     recursive: true,
     filter: (path) => !path.split(sep).includes("dist"),
   });
-  await cp(fileURLToPath(new URL("../../../registry/kompas", import.meta.url)), join(workspace, "registry/kompas"), {
+  await cp(fileURLToPath(new URL("../../registry/kompas", import.meta.url)), join(workspace, "registry/kompas"), {
     recursive: true,
   });
   return workspace;
@@ -146,7 +146,7 @@ async function runBuild(workspace, fixture = {}) {
   for (const name of [...productEnv, ...plasmicEnv]) delete env[name];
   Object.assign(env, fixture);
   try {
-    const { stdout, stderr } = await run(process.execPath, ["web/scripts/build-static.mjs"], {
+    const { stdout, stderr } = await run(process.execPath, ["panel/scripts/build-static.mjs"], {
       cwd: join(workspace, "app"),
       env,
     });
@@ -157,7 +157,7 @@ async function runBuild(workspace, fixture = {}) {
 }
 
 async function readBuiltConfig(workspace) {
-  const read = async (path) => JSON.parse(await readFile(join(workspace, "app/web/dist", path), "utf8"));
+  const read = async (path) => JSON.parse(await readFile(join(workspace, "app/panel/dist", path), "utf8"));
   return { auth: await read("auth/config.json"), consent: await read("oauth/consent/config.json") };
 }
 
@@ -178,8 +178,8 @@ test("build renders one validated public Supabase configuration to both pages", 
   assert.equal(configured.code, 0, configured.output);
   const expected = { supabaseUrl: PRODUCT_SUPABASE_ORIGIN, supabaseAnonKey: "sb_publishable_fixture" };
   assert.deepEqual(await readBuiltConfig(workspace), { auth: expected, consent: expected });
-  assert.ok(existsSync(join(workspace, "app/web/dist/index.html")), "the app shell is still built");
-  assert.ok(existsSync(join(workspace, "app/web/dist/oauth/consent/index.html")), "the consent page is still built");
+  assert.ok(existsSync(join(workspace, "app/panel/dist/index.html")), "the app shell is still built");
+  assert.ok(existsSync(join(workspace, "app/panel/dist/oauth/consent/index.html")), "the consent page is still built");
 
   const loopback = await runBuild(workspace, {
     PRODUCT_SUPABASE_URL: "http://127.0.0.1:54321",
@@ -220,14 +220,14 @@ test("build rejects partial, unsafe or secret configuration without leaking it",
 });
 
 test("Docker build arguments for the public auth configuration are inert by default", async () => {
-  const dockerfiles = ["../Dockerfile", "../../../ops/coolify/Dockerfile"];
+  const dockerfiles = ["../Dockerfile", "../../ops/coolify/Dockerfile"];
   for (const path of dockerfiles) {
     const sourceText = await readFile(new URL(path, import.meta.url), "utf8");
     assert.match(sourceText, /^ARG PRODUCT_SUPABASE_URL=""$/m, path);
     assert.match(sourceText, /^ARG PRODUCT_SUPABASE_PUBLISHABLE_KEY=""$/m, path);
     assert.doesNotMatch(sourceText, /^ENV PRODUCT_SUPABASE_/m, `${path} must not persist the values into the image`);
     const buildAt = Math.max(
-      sourceText.lastIndexOf("node web/scripts/build-static.mjs"),
+      sourceText.lastIndexOf("node panel/scripts/build-static.mjs"),
       sourceText.lastIndexOf("npm --prefix app run build")
     );
     assert.ok(buildAt > 0, `${path} must run the static build`);
@@ -240,7 +240,7 @@ test("Docker build arguments for the public auth configuration are inert by defa
 // retained in image history/provenance, and the rendered artifact must never
 // carry it either.
 test("Coolify BuildKit secret mode still delivers public Supabase config to the build step", async () => {
-  const dockerfiles = ["../Dockerfile", "../../../ops/coolify/Dockerfile"];
+  const dockerfiles = ["../Dockerfile", "../../ops/coolify/Dockerfile"];
   for (const path of dockerfiles) {
     const sourceText = await readFile(new URL(path, import.meta.url), "utf8");
     assertCoolifyBuildSecretsReachBuild(sourceText, path);
@@ -262,7 +262,7 @@ test("Coolify BuildKit secret mode still delivers public Supabase config to the 
 });
 
 test("Coolify secret regression rejects a build step that relies on skipped injection", async () => {
-  for (const path of ["../Dockerfile", "../../../ops/coolify/Dockerfile"]) {
+  for (const path of ["../Dockerfile", "../../ops/coolify/Dockerfile"]) {
     const sourceText = await readFile(new URL(path, import.meta.url), "utf8");
     const withoutSupabaseMounts = sourceText.replace(
       /^[ \t]*--mount=type=secret,id=PRODUCT_SUPABASE_[^\n]*\n/gm,
@@ -295,7 +295,7 @@ test("Coolify secret regression rejects a build step that relies on skipped inje
 });
 
 test("the Plasmic project token is a BuildKit secret, never an ARG or ENV", async () => {
-  const dockerfiles = ["../Dockerfile", "../../../ops/coolify/Dockerfile"];
+  const dockerfiles = ["../Dockerfile", "../../ops/coolify/Dockerfile"];
   for (const path of dockerfiles) {
     const sourceText = await readFile(new URL(path, import.meta.url), "utf8");
     assertPlasmicTokenIsBuildKitSecret(sourceText, path);
@@ -303,7 +303,7 @@ test("the Plasmic project token is a BuildKit secret, never an ARG or ENV", asyn
 });
 
 test("the Plasmic token contract tolerates Coolify injection but still rejects ARG/ENV tokens", async () => {
-  const dockerfiles = ["../Dockerfile", "../../../ops/coolify/Dockerfile"];
+  const dockerfiles = ["../Dockerfile", "../../ops/coolify/Dockerfile"];
   for (const path of dockerfiles) {
     const sourceText = await readFile(new URL(path, import.meta.url), "utf8");
     const injected = sourceText

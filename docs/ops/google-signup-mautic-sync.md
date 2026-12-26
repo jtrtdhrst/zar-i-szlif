@@ -4,7 +4,7 @@ Date: 2026-12-23 (ZARI-722). Scope: `jtrtdhrst/zar-i-szlif`.
 
 ## What the source implements
 
-- `app/web/public/auth/` (Product Web sign-in page): a "Kontynuuj z Google"
+- `panel/public/auth/` (Product Web sign-in page): a "Kontynuuj z Google"
   button starts Supabase `signInWithOAuth({ provider: "google" })` against the
   existing Product Supabase project. The client is pinned to the PKCE flow;
   the return redirect (`?code=…` / `?error=…`) is parsed by

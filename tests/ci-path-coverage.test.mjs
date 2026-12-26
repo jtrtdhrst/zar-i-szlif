@@ -92,7 +92,7 @@ test("every tracked path has an explicit CI lane (no silent gap)", () => {
 
 test("each deployable product root resolves to its own lane", () => {
   const expected = {
-    "app/web/src/static-app-v2.js": "frontend",
+    "panel/src/static-app-v2.js": "frontend",
     "app/plugin/server.ts": "frontend",
     "app/cloudflare-worker/src/mcp.ts": "cloudflare",
     "app/mcp-worker/src/index.ts": "mcp",
@@ -255,7 +255,7 @@ test("project mapping fails closed on drift (negative fixtures)", () => {
 
   const externalClaimsRoots = PROJECT_MAP.map((entry) =>
     entry.id === "74623e58-4aea-4f5e-9608-201fafb7ab02"
-      ? { ...entry, roots: ["app/web"], lanes: ["frontend"] }
+      ? { ...entry, roots: ["panel"], lanes: ["frontend"] }
       : entry,
   );
   assert.ok(
@@ -358,7 +358,7 @@ test("Product Web Coolify watch paths track artifact-producing build inputs, not
     source_sha: "f8d24d1938cc50f250fed6851f4dbf6b32fd6ccf",
     base_directory: "/",
     dockerfile_location: "/ops/coolify/Dockerfile",
-    note: "Observed live build uses the repository-root context and this Dockerfile; it is not yet migrated to app/web with named contexts. Watch paths cover inputs that change the served Web artifact or runtime image and the artifact-producing build steps (npm ci, the app workspace build, the plugin it compiles, and the runtime smoke); repository-wide validation sources and other Product service roots stay in protected Product CI.",
+    note: "Observed live build uses the repository-root context and this Dockerfile; it is not yet migrated to panel with named contexts. Watch paths cover inputs that change the served Web artifact or runtime image and the artifact-producing build steps (npm ci, the app workspace build, the plugin it compiles, and the runtime smoke); repository-wide validation sources and other Product service roots stay in protected Product CI.",
   });
   assert.deepEqual(
     {
@@ -374,7 +374,7 @@ test("Product Web Coolify watch paths track artifact-producing build inputs, not
   assert.equal(selects({ ...manifest, branch: "ci-approved" }), false);
 
   const expected = [
-    "app/web/**",
+    "panel/**",
     "app/plugin/**",
     "app/package.json",
     "app/package-lock.json",
@@ -412,7 +412,7 @@ test("Product Web Coolify watch paths track artifact-producing build inputs, not
 
   // Source/runtime parity: the registry modules are exactly the ones the
   // static builder concatenates, and nothing else under registry/ is watched.
-  const builder = readFileSync(new URL("../app/web/scripts/build-static.mjs", import.meta.url), "utf8");
+  const builder = readFileSync(new URL("../panel/scripts/build-static.mjs", import.meta.url), "utf8");
   const registryInputs = [...builder.matchAll(/['"](\.\.\/registry\/[^'"]+)['"]/g)]
     .map(([, input]) => posix.normalize(posix.join("app", input)));
   assert.deepEqual(new Set(registryInputs), new Set([
@@ -440,24 +440,24 @@ test("Product Web Coolify watch paths track artifact-producing build inputs, not
 
   // The app workspace build is an artifact-producing step of the image build:
   // app/package.json builds the static Web bundle and compiles app/plugin.
-  // The plugin is also the runtime consumer of app/web/dist, so both sides of
+  // The plugin is also the runtime consumer of panel/dist, so both sides of
   // that shared contract must trigger the Web deployment.
   const appPackage = JSON.parse(readFileSync(new URL("../app/package.json", import.meta.url), "utf8"));
   assert.match(appPackage.scripts.build, /tsc -p plugin\/tsconfig\.json/);
   assert.equal(matches("app/plugin/index.ts"), true);
   assert.equal(matches("app/plugin/tsconfig.json"), true);
   assert.deepEqual(
-    manifest.watch_paths.filter((entry) => entry.startsWith("app/") && entry.endsWith("/**")),
-    ["app/web/**", "app/plugin/**"],
+    manifest.watch_paths.filter((entry) => entry === "panel/**" || (entry.startsWith("app/") && entry.endsWith("/**"))),
+    ["panel/**", "app/plugin/**"],
     "only the Web application and its plugin may be watched; other app roots keep their own release scope",
   );
 
   for (const runtimePath of [
-    "app/web/src/static-app-v2.js",
-    "app/web/src/styles.css",
-    "app/web/public/kompas-logo.png",
-    "app/web/scripts/build-static.mjs",
-    "app/web/Dockerfile",
+    "panel/src/static-app-v2.js",
+    "panel/src/styles.css",
+    "panel/public/kompas-logo.png",
+    "panel/scripts/build-static.mjs",
+    "panel/Dockerfile",
     "app/plugin/index.ts",
     "app/plugin/server.ts",
     "app/plugin/knowledge/pipeline.ts",
@@ -481,9 +481,9 @@ test("Product Web Coolify watch paths track artifact-producing build inputs, not
   // evaluated by both its old and new path, so moving across a scope boundary
   // still triggers on the side that belongs to Web.
   const renameTriggers = (from, to) => matches(from) || matches(to);
-  assert.equal(matches("app/web/src/added-file.js"), true);
-  assert.equal(matches("app/web/src/deleted-file.js"), true);
-  assert.equal(matches("app/web/src/renamed-in.js"), true);
+  assert.equal(matches("panel/src/added-file.js"), true);
+  assert.equal(matches("panel/src/deleted-file.js"), true);
+  assert.equal(matches("panel/src/renamed-in.js"), true);
   assert.equal(matches("app/plugin/added-file.ts"), true);
   assert.equal(matches("app/plugin/deleted-file.ts"), true);
   assert.equal(renameTriggers("app/plugin/old.ts", "app/plugin/new.ts"), true);

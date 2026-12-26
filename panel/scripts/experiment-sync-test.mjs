@@ -4,10 +4,10 @@ import vm from "node:vm";
 
 const source = await readFile(new URL("../src/static-app-v2.js", import.meta.url), "utf8");
 const registryRuntime = (await Promise.all([
-  "../../../registry/kompas/ui/kompas-button.js",
-  "../../../registry/kompas/components/brand-header.js",
-  "../../../registry/kompas/blocks/stage-checklist.js",
-  "../../../registry/kompas/shells/app-shell.js",
+  "../../registry/kompas/ui/kompas-button.js",
+  "../../registry/kompas/components/brand-header.js",
+  "../../registry/kompas/blocks/stage-checklist.js",
+  "../../registry/kompas/shells/app-shell.js",
 ].map((path) => readFile(new URL(path, import.meta.url), "utf8")))).join("\n").replace(/^export /gm, "");
 
 const DRAFT_KEY = "kompas-zbiorek-draft-v1";

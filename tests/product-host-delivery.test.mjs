@@ -191,8 +191,8 @@ test('relevant changes deploy while unrelated repository changes do not', () => 
   for (const path of [
     'package.json',
     'package-lock.json',
-    'app/web/Dockerfile',
-    'app/web/src/static-app-v2.js',
+    'panel/Dockerfile',
+    'panel/src/static-app-v2.js',
     'registry/kompas/ui/kompas-button.js',
     'ops/coolify/Dockerfile',
     'ops/coolify/product-service-delivery.json',
@@ -381,7 +381,7 @@ test('OCI workflow verifies PRs and publishes only from explicit trusted-main di
   assert.equal(matches(prPaths, 'mcp/product-host/src/index.ts'), true, 'runtime input must verify');
   assert.equal(matches(prPaths, 'mcp/product-host/Dockerfile'), true);
   assert.equal(matches(prPaths, 'docs/ops/product-service-delivery.md'), false, 'unrelated docs must not verify');
-  assert.equal(matches(prPaths, 'app/web/src/page.js'), false, 'another Product lane must not verify');
+  assert.equal(matches(prPaths, 'panel/src/page.js'), false, 'another Product lane must not verify');
 
   const gate = ociWorkflow.match(/^    if: (.+)$/m)?.[1];
   assert.equal(gate, "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'");

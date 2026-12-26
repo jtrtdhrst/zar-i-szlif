@@ -2,8 +2,8 @@ import { execFileSync } from "node:child_process";
 import { resolve } from "node:path";
 
 const files = [
-  "app/web/scripts/build-static.mjs",
-  "app/web/scripts/skill-completion-task-test.mjs",
+  "panel/scripts/build-static.mjs",
+  "panel/scripts/skill-completion-task-test.mjs",
   "app/plugin/index.ts",
   "app/plugin/server.ts",
   "app/plugin/ui.ts",

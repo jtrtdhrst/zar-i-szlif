@@ -1,10 +1,10 @@
 # syntax=docker/dockerfile:1.10
-# Owned build context: app/web/ (NEVER repository /).
+# Owned build context: panel/ (NEVER repository /).
 # Explicit shared inputs: --build-context registry=./registry --build-context config=./ops/coolify
 # Production promotion remains gated; do not deploy raw PR commits.
 FROM node:24-bookworm-slim AS web-build
 WORKDIR /workspace/app
-COPY . ./web
+COPY . ./panel
 COPY --from=registry / /workspace/registry/
 # Public Supabase client configuration for /auth/ and /oauth/consent/.
 # Both default to empty, which keeps the pages fail-closed. Never pass a
@@ -28,10 +28,10 @@ RUN --mount=type=secret,id=PRODUCT_PLASMIC_API_TOKEN \
     --mount=type=secret,id=PRODUCT_SUPABASE_URL,env=SECRET_PRODUCT_SUPABASE_URL \
     --mount=type=secret,id=PRODUCT_SUPABASE_PUBLISHABLE_KEY,env=SECRET_PRODUCT_SUPABASE_PUBLISHABLE_KEY \
     PRODUCT_PLASMIC_API_TOKEN_FILE=/run/secrets/PRODUCT_PLASMIC_API_TOKEN \
-    sh -c 'export PRODUCT_SUPABASE_URL="${SECRET_PRODUCT_SUPABASE_URL:-$PRODUCT_SUPABASE_URL}" PRODUCT_SUPABASE_PUBLISHABLE_KEY="${SECRET_PRODUCT_SUPABASE_PUBLISHABLE_KEY:-$PRODUCT_SUPABASE_PUBLISHABLE_KEY}"; node web/scripts/build-static.mjs && test -s web/dist/index.html'
+     sh -c 'export PRODUCT_SUPABASE_URL="${SECRET_PRODUCT_SUPABASE_URL:-$PRODUCT_SUPABASE_URL}" PRODUCT_SUPABASE_PUBLISHABLE_KEY="${SECRET_PRODUCT_SUPABASE_PUBLISHABLE_KEY:-$PRODUCT_SUPABASE_PUBLISHABLE_KEY}"; node panel/scripts/build-static.mjs && test -s panel/dist/index.html'
 
 FROM nginx:alpine AS runtime
-COPY --from=web-build /workspace/app/web/dist/ /usr/share/nginx/html/
+COPY --from=web-build /workspace/app/panel/dist/ /usr/share/nginx/html/
 COPY --from=config /nginx.conf /etc/nginx/conf.d/default.conf
 COPY --from=config /40-release-provenance.sh /docker-entrypoint.d/40-release-provenance.sh
 RUN chmod +x /docker-entrypoint.d/40-release-provenance.sh
