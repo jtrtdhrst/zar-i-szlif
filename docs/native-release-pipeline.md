@@ -13,7 +13,7 @@ Status: PROPOSED / NOT DEPLOYED. Canonical Multica issue: ZARI-269 (ZARI-276 was
 
 1. Reuse PR #190. Re-read the current HEAD, reconcile PR #188 without duplicating implementation, and independently review the final exact SHA. Keep existing release protections in place.
 2. Verify actual ruleset requirements and full CI, not only baseline and hosted fixtures. Keep untrusted PR code isolated from persistent runners and production credentials.
-3. Build the three source-owned images from app/web (with explicit registry and config named contexts), mcp/product-host, and ops/mascot-worker. Publish exact SHA and registry digest from trusted main.
+3. Build the three source-owned images from panel (with explicit registry and config named contexts), mcp/product-host, and ops/mascot-worker. Publish exact SHA and registry digest from trusted main.
 4. Verify supported GitHub production environment authorization and Coolify digest deployment on a canary before switching production. Scope deployment authorization to each resource; never promote an unvalidated push.
 5. Enforce a single release writer at cutover. Retire the custom promotion controller and timer only when the equivalent native gates are verified.
 6. Verify live health, release SHA/digest, positive and negative MCP auth/transport checks, mascot readiness without paid rendering, and rollback. Preserve all data. Record evidence in ZARI-269.

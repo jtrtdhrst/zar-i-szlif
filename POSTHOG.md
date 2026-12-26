@@ -10,11 +10,11 @@ Ingest host: `https://eu.i.posthog.com`.
 |---|---|---|---|
 | Marketing | `www/landing/posthog.client.mjs` | `posthog-js` | Import into the landing client |
 | MCP documentation | `www/mcp/posthog.client.mjs` | `posthog-js` | Import into the MCP documentation client |
-| Application | `product/posthog.client.mjs` | `posthog-js` | Import into the Web application client built from `app/web/` |
+| Application | `product/posthog.client.mjs` | `posthog-js` | Import into the Web application client built from `panel/` |
 | Product MCP | `mcp/posthog.server.mjs` | `posthog-node` | Import into the Product MCP Host (`mcp/product-host/`); not wired today |
 
 These directories contain only the adapter modules: no package manifests or entrypoints,
-and nothing imports them yet. The Web application is built from `app/web/` and the
+and nothing imports them yet. The Web application is built from `panel/` and the
 Product MCP Host runs from `mcp/product-host/`; see `docs/ops/product-service-delivery.md`.
 Adapters are ready to import, but must not be described as installed or deployed until an
 application connects and builds them.

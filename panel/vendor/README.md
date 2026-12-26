@@ -1,8 +1,8 @@
 # Build-time vendor bundle
 
 `panel-ssr.mjs` renders the published Plasmic user panel to static HTML during
-the web build (`app/web/scripts/panel-login.mjs`). It is **not** shipped to the
-browser and must never be copied into `app/web/public/`.
+the web build (`panel/scripts/panel-login.mjs`). It is **not** shipped to the
+browser and must never be copied into `panel/public/`.
 
 Provenance:
 
@@ -30,7 +30,7 @@ Provenance:
   dependencies are MIT. The upstream license texts apply to the bundled code.
 
 Regenerate only after a loader upgrade, and re-run
-`node --test web/scripts/panel-login.test.mjs` plus the web build. The page falls
+`node --test ../panel/scripts/panel-login.test.mjs` plus the panel build. The page falls
 back to `/auth/` when the bundle cannot render.
 
 Entry source:

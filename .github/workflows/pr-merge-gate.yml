@@ -126,8 +126,8 @@ jobs:
             docker build --pull \
               --build-context registry=./registry \
               --build-context config=./ops/coolify \
-              -f app/web/Dockerfile \
-              -t "premerge-product-build:$GITHUB_SHA" app/web
+              -f panel/Dockerfile \
+              -t "premerge-product-build:$GITHUB_SHA" panel
           else
             echo "No Product Web runtime/build paths changed"
           fi

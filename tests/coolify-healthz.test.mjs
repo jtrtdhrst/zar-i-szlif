@@ -27,7 +27,7 @@ test("/healthz has no prefix or regex location that could catch /healthz/extra",
 // the exact GoTrue callback path is proxied here to the reviewed Product
 // Supabase origin shared with the browser client.
 const session = readFileSync(
-  new URL("../app/web/public/auth/session.js", import.meta.url),
+  new URL("../panel/public/auth/session.js", import.meta.url),
   "utf8",
 );
 const PRODUCT_SUPABASE_ORIGIN = session.match(

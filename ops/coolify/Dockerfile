@@ -1,7 +1,7 @@
 # Self-hosted deployment of the static frontend (Coolify).
 #
-# Stage 1 builds the static frontend artifact (`npm --prefix app run build` ->
-# `app/web/dist`), stage 2 serves that artifact with nginx. The
+# Stage 1 builds the static frontend artifact (`node panel/scripts/build-static.mjs` ->
+# `panel/dist`), stage 2 serves that artifact with nginx. The
 # runtime container is a plain static site: no API, OAuth or MCP runtime lives
 # here — those stay on the Cloudflare Worker.
 #
@@ -37,7 +37,7 @@ RUN npm ci --include=dev
 # the full product build/test contract succeeds. No Worker is deployed here.
 RUN npm run lint && npm run typecheck && npm test
 
-# Produces app/web/dist (index.html + kompas-logo.png). The Plasmic project
+# Produces panel/dist (index.html + kompas-logo.png). The Plasmic project
 # token, when configured, arrives only as a BuildKit secret file.
 # Coolify skips its build-secret injection on RUN lines that already mount a
 # secret, so mount the public Supabase inputs explicitly with the exact
@@ -47,7 +47,7 @@ RUN --mount=type=secret,id=PRODUCT_PLASMIC_API_TOKEN \
     --mount=type=secret,id=PRODUCT_SUPABASE_URL,env=SECRET_PRODUCT_SUPABASE_URL \
     --mount=type=secret,id=PRODUCT_SUPABASE_PUBLISHABLE_KEY,env=SECRET_PRODUCT_SUPABASE_PUBLISHABLE_KEY \
     PRODUCT_PLASMIC_API_TOKEN_FILE=/run/secrets/PRODUCT_PLASMIC_API_TOKEN \
-    sh -c 'export PRODUCT_SUPABASE_URL="${SECRET_PRODUCT_SUPABASE_URL:-$PRODUCT_SUPABASE_URL}" PRODUCT_SUPABASE_PUBLISHABLE_KEY="${SECRET_PRODUCT_SUPABASE_PUBLISHABLE_KEY:-$PRODUCT_SUPABASE_PUBLISHABLE_KEY}"; npm --prefix app run build'
+    sh -c 'export PRODUCT_SUPABASE_URL="${SECRET_PRODUCT_SUPABASE_URL:-$PRODUCT_SUPABASE_URL}" PRODUCT_SUPABASE_PUBLISHABLE_KEY="${SECRET_PRODUCT_SUPABASE_PUBLISHABLE_KEY:-$PRODUCT_SUPABASE_PUBLISHABLE_KEY}"; node panel/scripts/build-static.mjs'
 
 # The official nginx entrypoint writes the exact runtime SOURCE_COMMIT into
 # the served static artifact; it is present even when Coolify excludes source
@@ -83,7 +83,7 @@ RUN printf '#!/bin/sh\nexit 101\n' > /usr/sbin/policy-rc.d \
     && rm -rf /var/lib/apt/lists/* \
     && rm -f /etc/nginx/sites-enabled/default \
     && mkdir -p /usr/share/nginx/html \
-    && cp -a app/web/dist/. /usr/share/nginx/html/ \
+    && cp -a panel/dist/. /usr/share/nginx/html/ \
     && sed -e 's/^    listen 80;$/    listen 127.0.0.1:18999;/' -e 's#proxy_pass https://supabase-staging.51.89.174.58.sslip.io;#proxy_pass http://127.0.0.1:18741;#' ops/coolify/nginx.conf > /etc/nginx/conf.d/healthz.conf \
     && test "$(grep -c 'listen 127.0.0.1:18999;' /etc/nginx/conf.d/healthz.conf)" -eq 1 \
     && test "$(grep -c 'listen 80;' /etc/nginx/conf.d/healthz.conf)" -eq 0 \
@@ -100,7 +100,7 @@ RUN printf '#!/bin/sh\nexit 101\n' > /usr/sbin/policy-rc.d \
 
 FROM nginx:alpine AS runtime
 
-COPY --from=build /app/app/web/dist /usr/share/nginx/html
+COPY --from=build /app/panel/dist /usr/share/nginx/html
 COPY ops/coolify/nginx.conf /etc/nginx/conf.d/default.conf
 COPY ops/coolify/40-release-provenance.sh /docker-entrypoint.d/40-release-provenance.sh
 RUN chmod +x /docker-entrypoint.d/40-release-provenance.sh
