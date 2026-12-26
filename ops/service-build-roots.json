@@ -8,10 +8,10 @@
     {
       "id": "zar-i-szlif-web",
       "uuid": "k0vwdsjazxguvgmh4qixjgxn",
-      "source_root": "app/web",
-      "build_dockerfile": "app/web/Dockerfile",
+      "source_root": "panel",
+      "build_dockerfile": "panel/Dockerfile",
       "source_build_ready": true,
-      "reason": "Service Docker build context is app/web only; named inputs registry/ and ops/coolify/ are explicitly passed and never bundled as repository-root build context. Production remains on approved previous image.",
+      "reason": "Service Docker build context is panel only; named inputs registry/ and ops/coolify/ are explicitly passed and never bundled as repository-root build context. Production remains on approved previous image.",
       "named_build_contexts": {
         "registry": "registry",
         "config": "ops/coolify"
@@ -44,10 +44,10 @@
     {
       "id": "zar-i-szlif-image-canary",
       "uuid": "cs847jiwtuq5rlm8ntjeohgf",
-      "source_root": "app/web",
-      "build_dockerfile": "app/web/Dockerfile",
+      "source_root": "panel",
+      "build_dockerfile": "panel/Dockerfile",
       "source_build_ready": true,
-      "reason": "Service Docker build context is app/web only; named inputs registry/ and ops/coolify/ are explicitly passed and never bundled as repository-root build context. Production remains on approved previous image.",
+      "reason": "Service Docker build context is panel only; named inputs registry/ and ops/coolify/ are explicitly passed and never bundled as repository-root build context. Production remains on approved previous image.",
       "named_build_contexts": {
         "registry": "registry",
         "config": "ops/coolify"

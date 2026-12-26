@@ -1,21 +1,38 @@
 import { cp, lstat, mkdir, readFile, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { parseAuthConfig } from "../public/auth/session.js";
 import { buildPanelLogin } from "./panel-login.mjs";
-await mkdir("web/dist", { recursive: true });
-const runtimeParts = [
+const PANEL_DIR = dirname(dirname(fileURLToPath(import.meta.url)));
+const panelPath = (...parts) => join(PANEL_DIR, ...parts);
+await mkdir(panelPath("dist"), { recursive: true });
+const registryRoot = [
+  join(PANEL_DIR, "..", "registry"),
+  join(PANEL_DIR, "..", "..", "registry"),
+  join(process.cwd(), "registry"),
+  join(process.cwd(), "..", "registry"),
+].find((candidate) => existsSync(join(candidate, "kompas", "ui", "kompas-button.js"))) || join(PANEL_DIR, "..", "registry");
+// Keep the registry dependency closure as literal relative paths so the Product
+// CI/source-root scanners can extract it; resolve each against registryRoot for
+// both repository-root and named-context build layouts.
+const registryDependencyClosure = [
   "../registry/kompas/ui/kompas-button.js",
   "../registry/kompas/components/brand-header.js",
   "../registry/kompas/blocks/stage-checklist.js",
-  "../registry/kompas/shells/app-shell.js"
+  "../registry/kompas/shells/app-shell.js",
 ];
+const runtimeParts = registryDependencyClosure.map((relativePath) =>
+  join(registryRoot, relativePath.replace(/^\.\.\/registry\//, ""))
+);
 const [baseCss, extraCss, sharedSession, personalTasks, googleIntegration, teamMembership, app, ...runtime] = await Promise.all([
-  readFile("web/src/styles.css", "utf8"),
-  readFile("web/src/extended.css", "utf8"),
-  readFile("web/public/auth/session.js", "utf8"),
-  readFile("web/src/personal-tasks.js", "utf8"),
-  readFile("web/src/google-integration.js", "utf8"),
-  readFile("web/src/team-membership.js", "utf8"),
-  readFile("web/src/static-app-v2.js", "utf8"),
+  readFile(panelPath("src/styles.css"), "utf8"),
+  readFile(panelPath("src/extended.css"), "utf8"),
+  readFile(panelPath("public/auth/session.js"), "utf8"),
+  readFile(panelPath("src/personal-tasks.js"), "utf8"),
+  readFile(panelPath("src/google-integration.js"), "utf8"),
+  readFile(panelPath("src/team-membership.js"), "utf8"),
+  readFile(panelPath("src/static-app-v2.js"), "utf8"),
   ...runtimeParts.map((path) => readFile(path, "utf8"))
 ]);
 const css = baseCss + extraCss;
@@ -29,17 +46,18 @@ const personalTasksRuntime = stripBrowserModule(personalTasks);
 const googleIntegrationRuntime = stripBrowserModule(googleIntegration);
 const teamMembershipRuntime = stripBrowserModule(teamMembership);
 const applicationRuntime = sharedSessionRuntime + "\n" + personalTasksRuntime + "\n" + googleIntegrationRuntime + "\n" + teamMembershipRuntime + "\n" + app.replace("__SKILL_ICON_ASSETS__", "{}");
-await writeFile("web/dist/index.html", `<!doctype html><html lang="pl"><head><meta charset="UTF-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/><title>Żar i Szlif</title><style>${css}</style></head><body><div id="root"></div><script>${registryRuntime}\n${applicationRuntime}</script></body></html>`);
+await writeFile(panelPath("dist/index.html"), `<!doctype html><html lang="pl"><head><meta charset="UTF-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/><title>Żar i Szlif</title><style>${css}</style></head><body><div id="root"></div><script>${registryRuntime}\n${applicationRuntime}</script></body></html>`);
 // Ship every declared public asset, not just the logo. Reject symlinks and
 // special files so a PR cannot copy outside the tracked public tree.
-await cp("web/public", "web/dist", {
+await cp(panelPath("public"), panelPath("dist"), {
   recursive: true,
   filter: async (source) => {
     const info = await lstat(source);
     if (!info.isDirectory() && !info.isFile()) {
       throw new Error(`Unsupported static asset type: ${source}`);
     }
-    const relative = source === "web/public" ? "" : source.slice("web/public/".length);
+    const publicDir = panelPath("public");
+    const relative = source === publicDir ? "" : source.slice(publicDir.length + 1);
     if (relative === "index.html" || relative === "__release.json") {
       throw new Error(`Reserved generated asset name: ${relative}`);
     }
@@ -63,8 +81,8 @@ if (configured && !authConfig) {
 // can never reach the artifact without passing the validation above.
 const renderedConfig = `${JSON.stringify(authConfig ?? { supabaseUrl: "", supabaseAnonKey: "" })}\n`;
 await Promise.all([
-  writeFile("web/dist/auth/config.json", renderedConfig),
-  writeFile("web/dist/oauth/consent/config.json", renderedConfig)
+  writeFile(panelPath("dist/auth/config.json"), renderedConfig),
+  writeFile(panelPath("dist/oauth/consent/config.json"), renderedConfig)
 ]);
 
 // The published Plasmic panel is rendered to static HTML at build time, so its
@@ -86,7 +104,7 @@ const panelLogin = await buildPanelLogin({
     }
   },
 });
-await mkdir("web/dist/panel-login", { recursive: true });
-await writeFile("web/dist/panel-login/index.html", panelLogin.html);
+await mkdir(panelPath("dist/panel-login"), { recursive: true });
+await writeFile(panelPath("dist/panel-login/index.html"), panelLogin.html);
 const detail = [panelLogin.reason, panelLogin.diagnostic].filter(Boolean).join(": ");
 console.log(`[panel-login] ${panelLogin.status}${detail ? ` (${detail})` : ""}`);

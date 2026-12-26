@@ -300,7 +300,7 @@ test('relevant changes deploy while unrelated repository changes do not', () => 
     'package-lock.json',
     '.dockerignore',
     'mcp/product-host/src/index.ts',
-    'app/web/src/static-app-v2.js',
+    'panel/src/static-app-v2.js',
     'README.md',
     'unclassified/new-input.bin',
   ]) assert.equal(deploys([path]), false, path);

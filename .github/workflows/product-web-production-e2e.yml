@@ -10,7 +10,7 @@ on:
     # GitHub evaluates both the old and the new name of a renamed file, so
     # added, deleted and renamed paths follow the same boundary.
     paths:
-      - 'app/web/**'
+      - 'panel/**'
       - 'app/plugin/**'
       - 'app/package.json'
       - 'app/package-lock.json'

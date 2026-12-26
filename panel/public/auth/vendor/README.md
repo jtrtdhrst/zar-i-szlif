@@ -12,4 +12,4 @@
 
 Exposes the global `supabase` (`createClient`). To upgrade: replace the file,
 update this README and the `<script>` tag in `../index.html`, and re-run
-`node --test web/scripts/auth-session-test.mjs`.
+`node --test ../panel/scripts/auth-session-test.mjs`.

@@ -17,7 +17,7 @@ https://supabase-staging.51.89.174.58.sslip.io/auth/v1/callback
 ```
 
 The Product Supabase origin is the reviewed `PRODUCT_SUPABASE_ORIGIN` in
-`app/web/public/auth/session.js`; the nginx route and that client constant are
+`panel/public/auth/session.js`; the nginx route and that client constant are
 kept equal by `tests/coolify-healthz.test.mjs`.
 
 ## Where the route lives, and why

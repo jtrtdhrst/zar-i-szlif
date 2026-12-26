@@ -1,0 +1,25 @@
+{
+  "$schema": "https://unpkg.com/wrangler/config-schema.json",
+  // Approved target only (owner decision 2026-12-26):
+  // Worker zariszlif-mautic-bridge, route mautic-bridge.zariszlif.pl/api/registration/mautic*.
+  // Do NOT use wrangler.jsonc (wtyczka-rr) or wrangler.panel.jsonc (panel-kompaszbiorek)
+  // for this target.
+  "name": "zariszlif-mautic-bridge",
+  "main": "worker.js",
+  "compatibility_date": "2026-08-07",
+  "workers_dev": false,
+  "routes": [
+    {
+      "pattern": "mautic-bridge.zariszlif.pl/api/registration/mautic*",
+      "zone_name": "zariszlif.pl"
+    }
+  ],
+  // Evidenced live state: onboarding is true on the serving version.
+  "vars": {
+    "MAUTIC_ONBOARDING_ENABLED": "true"
+  },
+  // Evidenced live state: cron */10 * * * *.
+  "triggers": {
+    "crons": ["*/10 * * * *"]
+  }
+}
