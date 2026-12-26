@@ -17,7 +17,7 @@ const RELEASE_RULES = [
   // future re-addition) of it must never land unclassified — the gate fails
   // closed, and an unclassified path would block the push.
   { re: /^vercel\.json$/, targets: ["frontend"] },
-  { re: /^app\/web\//, targets: ["frontend"] },
+  { re: /^panel\//, targets: ["frontend"] },
   { re: /^app\/cloudflare-worker\//, targets: ["cloudflare"] },
   { re: /^app\/mcp-worker\//, targets: ["mcp"] },
   // Website scaffold: validate:website fails closed until a real lane exists.

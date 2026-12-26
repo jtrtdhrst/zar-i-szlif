@@ -24,7 +24,7 @@ export function assertProductWebBuildContract(sourceText) {
   assert.match(dockerfile, /RUN npm ci --include=dev/);
   assert.match(dockerfile, /RUN npm run lint && npm run typecheck && npm test/);
   assert.match(dockerfile, /node scripts\/coolify-healthz-smoke\.mjs/);
-  assert.match(dockerfile, /npm --prefix app run build/);
+  assert.match(dockerfile, /node panel\/scripts\/build-static\.mjs/);
 }
 
 export const PUBLIC_BUILD_SECRET_NAMES = [
@@ -72,7 +72,7 @@ export function assertCoolifyBuildSecretsReachBuild(
     return { text: instruction.text.replace(/^RUN\b/, `RUN ${injected}`) };
   });
   const build = instructions.find(({ text }) =>
-    /npm --prefix app run build|node web\/scripts\/build-static\.mjs/.test(text),
+    /npm --prefix app run build|node panel\/scripts\/build-static\.mjs/.test(text),
   );
   assert.ok(build, `${path} must contain the static web build step`);
   const mounts = new Map();
@@ -128,7 +128,7 @@ export function assertPlasmicTokenIsBuildKitSecret(sourceText, path = "Dockerfil
   );
   const mountAt = sourceText.indexOf("--mount=type=secret,id=PRODUCT_PLASMIC_API_TOKEN");
   const buildAt = Math.max(
-    sourceText.lastIndexOf("node web/scripts/build-static.mjs"),
+    sourceText.lastIndexOf("node panel/scripts/build-static.mjs"),
     sourceText.lastIndexOf("npm --prefix app run build"),
   );
   assert.ok(mountAt > 0 && mountAt < buildAt, `${path} must mount the secret on the build step`);
