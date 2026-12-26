@@ -1,5 +1,7 @@
 # Product runtime — verified baseline (2026-11-09)
 
+> **Historical snapshot:** this records evidence from 2026-11-09 and is not the current architecture or live-state authority. See the [current Product architecture map](./README.md), then verify the source SHA and live deployment for the task at hand.
+
 **Repo:** `miloszspyrka-code/zar-i-szlif`, GitHub `main` SHA: `98cd058155dbf4c268777246fc510324f98f7dc5` (GitHub verified on 2026-11-09).
 
 ## Confirmed live application release
