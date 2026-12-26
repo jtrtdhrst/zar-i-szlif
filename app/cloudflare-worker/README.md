@@ -109,7 +109,7 @@ npx tsc --noEmit
 npx wrangler deploy --config wrangler.mautic-bridge.jsonc --keep-vars --tag "$(git rev-parse HEAD)" --message "source-sha=$(git rev-parse HEAD)"
 ```
 
-Rollback for this target: deploy the previously serving version 10 (`a36d11d7-ceb2-4636-9c5a-4624b78f96e5`) / Cloudflare deployment `ddbdcf6b-d7d1-4441-8bcd-814b79de2d3f`, or set `MAUTIC_ONBOARDING_ENABLED=false` to stop requests/retries. Preserve routes, bindings, cron `*/10 * * * *` and onboarding state. Bindings are not guessed in the committed config; read back and preserve the live bindings before deploy.
+Rollback for this target: deploy the previously serving version 10 (`a36d11d7-ceb2-4636-9c5a-4624b78f96e5`) / Cloudflare deployment `ddbdcf6b-d7d1-4441-8bcd-814b79de2d3f`, or set `MAUTIC_ONBOARDING_ENABLED=false` as a stop switch (not a rollback). Preserve routes, bindings, cron `*/10 * * * *` and onboarding state. Bindings are not guessed in the committed config; read back and preserve the live bindings before deploy.
 
 ## Sekrety (Cloudflare Workers Secrets)
 
