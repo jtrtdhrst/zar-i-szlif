@@ -27,7 +27,7 @@
 .pt-draft-copy small { color: #6b6658; }
 @media (max-width: 520px) { .pt-create { flex-direction: column; } .pt-draft-row { align-items: stretch; flex-direction: column; } }
 
-/* Optional Google Calendar/Tasks integration inside the home dashboard. */
+/* Optional Google Calendar integration inside the home dashboard. */
 .gi-card { display: grid; gap: .75rem; }
 .gi-card h2 { margin: 0; }
 .gi-note { margin: 0; color: #6b6658; font-size: .8rem; line-height: 1.45; }

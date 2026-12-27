@@ -220,7 +220,7 @@ export function createProductMcpServer(deps: McpServerDeps): McpServer {
     "google_integration_status",
     {
       title: "Google integration status",
-      description: "Read only the signed-in user's optional Google Calendar/Tasks connection status.",
+      description: "Read only the signed-in user's optional Google Calendar connection status.",
       inputSchema: {},
       annotations: { readOnlyHint: true, openWorldHint: false },
     },
@@ -235,7 +235,6 @@ export function createProductMcpServer(deps: McpServerDeps): McpServer {
               googleEmail: null,
               timeZone: null,
               calendarReady: false,
-              taskListReady: false,
             };
         return jsonResult({ environment, ...status });
       } catch (error) {
@@ -277,36 +276,6 @@ export function createProductMcpServer(deps: McpServerDeps): McpServer {
           return jsonResult({ environment, ...result });
         } catch (error) {
           return toolError(describeFailure(error, "create_calendar_event", logger));
-        }
-      },
-    );
-
-    server.registerTool(
-      "create_google_task",
-      {
-        title: "Create Google Task",
-        description:
-          "Create a task in the signed-in user's connected Żar i Szlif Google task list. " +
-          "Requires prior user-authorized Google Tasks consent; idempotency_key makes retries safe.",
-        inputSchema: {
-          title: z.string().trim().min(1).max(200),
-          notes: z.string().max(4000).nullable().optional(),
-          due: z.string().nullable().optional().describe("Optional ISO 8601 due date."),
-          idempotency_key: z.string().min(8).max(128),
-        },
-        annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
-      },
-      async (args) => {
-        try {
-          const result = await googleIntegration.createTask(accessToken, userId, {
-            title: args.title,
-            notes: args.notes,
-            due: args.due,
-            idempotencyKey: args.idempotency_key,
-          });
-          return jsonResult({ environment, ...result });
-        } catch (error) {
-          return toolError(describeFailure(error, "create_google_task", logger));
         }
       },
     );

@@ -25,7 +25,7 @@ Product owns user-facing application behavior, product domain logic, product sch
 - Product Web is a static application. Browser-local drafts or caches are not durable Product records.
 - Supabase Auth supplies Product-user identity; Supabase Postgres is the durable data store. The Product Host verifies the caller's Supabase JWT and uses that caller token for PostgREST/database operations, so RLS and server-side authorization apply. It must not trust caller-supplied identity or role, or use a service-role key to bypass RLS.
 - The Product Host is distinct from the Workers: it exposes authenticated `POST /mcp` and Product HTTP APIs. The Workers have separate routes, configuration and release paths.
-- Google sign-in and the optional Google connection are separate consent flows. The optional connection uses a separate Google authorization, keeps provider tokens server-side, and permits only tools enabled by configuration and the user's prior consent. Source includes Calendar and Google Tasks operations; live OAuth scopes and consent settings require authorized provider readback.
+- Google sign-in and the optional Google connection are separate consent flows. The optional connection uses a separate Google authorization, keeps provider tokens server-side, and permits Calendar event creation only when enabled by configuration and the user's prior consent. Live OAuth scopes and consent settings require authorized provider readback.
 
 ## Registration and Mautic
 

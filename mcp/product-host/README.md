@@ -40,7 +40,7 @@ leader or invitee authority. Invitation results omit email addresses, and the to
 send email. There is no client-supplied team/member selector.
 
 When optional Google integration credentials are configured, the host also registers
-`create_calendar_event` and `create_google_task`. Each call uses the authenticated Product
+`create_calendar_event`. It uses the authenticated Product
 user id, that user's stored connection, and the Google grant they previously authorized in
 the Product Web consent flow. The tools accept no Google tokens and do not initiate OAuth
 consent. They are absent when the integration is not configured; `google_integration_status`
@@ -56,7 +56,7 @@ Do not conflate these distinct features:
 - `personal_tasks` are server-backed personal tasks, not team-assigned tasks.
 - Product team membership and invitations are server-backed, but do not create a task/
   activity relation.
-- Optional Google Calendar/Tasks writes are external-provider actions, not Product team-task
+- Optional Google Calendar writes are external-provider actions, not Product team-task
   assignment. They require an existing user-authorized connection.
 
 ZARI-794 implements a **separate source-level TEST POC** in this branch. It does not change
@@ -222,21 +222,18 @@ invitations fail closed.
 ### `google_integration_status`
 
 No arguments. Returns the signed-in user's `{ configured, connected, status, googleEmail,
-timeZone, calendarReady, taskListReady }`. When optional Google credentials are absent,
+timeZone, calendarReady }`. When optional Google credentials are absent,
 returns `configured:false`, `status:"unavailable"`; the Google write tools are not registered.
 
-### `create_calendar_event` and `create_google_task`
+### `create_calendar_event`
 
-These tools are registered only when the optional Google integration is configured:
+This tool is registered only when the optional Google integration is configured:
 
 - `create_calendar_event`: `title` (1–200 chars), `start`, `end`, `idempotency_key`
   (8–128 chars); optional `description`, `location`, `time_zone`.
-- `create_google_task`: `title` (1–200 chars), `idempotency_key` (8–128 chars); optional
-  `notes` and `due`.
-
-Both use the verified Product session subject and its encrypted, previously user-authorized
-Google connection. They do not accept Google tokens or initiate consent. Provider actions
-remain owner-scoped and idempotent by key.
+It uses the verified Product session subject and its encrypted, previously user-authorized
+Google connection. It does not accept Google tokens or initiate consent. Event creation is
+owner-scoped and idempotent by key.
 
 ## HTTP contract
 
@@ -293,16 +290,16 @@ authentication and before any database access; requests without an `Origin` head
 `/api/tasks/<uuid>` and `/api/integrations/google/**`; `/mcp` and the public routes are
 unchanged.
 
-### Optional Google Calendar/Tasks integration (ZARI-772)
+### Optional Google Calendar integration (ZARI-834)
 
 An authenticated user can explicitly connect their own Google account to create events in
-a dedicated **Żar i Szlif** Google Calendar and tasks in a dedicated **Żar i Szlif** Google
-Tasks list. This is separate from Product Web sign-in: the Web sign-in calls Supabase
+a dedicated **Żar i Szlif** Google Calendar. This is separate from Product Web sign-in:
+the Web sign-in calls Supabase
 GoTrue's Google provider without explicit `scopes` or `queryParams`, so the repository does
 not establish its effective Google scopes; those depend on external Supabase Auth provider
 configuration. After sign-in, the user's explicit connect action starts this service's
 direct Google authorization-code + PKCE flow. The existing Supabase session authenticates
-the integration endpoints, while the Google grant is only for the Calendar/Tasks API and
+the integration endpoints, while the Google grant is only for the Calendar API and
 does not replace the Product session. No integration route writes to Google until the user
 completes this connection.
 
@@ -312,26 +309,24 @@ protected-resource scopes, advertised separately as `email` and `profile`, gover
 to the MCP and are not Google API scopes.
 
 Least scopes: `openid`, `email`,
-`https://www.googleapis.com/auth/calendar.app.created`,
-`https://www.googleapis.com/auth/tasks`. No full `calendar`, `calendar.events` or Drive
-scope is requested. Google defines `calendar.app.created` for creating secondary calendars
-and managing events on those calendars; the service creates a secondary calendar and writes
+`https://www.googleapis.com/auth/calendar.app.created`. No full `calendar`,
+`calendar.events` or Drive scope is requested. Google defines `calendar.app.created` for
+creating secondary calendars and managing events on those calendars; the service creates a
+secondary calendar and writes
 events to its returned ID. Ownership or admin access to another calendar does not replace
-the needed OAuth grant. The Tasks scope is broader at the Google API level, but this
-service writes only to its dedicated list. Operating on primary or arbitrary existing
-calendars would be a changed requirement needing a separately reviewed broader scope.
-On connect/reconnect the service reuses the stored calendar/list ids or one existing
-matching title, so normal reconnects create no duplicate calendar or list. The browser
-never receives Google access/refresh tokens or the OAuth client secret.
+the needed OAuth grant. Operating on primary or arbitrary existing calendars would be a
+changed requirement needing a separately reviewed broader scope.
+On connect/reconnect the service reuses the stored calendar id, so normal reconnects
+create no duplicate calendar. The browser never receives Google access/refresh tokens or
+the OAuth client secret.
 
 | route | method | behaviour |
 | --- | --- | --- |
-| `/api/integrations/google/status` | GET | `{configured,connected,status,googleEmail,timeZone,calendarReady,taskListReady}`; never tokens. Returns `configured:false,status:"unavailable"` when the integration env is unset |
+| `/api/integrations/google/status` | GET | `{configured,connected,status,googleEmail,timeZone,calendarReady}`; never tokens. Returns `configured:false,status:"unavailable"` when the integration env is unset |
 | `/api/integrations/google/connect` | POST | `{timeZone?}` → `{authorizationUrl,expiresInSeconds}` with PKCE S256, opaque encrypted state, `access_type=offline`, `prompt=consent` |
-| `/api/integrations/google/complete` | POST | `{code,state}` completes consent for the authenticated owner, stores encrypted tokens, provisions/reuses the dedicated calendar and task list |
+| `/api/integrations/google/complete` | POST | `{code,state}` completes consent for the authenticated owner, stores encrypted tokens, provisions/reuses the dedicated calendar |
 | `/api/integrations/google/disconnect` | POST | revokes the Google grant and deletes the local encrypted connection/ledger; a Google 5xx/429 leaves the row for retry |
 | `/api/integrations/google/calendar/events` | POST | `{title,description?,location?,start,end,timeZone?,idempotencyKey}` → `201 {event,replayed}` |
-| `/api/integrations/google/tasks` | POST | `{title,notes?,due?,idempotencyKey}` → `201 {task,replayed}` |
 
 The integration OAuth redirect URI is
 `https://panel.zariszlif.pl/integrations/google/callback/` (served by Product Web's static
@@ -350,17 +345,14 @@ Supabase Auth currently uses or whether either callback is registered externally
 The legacy Cloudflare worker's `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` and `drive.file`
 scope belong to a separate flow and are not read or reused here. See Google's [web-server
 OAuth documentation](https://developers.google.com/identity/protocols/oauth2/web-server),
-[Calendar scopes](https://developers.google.com/workspace/calendar/api/auth), and
-[Tasks scopes](https://developers.google.com/workspace/tasks/auth).
+[Calendar scopes](https://developers.google.com/workspace/calendar/api/auth).
 
-Idempotency is enforced through `google_integration_writes` for both kinds plus a
-deterministic Google Calendar event id/hash. Calendar writes are safe to retry after an
-ambiguous response because the same event id collides instead of duplicating. Google Tasks
-has no client-supplied id: `shortcut:` mapping guarantees replay idempotence after a known
-response, while an ambiguous provider 5xx followed by retry can still duplicate that task.
+Idempotency is enforced through `google_integration_writes` and a deterministic Google
+Calendar event id/hash. Calendar writes are safe to retry after an ambiguous response
+because the same event id collides instead of duplicating.
 429/5xx responses retry bounded (3 attempts, `Retry-After` capped at 5s); invalid/expired
 access tokens refresh once; `invalid_grant` marks the connection `needs_reconnect`.
-**Live Google OAuth consent and real Calendar/Tasks writes are NOT_VERIFIED in this
+**Live Google OAuth consent and real Calendar writes are NOT_VERIFIED in this
 repository** until the owner provisions or authorizes the integration client configuration
 and registers the redirect URI; all tests use isolated Google/PostgREST fixtures.
 
@@ -574,7 +566,7 @@ no `SOURCE_COMMIT`, so provenance being unavailable must not take liveness down.
 | `MCP_ENVIRONMENT`     | no       | `unknown`                   | deployment label echoed in `GET /health` and every tool response (max 64 chars, trimmed, blank ⇒ `unknown`); team-task POC opt-in additionally requires exact value `test` |
 | `MCP_TEAM_TASKS_POC_ENABLED` | no | `false`                  | `true` exposes the isolated team-task POC tools only when `MCP_ENVIRONMENT=test`; does not prove the configured Supabase target |
 | `SOURCE_COMMIT`       | no       | unset                       | exact 40-hex Git commit supplied by Coolify for Git-backed deployments; published by `GET /__release.json`. Missing/invalid ⇒ that route is `503`, never a guessed revision |
-| `GOOGLE_INTEGRATION_CLIENT_ID` | no | unset                 | Google OAuth web client id used by the Calendar/Tasks integration; a separate client is optional; none of the four Google vars set ⇒ feature unavailable |
+| `GOOGLE_INTEGRATION_CLIENT_ID` | no | unset                 | Google OAuth web client id used by Calendar integration; a separate client is optional; none of the four Google vars set ⇒ feature unavailable |
 | `GOOGLE_INTEGRATION_CLIENT_SECRET` | no | unset               | matching OAuth client secret; never logged or exposed |
 | `GOOGLE_INTEGRATION_TOKEN_KEY` | no | unset                    | 32-byte AES-256-GCM key (base64url/base64/hex) for owner-bound token and OAuth-state encryption |
 | `GOOGLE_INTEGRATION_REDIRECT_URI` | no | `<PRODUCT_WEB_ORIGIN>/integrations/google/callback/` | exact callback on Product Web allowed by Google Console |
@@ -980,10 +972,10 @@ unconfirmed/deleted/never-enrolled identities, ambiguous normalized match, exist
 invitation, self-invite, member and anon denial, mirror privacy), the authenticated-only ACL
 and rollback preservation.
 
-### Google Calendar/Tasks integration (`20261224_google_integrations.sql`)
+### Google Calendar integration (`20261224_google_integrations.sql`)
 
 Additive migration for ZARI-772. Creates `public.google_integrations` (one encrypted
-connection per `owner_id`, unique Google subject, calendar/list ids, status and timezone)
+connection per `owner_id`, unique Google subject, calendar id, status and timezone)
 and `public.google_integration_writes` (idempotency ledger keyed by owner + kind + key,
 cascading on disconnect/account deletion). Both tables force RLS with owner-only
 `auth.uid()` policies; `anon` has no grants and `authenticated` can no longer read or
@@ -998,7 +990,10 @@ psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 \
 Rollback (`20261224_google_integrations_rollback.sql`) drops only the two tables, their
 triggers and trigger functions; disconnect users first if Google grants must also be
 revoked. `test/google-integrations.test.ts` pins the RLS, grants, immutability and
-additive rollback contract.
+additive rollback contract. The existing schema's unused task-list column and
+write-kind constraint remain unchanged to preserve existing data; application
+code no longer reads or writes those legacy values. Removing them requires a
+separately reviewed data-preserving migration and rollback plan.
 ### Invitation revoke, resend and expiry lifecycle (`20261224_product_teams_invitation_lifecycle.sql`)
 
 Additive migration for ZARI-773. It adds the two missing invitation actions without

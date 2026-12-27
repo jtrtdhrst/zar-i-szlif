@@ -1,9 +1,6 @@
-"""Prevent accidental bypass of the externally controlled Paperclip release lane.
+"""Keep trusted-main Product CI validation source-scoped and non-promoting.
 
-Product CI executes on trusted main push or main dispatch only, never on
-unreviewed PR-head workflows. Pre-merge exact-SHA local CI requires independent
-native review. The Ubuntu release controller alone verifies admission and
-Coolify HTTP readback; this workflow never writes ci-approved.
+Product CI validates trusted main without acquiring production write authority.
 """
 from pathlib import Path
 import unittest
@@ -12,14 +9,14 @@ ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github" / "workflows" / "product-ci.yml"
 
 
-class ReleaseContractTests(unittest.TestCase):
+class ProductCIContractTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.source = WORKFLOW.read_text(encoding="utf-8")
 
-    def test_source_identifies_external_gated_owner(self):
-        self.assertIn("RELEASE_OWNER: native-paperclip-product-promotion-v1", self.source)
-        self.assertIn("Enforce external reviewed-promotion contract", self.source)
+    def test_source_selects_the_canonical_panel(self):
+        self.assertIn("Enforce Product CI source and trust contract", self.source)
+        self.assertIn('"panel/**"', self.source)
 
     def test_ci_repository_owner_matches_current_canonical_source(self):
         self.assertIn("GITHUB_REPOSITORY", self.source)
@@ -34,7 +31,7 @@ class ReleaseContractTests(unittest.TestCase):
             self.source,
         )
         verification = self.source.index("Verify checked-out main SHA before executing repository code")
-        validation = self.source.index("Enforce external reviewed-promotion contract")
+        validation = self.source.index("Enforce Product CI source and trust contract")
         self.assertLess(verification, validation)
 
     def test_rootless_runner_admission_hook_is_source_controlled_and_fail_closed(self):
@@ -187,7 +184,8 @@ class ReleaseContractTests(unittest.TestCase):
         self.assertIn("${{ github.run_id }}", self.source)
         self.assertIn("${{ github.run_attempt }}", self.source)
         self.assertNotIn("SOURCE_BUILD_IMAGE=$CI_BUILD_TAG", self.source)
-        self.assertIn('--tag "$CI_VERIFIED_TAG" panel', self.source)
+        self.assertIn('--tag "$CI_VERIFIED_TAG" .', self.source)
+        self.assertIn("--file ops/coolify/Dockerfile", self.source)
         self.assertIn('name="$CI_CANARY_NAME"', self.source)
         self.assertNotIn("--tag product-ci:build", self.source)
         self.assertNotIn("--tag product-ci:validation", self.source)
@@ -195,7 +193,7 @@ class ReleaseContractTests(unittest.TestCase):
 
     def test_rootless_ci_disk_recovery_is_bounded_to_unused_build_cache(self):
         admission = self.source.index("Defense in depth - trusted main on ephemeral hosted runner")
-        release_gate = self.source.index("Enforce external reviewed-promotion contract")
+        release_gate = self.source.index("Enforce Product CI source and trust contract")
         recovery = self.source.index("Reclaim disposable hosted BuildKit cache")
         build = self.source.index("Build disposable validation toolchain")
         self.assertLess(admission, release_gate)

@@ -10,7 +10,7 @@ Nie umieszczaj tu ogólnych serwerów/integracji MCP do Ubuntu, Mautic, Emailens
 
 At Product main `43d00890f50aaee962d9c1ba027e90c1e077fe81` (2026-12-24), the host exposed
 four MCP tools. ZARI-774 adds a team overview and invitation actions, plus an optional
-Google integration status and Calendar/Tasks write tools when that integration is configured.
+Google integration status and Calendar event writes when that integration is configured.
 `list_sprawnosci` and `get_sprawnosc` read the catalog; `list_tasks` and `manage_task` remain
 limited to the authenticated caller's `public.personal_tasks`. The host forwards the caller's
 verified Supabase bearer token to PostgREST, where RLS applies. See
@@ -24,7 +24,7 @@ user-owned connection. They are not team assignment. The established tools do no
 team-owned tasks or an activity-task relation. Its read-only `sprawnosci`
 catalog is not a team activity/task relation. Product Web localStorage task/activity drafts
 are a separate client-side feature.
-Optional Google Tasks writes are a separate external integration, not team assignment.
+Optional Google Calendar event writes are external-provider actions, not team assignment.
 
 ZARI-794 adds a **source-level, TEST-only POC** with `create_team_activity`,
 `get_team_activity`, `create_team_task`, `list_team_tasks`, `get_team_task` and

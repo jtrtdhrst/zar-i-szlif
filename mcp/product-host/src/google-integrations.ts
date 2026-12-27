@@ -1,8 +1,8 @@
-// Optional per-user Google Calendar/Tasks integration.
+// Optional per-user Google Calendar integration.
 //
 // Consent is separate from Product sign-in: the browser starts it only through
 // the integration API, with the least scopes that can create a dedicated
-// "Żar i Szlif" calendar/list and insert entries. Google tokens are encrypted
+// "Żar i Szlif" calendar and insert entries. Google tokens are encrypted
 // (AES-256-GCM) before they reach PostgREST, and every store call carries the
 // caller's Supabase token so RLS enforces owner_id = auth.uid(). Raw tokens,
 // authorization codes and client secrets are never logged or returned.
@@ -16,15 +16,12 @@ export const GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token";
 export const GOOGLE_REVOKE_URL = "https://oauth2.googleapis.com/revoke";
 export const GOOGLE_USERINFO_URL = "https://openidconnect.googleapis.com/v1/userinfo";
 export const GOOGLE_CALENDAR_API = "https://www.googleapis.com/calendar/v3";
-export const GOOGLE_TASKS_API = "https://tasks.googleapis.com/tasks/v1";
 export const GOOGLE_CALENDAR_SUMMARY = "Żar i Szlif";
-export const GOOGLE_TASK_LIST_TITLE = "Żar i Szlif";
 export const DEFAULT_TIME_ZONE = "Europe/Warsaw";
 export const GOOGLE_SCOPES = [
   "openid",
   "email",
   "https://www.googleapis.com/auth/calendar.app.created",
-  "https://www.googleapis.com/auth/tasks",
 ] as const;
 export const GOOGLE_REQUIRED_SCOPES = GOOGLE_SCOPES;
 // Google's token response expands shorthand scopes to canonical userinfo URIs.
@@ -35,7 +32,7 @@ const GOOGLE_SCOPE_ALIASES: Readonly<Record<string, string>> = {
   "https://www.googleapis.com/auth/userinfo.profile": "profile",
 };
 
-export type GoogleWriteKind = "calendar_event" | "task";
+export type GoogleWriteKind = "calendar_event";
 export type GoogleIntegrationStatus = "connected" | "needs_reconnect";
 
 export interface GoogleIntegrationRow {
@@ -47,7 +44,6 @@ export interface GoogleIntegrationRow {
   status: GoogleIntegrationStatus;
   time_zone: string;
   calendar_id: string | null;
-  tasklist_id: string | null;
   connected_at: string;
   updated_at: string;
 }
@@ -77,7 +73,6 @@ export interface GoogleIntegrationStatusDto {
   googleEmail: string | null;
   timeZone: string | null;
   calendarReady: boolean;
-  taskListReady: boolean;
 }
 
 export interface GoogleCalendarEvent {
@@ -91,17 +86,6 @@ export interface GoogleCalendarEvent {
   timeZone: string;
   htmlLink: string | null;
   status: string;
-}
-
-export interface GoogleTask {
-  provider: "google_tasks";
-  id: string;
-  title: string;
-  notes: string | null;
-  due: string | null;
-  status: string;
-  selfLink: string | null;
-  updated: string | null;
 }
 
 export class GoogleNotConnectedError extends Error {
@@ -257,43 +241,6 @@ export function normalizeCalendarEventInput(input: CalendarEventInput): Normaliz
   };
 }
 
-export interface GoogleTaskInput {
-  title: string;
-  notes?: string | null;
-  due?: string | null;
-  idempotencyKey: string;
-}
-
-export interface NormalizedGoogleTaskInput {
-  title: string;
-  notes: string | null;
-  due: string | null;
-  idempotencyKey: string;
-}
-
-export function normalizeGoogleTaskInput(input: GoogleTaskInput): NormalizedGoogleTaskInput {
-  const title = typeof input.title === "string" ? input.title.trim() : "";
-  if (title.length < 1 || title.length > 200) {
-    throw new InvalidArgumentError("title must be 1-200 characters");
-  }
-  const notes = input.notes ?? null;
-  if (notes !== null && (typeof notes !== "string" || notes.length > 4000)) {
-    throw new InvalidArgumentError("notes must be a string of at most 4000 characters");
-  }
-  let due: string | null = null;
-  if (input.due !== undefined && input.due !== null) {
-    if (
-      typeof input.due !== "string" ||
-      !RFC3339.test(input.due) ||
-      Number.isNaN(Date.parse(input.due))
-    ) {
-      throw new InvalidArgumentError("due must be an ISO 8601 date-time with an offset");
-    }
-    due = new Date(input.due).toISOString();
-  }
-  return { title, notes, due, idempotencyKey: normalizeIdempotencyKey(input.idempotencyKey) };
-}
-
 // ---- encryption -----------------------------------------------------------
 
 const ENVELOPE_VERSION = "v1";
@@ -383,7 +330,6 @@ const INTEGRATION_COLUMNS = [
   "status",
   "time_zone",
   "calendar_id",
-  "tasklist_id",
   "connected_at",
   "updated_at",
 ].join(",");
@@ -409,7 +355,6 @@ export interface GoogleIntegrationRepository {
     status: GoogleIntegrationStatus;
     timeZone: string;
     calendarId: string | null;
-    tasklistId: string | null;
   }): Promise<GoogleIntegrationRow>;
   update(accessToken: string, patch: Record<string, unknown>): Promise<GoogleIntegrationRow>;
   delete(accessToken: string): Promise<void>;
@@ -455,7 +400,6 @@ function mapIntegrationRow(row: unknown): GoogleIntegrationRow {
     status: status === "needs_reconnect" ? "needs_reconnect" : "connected",
     time_zone: text("time_zone"),
     calendar_id: nullableText("calendar_id"),
-    tasklist_id: nullableText("tasklist_id"),
     connected_at: text("connected_at"),
     updated_at: text("updated_at"),
   };
@@ -472,9 +416,12 @@ function mapWriteRow(row: unknown): GoogleWriteRow {
     return value;
   };
   const kind = text("kind");
+  if (kind !== "calendar_event") {
+    throw new PostgrestError(0, `unexpected google write kind ${kind}`);
+  }
   const state = text("state");
   return {
-    kind: kind === "task" ? "task" : "calendar_event",
+    kind,
     idempotency_key: text("idempotency_key"),
     request_hash: text("request_hash"),
     state: state === "completed" ? "completed" : "pending",
@@ -579,7 +526,6 @@ export function createGoogleIntegrationRepository(deps: GoogleRepositoryDeps): G
             status: input.status,
             time_zone: input.timeZone,
             calendar_id: input.calendarId,
-            tasklist_id: input.tasklistId,
           },
         },
       );
@@ -682,10 +628,6 @@ export interface GoogleIntegrationService {
     event: GoogleCalendarEvent;
     replayed: boolean;
   }>;
-  createTask(accessToken: string, ownerId: string, input: GoogleTaskInput): Promise<{
-    task: GoogleTask;
-    replayed: boolean;
-  }>;
 }
 
 export const GOOGLE_OAUTH_STATE_TTL_MS = 10 * 60 * 1000;
@@ -740,25 +682,6 @@ function mapGoogleEvent(body: Record<string, unknown>, fallbackTimeZone: string)
     timeZone: text(start.timeZone, fallbackTimeZone) ?? fallbackTimeZone,
     htmlLink: text(body.htmlLink, null),
     status: text(body.status, "confirmed") ?? "confirmed",
-  };
-}
-
-function mapGoogleTask(body: Record<string, unknown>): GoogleTask {
-  const id = body.id;
-  if (typeof id !== "string" || id === "") {
-    throw new GoogleUpstreamError(502, false, "Google Tasks returned no task id");
-  }
-  const text = (value: unknown, fallback: string | null): string | null =>
-    typeof value === "string" ? value : fallback;
-  return {
-    provider: "google_tasks",
-    id,
-    title: text(body.title, "") ?? "",
-    notes: text(body.notes, null),
-    due: text(body.due, null),
-    status: text(body.status, "needsAction") ?? "needsAction",
-    selfLink: text(body.selfLink, null),
-    updated: text(body.updated, null),
   };
 }
 
@@ -1016,39 +939,6 @@ export function createGoogleIntegrationService(deps: GoogleIntegrationServiceDep
     await updateRow(conn, { calendar_id: id });
   }
 
-  async function ensureTaskList(conn: Connection): Promise<void> {
-    const stored = conn.row.tasklist_id;
-    if (stored) {
-      const check = await withRetry(conn, `${GOOGLE_TASKS_API}/users/@me/lists/${encodeURIComponent(stored)}`);
-      if (check.status === 200) return;
-      if (check.status !== 404) throw apiFailure(check);
-    }
-    const listed = await withRetry(conn, `${GOOGLE_TASKS_API}/users/@me/lists?maxResults=100`);
-    if (listed.status !== 200) throw apiFailure(listed);
-    const items = Array.isArray(listed.body?.items) ? listed.body.items : [];
-    for (const item of items) {
-      if (
-        item &&
-        typeof item === "object" &&
-        (item as Record<string, unknown>).title === GOOGLE_TASK_LIST_TITLE &&
-        typeof (item as Record<string, unknown>).id === "string"
-      ) {
-        await updateRow(conn, { tasklist_id: (item as Record<string, unknown>).id as string });
-        return;
-      }
-    }
-    const created = await withRetry(conn, `${GOOGLE_TASKS_API}/users/@me/lists`, {
-      method: "POST",
-      body: { title: GOOGLE_TASK_LIST_TITLE },
-    });
-    if (created.status !== 200 && created.status !== 201) throw apiFailure(created);
-    const id = created.body?.id;
-    if (typeof id !== "string" || id === "") {
-      throw new GoogleUpstreamError(502, false, "Google Tasks returned no list id");
-    }
-    await updateRow(conn, { tasklist_id: id });
-  }
-
   function mapStatus(row: GoogleIntegrationRow | null): GoogleIntegrationStatusDto {
     if (!row) {
       return {
@@ -1058,20 +948,17 @@ export function createGoogleIntegrationService(deps: GoogleIntegrationServiceDep
         googleEmail: null,
         timeZone: null,
         calendarReady: false,
-        taskListReady: false,
       };
     }
     const connected = row.status === "connected";
     const calendarReady = Boolean(row.calendar_id);
-    const taskListReady = Boolean(row.tasklist_id);
     return {
       configured: true,
       connected,
-      status: !connected ? "needs_reconnect" : calendarReady && taskListReady ? "connected" : "action_needed",
+      status: !connected ? "needs_reconnect" : calendarReady ? "connected" : "action_needed",
       googleEmail: row.google_email,
       timeZone: row.time_zone,
       calendarReady,
-      taskListReady,
     };
   }
 
@@ -1298,12 +1185,10 @@ export function createGoogleIntegrationService(deps: GoogleIntegrationServiceDep
         status: "connected",
         timeZone,
         calendarId: sameAccount ? existing?.calendar_id ?? null : null,
-        tasklistId: sameAccount ? existing?.tasklist_id ?? null : null,
       });
       const conn: Connection = { accessToken, ownerId, row, bundle };
       try {
         await ensureCalendar(conn);
-        await ensureTaskList(conn);
       } catch (error) {
         if (error instanceof GooglePermissionError || error instanceof GoogleConsentError) {
           try {
@@ -1381,46 +1266,6 @@ export function createGoogleIntegrationService(deps: GoogleIntegrationServiceDep
         return { event, replayed: false };
       } catch (error) {
         await cleanupPending(accessToken, "calendar_event", key);
-        throw error;
-      }
-    },
-
-    async createTask(accessToken, ownerId, input) {
-      const normalized = normalizeGoogleTaskInput(input);
-      const conn = await createConnected(accessToken, ownerId);
-      const hash = requestHash({
-        title: normalized.title,
-        notes: normalized.notes,
-        due: normalized.due,
-      });
-      const key = normalized.idempotencyKey;
-      const cached = await cachedWrite(accessToken, "task", key, hash);
-      if (cached?.result) {
-        return { task: cached.result as GoogleTask, replayed: true };
-      }
-      await ensureTaskList(conn);
-      const request: Record<string, unknown> = { title: normalized.title };
-      if (normalized.notes !== null) request.notes = normalized.notes;
-      if (normalized.due !== null) request.due = normalized.due;
-      try {
-        if (await beginWrite(accessToken, "task", key, hash)) {
-          const replayed = await cachedWrite(accessToken, "task", key, hash);
-          return { task: replayed!.result as GoogleTask, replayed: true };
-        }
-        // shortcut: Google Tasks has no client-supplied id, so a retry after an
-        // ambiguous provider 5xx can create a duplicate; the local mapping
-        // guarantees idempotence once the first response is known.
-        const result = await withRetry(
-          conn,
-          `${GOOGLE_TASKS_API}/lists/${encodeURIComponent(conn.row.tasklist_id ?? "")}/tasks`,
-          { method: "POST", body: request },
-        );
-        if (result.status !== 200 && result.status !== 201) throw apiFailure(result);
-        const task = mapGoogleTask(result.body ?? {});
-        await repository.completeWrite(accessToken, "task", key, task.id, task);
-        return { task, replayed: false };
-      } catch (error) {
-        await cleanupPending(accessToken, "task", key);
         throw error;
       }
     },

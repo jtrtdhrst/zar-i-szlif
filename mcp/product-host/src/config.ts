@@ -23,7 +23,7 @@ export type LogLevel = "debug" | "info" | "warn" | "error";
 export type PublicSupabaseOriginSource = "explicit" | "fallback";
 
 /**
- * Dedicated OAuth client for the optional Google Calendar/Tasks integration.
+ * Dedicated OAuth client for the optional Google Calendar integration.
  * Deliberately separate from Supabase sign-in and from the legacy MCP worker's
  * `GOOGLE_CLIENT_*` secrets: signing in never requests these scopes and this
  * client is only used after the user starts the integration from Product Web.
@@ -101,7 +101,7 @@ export interface Config {
    */
   sourceCommit: string | null;
   /**
-   * Optional per-user Google Calendar/Tasks integration. Absent when none of
+   * Optional per-user Google Calendar integration. Absent when none of
    * its environment variables are set; partial or malformed configuration
    * refuses to start instead of exposing a broken OAuth flow.
    */

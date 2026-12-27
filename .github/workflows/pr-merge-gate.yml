@@ -98,7 +98,14 @@ jobs:
           # --no-renames keeps both sides of a move, so a file renamed out of a
           # selected root still selects that root (deletes are always listed).
           changed="$(git diff --name-only --no-renames HEAD^1 HEAD)"
-          if printf '%s\n' "$changed" | grep -Eq '^(app/|registry/|content/|ops/coolify/|scripts/|tests/|product/|www/|package.json$|package-lock.json$|.dockerignore$|.github/workflows/product-ci.yml$|.github/workflows/pr-merge-gate.yml$)'; then
+          web_selector='^(panel/|app/|registry/|content/|ops/coolify/|scripts/|tests/|product/|www/|package.json$|package-lock.json$|.dockerignore$|.github/workflows/product-ci.yml$|.github/workflows/pr-merge-gate.yml$)'
+          for path in panel/src/index.js .github/workflows/product-ci.yml; do
+            printf '%s\n' "$path" | grep -Eq "$web_selector" || { echo "FAIL: Web source omitted: $path" >&2; exit 1; }
+          done
+          for path in docs/README.md mcp/product-host/src/index.ts; do
+            if printf '%s\n' "$path" | grep -Eq "$web_selector"; then echo "FAIL: unrelated path triggers Web source build: $path" >&2; exit 1; fi
+          done
+          if printf '%s\n' "$changed" | grep -Eq "$web_selector"; then
             echo "Product source changed: verify the complete codebase in an isolated container"
             toolchain="premerge-product-validation:$GITHUB_SHA"
             volume="premerge-product-validation-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"

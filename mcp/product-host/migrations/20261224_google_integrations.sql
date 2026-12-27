@@ -1,4 +1,6 @@
--- Żar i Szlif — optional per-user Google Calendar/Tasks integration (ZARI-772).
+-- Historical schema for the optional per-user Google Calendar integration.
+-- Legacy task-list and write-kind fields remain for data preservation; current
+-- application code does not use them.
 --
 -- Additive and forward-only:
 --   * public.google_integrations        one encrypted OAuth connection per user

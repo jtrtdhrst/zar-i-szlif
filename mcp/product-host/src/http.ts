@@ -433,7 +433,6 @@ export function createApp(deps: AppDeps): Server {
             googleEmail: null,
             timeZone: null,
             calendarReady: false,
-            taskListReady: false,
           });
           return;
         }
@@ -474,17 +473,6 @@ export function createApp(deps: AppDeps): Server {
           start: readString(record, "start") ?? "",
           end: readString(record, "end") ?? "",
           timeZone: readString(record, "timeZone"),
-          idempotencyKey: readString(record, "idempotencyKey") ?? "",
-        });
-        sendJson(res, 201, result);
-        return;
-      }
-      if (pathname === `${GOOGLE_INTEGRATION_PREFIX}/tasks` && req.method === "POST") {
-        const record = asRecord(await readJsonBody(req));
-        const result = await googleIntegration.createTask(accessToken, actor.sub, {
-          title: readString(record, "title") ?? "",
-          notes: readNullableString(record, "notes"),
-          due: readNullableString(record, "due"),
           idempotencyKey: readString(record, "idempotencyKey") ?? "",
         });
         sendJson(res, 201, result);
