@@ -74,29 +74,20 @@ function createGoogleFixture() {
   const writes = new Map<string, Record<string, unknown>>();
   const calendars = new Map<string, Record<string, unknown>>();
   const events = new Map<string, Record<string, unknown>>();
-  const taskLists = new Map<string, Record<string, unknown>>();
-  const tasks = new Map<string, Record<string, unknown>>();
   const tokenCalls: Array<{ grant: string; body: URLSearchParams }> = [];
   const revokedTokens: string[] = [];
   const createdEventBodies: Array<Record<string, unknown>> = [];
-  const createdTaskBodies: Array<Record<string, unknown>> = [];
   const googleCalls: Array<{ url: string; method: string; body: unknown }> = [];
   let calendarCounter = 0;
-  let listCounter = 0;
   let eventCounter = 0;
-  let taskCounter = 0;
   let refreshCounter = 0;
   let calendarsCreated = 0;
-  let taskListsCreated = 0;
   let calendarEventsCreated = 0;
-  let tasksCreated = 0;
   let tokenValidGrant = true;
   let invalidGrant = false;
   let failRevokeStatus = 0;
   let eventFailures: number[] = [];
-  let taskFailures: number[] = [];
   let eventAttempts = 0;
-  let taskAttempts = 0;
 
   const fetchImpl = (async (input: string | URL | Request, init: RequestInit = {}): Promise<Response> => {
     const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url);
@@ -281,58 +272,6 @@ function createGoogleFixture() {
       return jsonResponse(404, { error: { code: 404, message: "not found" } });
     }
 
-    if (url.hostname === "tasks.googleapis.com" && url.pathname.startsWith("/tasks/v1/")) {
-      googleCalls.push({ url: url.href, method, body: init.body ? bodyObject(init) : null });
-      const auth = headerMap(init).authorization ?? "";
-      if (!auth.startsWith("Bearer google-access-")) return jsonResponse(401, { error: { code: 401, message: "unauthorized" } });
-      const parts = url.pathname.split("/").filter(Boolean).map(decodeURIComponent);
-      // tasks, v1, users, @me, lists, [listId], tasks
-      if (parts[2] === "users" && parts[3] === "@me" && parts[4] === "lists") {
-        if (parts.length === 5 && method === "GET") {
-          return jsonResponse(200, { items: [...taskLists.values()] });
-        }
-        if (parts.length === 5 && method === "POST") {
-          listCounter += 1;
-          taskListsCreated += 1;
-          const id = `tasklist-${listCounter}`;
-          const body = bodyObject(init);
-          const list = { id, title: body.title };
-          taskLists.set(id, list);
-          return jsonResponse(200, list);
-        }
-        const listId = parts[5];
-        if (listId && !taskLists.has(listId)) {
-          return jsonResponse(404, { error: { code: 404, message: "not found" } });
-        }
-        if (parts.length === 6 && method === "GET") return jsonResponse(200, taskLists.get(listId!)!);
-      }
-      if (parts[2] === "lists" && parts[4] === "tasks" && method === "POST") {
-        const listId = parts[3];
-        if (!listId || !taskLists.has(listId)) return jsonResponse(404, { error: { code: 404, message: "not found" } });
-        taskAttempts += 1;
-        const failure = taskFailures.shift();
-        if (failure !== undefined) {
-          return jsonResponse(failure, { error: { code: failure, message: "injected failure" } });
-        }
-        const body = bodyObject(init);
-        tasksCreated += 1;
-        createdTaskBodies.push(body);
-        taskCounter += 1;
-        const task = {
-          id: `task-${taskCounter}`,
-          title: body.title,
-          notes: body.notes,
-          due: body.due,
-          status: "needsAction",
-          selfLink: `https://www.googleapis.com/tasks/v1/lists/${listId}/tasks/task-${taskCounter}`,
-          updated: "2026-12-24T12:00:00.000Z",
-        };
-        tasks.set(task.id, task);
-        return jsonResponse(200, task);
-      }
-      return jsonResponse(404, { error: { code: 404, message: "not found" } });
-    }
-
     return jsonResponse(404, { error: "unexpected fixture URL" });
   }) as typeof fetch;
 
@@ -343,20 +282,15 @@ function createGoogleFixture() {
     tokenCalls,
     revokedTokens,
     createdEventBodies,
-    createdTaskBodies,
     googleCalls,
     get calendarsCreated() { return calendarsCreated; },
-    get taskListsCreated() { return taskListsCreated; },
     get calendarEventsCreated() { return calendarEventsCreated; },
-    get tasksCreated() { return tasksCreated; },
     get eventAttempts() { return eventAttempts; },
-    get taskAttempts() { return taskAttempts; },
     get refreshCalls() { return refreshCounter; },
     set tokenValidGrant(value: boolean) { tokenValidGrant = value; },
     set invalidGrant(value: boolean) { invalidGrant = value; },
     set failRevokeStatus(value: number) { failRevokeStatus = value; },
     set eventFailures(values: number[]) { eventFailures = values; },
-    set taskFailures(values: number[]) { taskFailures = values; },
   };
 }
 
@@ -410,7 +344,7 @@ test("Google OAuth start uses least scopes, PKCE, offline access and an opaque s
   assert.equal(started.authorizationUrl.includes(TOKEN_KEY_B64), false);
 });
 
-test("completeConnect stores encrypted tokens, creates one calendar and task list, and reuses both on reconnect", async () => {
+test("completeConnect stores encrypted tokens, creates one calendar, and reuses it on reconnect", async () => {
   const fixture = createGoogleFixture();
   const service = createService(fixture);
   const started = await service.startConnect(OWNER_A, { timeZone: "Europe/Warsaw" });
@@ -420,18 +354,15 @@ test("completeConnect stores encrypted tokens, creates one calendar and task lis
   assert.equal(status.status, "connected");
   assert.equal(status.googleEmail, "scout@example.com");
   assert.equal(status.calendarReady, true);
-  assert.equal(status.taskListReady, true);
   assert.equal(fixture.calendarsCreated, 1);
-  assert.equal(fixture.taskListsCreated, 1);
 
   const row = fixture.integrations.get("owner-a")!;
   assert.equal(row.status, "connected");
   assert.equal(row.calendar_id, "calendar-1");
-  assert.equal(row.tasklist_id, "tasklist-1");
   assert.equal(row.google_sub, "google-sub-a");
   assert.equal(String(row.scopes).includes("email"), true);
   assert.equal(String(row.scopes).includes("https://www.googleapis.com/auth/calendar.app.created"), true);
-  assert.equal(String(row.scopes).includes("https://www.googleapis.com/auth/tasks"), true);
+  assert.equal(String(row.scopes).includes("https://www.googleapis.com/auth/tasks"), false);
   const ciphertext = String(row.token_ciphertext);
   assert.equal(ciphertext.includes("google-access-1"), false);
   assert.equal(ciphertext.includes("google-refresh-1"), false);
@@ -442,17 +373,14 @@ test("completeConnect stores encrypted tokens, creates one calendar and task lis
   assert.equal(tokenCall.grant, "authorization_code");
   assert.equal(tokenCall.body.get("code_verifier")?.length, 43);
   assert.equal(fixture.createdEventBodies.length, 0);
-  assert.equal(fixture.createdTaskBodies.length, 0);
 
-  // Reconnect: the stored calendar/list ids are checked and reused, so no
-  // duplicate calendar or task list is created.
+  // Reconnect: the stored calendar id is checked and reused, so no duplicate
+  // calendar is created.
   const second = await service.startConnect(OWNER_A, { timeZone: "Europe/Warsaw" });
   const secondState = new URL(second.authorizationUrl).searchParams.get("state") ?? "";
   await service.completeConnect(TOKEN_A, OWNER_A, { code: "auth-code-ok", state: secondState });
   assert.equal(fixture.calendarsCreated, 1);
-  assert.equal(fixture.taskListsCreated, 1);
   assert.equal(fixture.integrations.get("owner-a")?.calendar_id, "calendar-1");
-  assert.equal(fixture.integrations.get("owner-a")?.tasklist_id, "tasklist-1");
 });
 
 test("completeConnect rejects a state bound to another user, tampering and expiry before token exchange", async () => {
@@ -480,10 +408,10 @@ test("completeConnect rejects a state bound to another user, tampering and expir
   assert.equal(fixture.integrations.size, 0);
 });
 
-test("Google consent without the required Calendar/Tasks scopes is refused", async () => {
+test("Google consent without the required Calendar scopes is refused", async () => {
   const fixture = createGoogleFixture();
   // A minimal response with only identity scopes: the service must reject it
-  // instead of storing a connection that cannot create events or tasks.
+  // instead of storing a connection that cannot create events.
   const originalFetch = fixture.fetchImpl;
   fixture.fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
     const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url);
@@ -571,54 +499,20 @@ test("createCalendarEvent is retried safely, idempotent per key and rejects payl
   assert.equal(fixture.calendarEventsCreated, 1);
 });
 
-test("createTask is idempotent per key, normalizes due to UTC and retries 429", async () => {
-  const fixture = createGoogleFixture();
-  const sleeps: number[] = [];
-  const service = await connect(fixture, createService(fixture, { sleep: async (ms) => { sleeps.push(ms); }, retryBaseMs: 5 }));
-  const input = {
-    title: "Zabierz latarkę",
-    notes: "Sprawdź baterie",
-    due: "2026-12-27T18:00:00+01:00",
-    idempotencyKey: "task-key-0001",
-  };
-  fixture.taskFailures = [429];
-  const first = await service.createTask(TOKEN_A, OWNER_A, input);
-  assert.equal(first.replayed, false);
-  assert.equal(first.task.id, "task-1");
-  assert.equal(fixture.taskAttempts, 2);
-  assert.deepEqual(sleeps, [5]);
-  assert.equal(fixture.tasksCreated, 1);
-  assert.equal(fixture.createdTaskBodies[0]?.due, "2026-12-27T17:00:00.000Z");
-  assert.equal(fixture.createdTaskBodies[0]?.title, input.title);
-  assert.equal(fixture.createdTaskBodies[0]?.notes, input.notes);
-
-  const replay = await service.createTask(TOKEN_A, OWNER_A, input);
-  assert.equal(replay.replayed, true);
-  assert.equal(replay.task.id, first.task.id);
-  assert.equal(fixture.taskAttempts, 2);
-  assert.equal(fixture.tasksCreated, 1);
-
-  await assert.rejects(
-    service.createTask(TOKEN_A, OWNER_A, { ...input, notes: "changed" }),
-    (error: unknown) => error instanceof GoogleIdempotencyConflictError,
-  );
-  await assert.rejects(
-    service.createTask(TOKEN_A, OWNER_A, { ...input, due: "tomorrow", idempotencyKey: "task-key-0002" }),
-    (error: unknown) => error instanceof InvalidArgumentError,
-  );
-});
-
 test("expired access token refreshes once; invalid_grant marks reconnect-required", async () => {
   const fixture = createGoogleFixture();
   let clock = FIXED_NOW;
   const service = await connect(fixture, createService(fixture, { now: () => clock }));
   const beforeCiphertext = String(fixture.integrations.get("owner-a")?.token_ciphertext);
   clock += 3_600_001;
-  const created = await service.createTask(TOKEN_A, OWNER_A, {
+  const created = await service.createCalendarEvent(TOKEN_A, OWNER_A, {
     title: "Po odświeżeniu",
-    idempotencyKey: "task-refresh-1",
+    start: "2026-12-27T16:00:00+01:00",
+    end: "2026-12-27T18:00:00+01:00",
+    timeZone: "Europe/Warsaw",
+    idempotencyKey: "event-refresh-1",
   });
-  assert.equal(created.task.title, "Po odświeżeniu");
+  assert.equal(created.event.title, "Po odświeżeniu");
   assert.equal(fixture.refreshCalls, 1);
   const afterCiphertext = String(fixture.integrations.get("owner-a")?.token_ciphertext);
   assert.notEqual(afterCiphertext, beforeCiphertext);
@@ -627,7 +521,13 @@ test("expired access token refreshes once; invalid_grant marks reconnect-require
   clock += 3_600_001;
   fixture.invalidGrant = true;
   await assert.rejects(
-    service.createTask(TOKEN_A, OWNER_A, { title: "Wymaga ponownego połączenia", idempotencyKey: "task-refresh-2" }),
+    service.createCalendarEvent(TOKEN_A, OWNER_A, {
+      title: "Wymaga ponownego połączenia",
+      start: "2026-12-27T16:00:00+01:00",
+      end: "2026-12-27T18:00:00+01:00",
+      timeZone: "Europe/Warsaw",
+      idempotencyKey: "event-refresh-2",
+    }),
     (error: unknown) => error instanceof GoogleReconnectRequiredError,
   );
   assert.equal(fixture.integrations.get("owner-a")?.status, "needs_reconnect");

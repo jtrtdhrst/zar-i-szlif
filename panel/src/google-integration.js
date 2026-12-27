@@ -1,6 +1,6 @@
 import { readProductSession } from "../public/auth/session.js";
 
-// Optional per-user Google Calendar/Tasks integration in Product Web.
+// Optional per-user Google Calendar integration in Product Web.
 // The browser uses the existing Supabase session only; Google tokens never
 // reach this module, localStorage or rendered HTML. OAuth is incremental and
 // starts only when the user explicitly presses "Połącz z Google".
@@ -99,7 +99,7 @@ export function mapGoogleApiError(status, payload) {
     return new GoogleIntegrationApiError("Ten klucz ponowienia został już użyty dla innych danych.", { status, code });
   }
   if (code === "google_permission_denied") {
-    return new GoogleIntegrationApiError("Google odmówił dostępu do utworzonego kalendarza lub listy zadań. Połącz ponownie.", {
+    return new GoogleIntegrationApiError("Google odmówił dostępu do utworzonego kalendarza. Połącz ponownie.", {
       status,
       code,
     });
@@ -137,7 +137,6 @@ function normalizeStatus(payload) {
     googleEmail: payload.googleEmail == null ? null : String(payload.googleEmail),
     timeZone: payload.timeZone == null ? null : String(payload.timeZone),
     calendarReady: Boolean(payload.calendarReady),
-    taskListReady: Boolean(payload.taskListReady),
   };
 }
 
@@ -220,22 +219,12 @@ export function createGoogleIntegrationClient(options = {}) {
         googleEmail: null,
         timeZone: null,
         calendarReady: false,
-        taskListReady: false,
       });
     },
     async createEvent(input) {
       const payload = await request("POST", "/calendar/events", input);
       if (!payload?.event?.id) {
         throw new GoogleIntegrationApiError("Usługa Google zwróciła nieprawidłowe zdarzenie.", {
-          code: "invalid_response",
-        });
-      }
-      return payload;
-    },
-    async createTask(input) {
-      const payload = await request("POST", "/tasks", input);
-      if (!payload?.task?.id) {
-        throw new GoogleIntegrationApiError("Usługa Google zwróciła nieprawidłowe zadanie.", {
           code: "invalid_response",
         });
       }
@@ -262,16 +251,6 @@ export function buildCalendarEventPayload(fields, idempotencyKey, timeZone = bro
   };
 }
 
-export function buildGoogleTaskPayload(fields, idempotencyKey) {
-  const due = String(fields?.due ?? "").trim();
-  return {
-    title: String(fields?.title ?? "").trim(),
-    notes: String(fields?.notes ?? "").trim() || null,
-    due: due ? toIsoDateTime(due) : null,
-    idempotencyKey,
-  };
-}
-
 const googlePanelState = {
   sessionKey: "",
   loaded: false,
@@ -280,11 +259,8 @@ const googlePanelState = {
   error: "",
   message: "",
   event: { title: "", start: "", end: "", location: "", description: "" },
-  task: { title: "", due: "", notes: "" },
   eventKey: "",
   eventSignature: "",
-  taskKey: "",
-  taskSignature: "",
 };
 
 let activeGooglePanel = null;
@@ -305,8 +281,6 @@ function resetGooglePanelForSession() {
   googlePanelState.message = "";
   googlePanelState.eventKey = "";
   googlePanelState.eventSignature = "";
-  googlePanelState.taskKey = "";
-  googlePanelState.taskSignature = "";
 }
 
 function statusLabel(status) {
@@ -349,35 +323,26 @@ function renderGooglePanel() {
         <button type="submit" class="pt-button"${disabled}>${googlePanelState.eventKey ? "Ponów zapis zdarzenia" : "Dodaj do Google Calendar"}</button>
       </form>`
     : "";
-  const taskForm = connected
-    ? `<form class="gi-form" data-gi-form="task">
-        <h3>Nowe zadanie w Google Tasks</h3>
-        <label><span>Tytuł</span><input data-gi-field="task.title" value="${escapeGoogleHtml(googlePanelState.task.title)}" maxlength="200" required${disabled}/></label>
-        <label><span>Termin (opcjonalnie)</span><input type="datetime-local" data-gi-field="task.due" value="${escapeGoogleHtml(googlePanelState.task.due)}"${disabled}/></label>
-        <label><span>Notatki (opcjonalnie)</span><textarea data-gi-field="task.notes" maxlength="4000"${disabled}>${escapeGoogleHtml(googlePanelState.task.notes)}</textarea></label>
-        <button type="submit" class="pt-button"${disabled}>${googlePanelState.taskKey ? "Ponów zapis zadania" : "Dodaj do Google Tasks"}</button>
-      </form>`
-    : "";
 
   let body = "";
   if (!sessionOk) {
-    body = `<p class="pt-session is-off">Zaloguj się, aby opcjonalnie połączyć Google Calendar i Google Tasks. <a href="${GOOGLE_INTEGRATION_LOGIN_PATH}">Zaloguj się</a></p>`;
+    body = `<p class="pt-session is-off">Zaloguj się, aby opcjonalnie połączyć Google Calendar. <a href="${GOOGLE_INTEGRATION_LOGIN_PATH}">Zaloguj się</a></p>`;
   } else if (unavailable) {
-    body = `<p class="pt-session is-off">${googlePanelState.busy || !googlePanelState.loaded ? "Sprawdzam integrację Google…" : "Integracja Google Calendar i Google Tasks nie jest skonfigurowana."}</p>`;
+    body = `<p class="pt-session is-off">${googlePanelState.busy || !googlePanelState.loaded ? "Sprawdzam integrację Google…" : "Integracja Google Calendar nie jest skonfigurowana."}</p>`;
   } else if (!status) {
     body = `<p class="pt-session">Sprawdzam status integracji Google…</p>`;
   } else {
     body = `<p class="pt-session ${connected ? "is-ok" : "is-off"}">${escapeGoogleHtml(statusLabel(status))}${status.googleEmail ? ` · ${escapeGoogleHtml(status.googleEmail)}` : ""}${status.timeZone ? ` · ${escapeGoogleHtml(status.timeZone)}` : ""}</p>
-      ${connected ? "" : `<p class="gi-note">Połączenie jest opcjonalne. Poprosimy Google tylko o utworzenie osobnego kalendarza i listy zadań „Żar i Szlif” — bez dostępu do całego Kalendarza i bez wpływu na logowanie.</p>`}
+      ${connected ? "" : `<p class="gi-note">Połączenie jest opcjonalne. Poprosimy Google tylko o utworzenie osobnego kalendarza „Żar i Szlif” — bez dostępu do całego Kalendarza i bez wpływu na logowanie.</p>`}
       <div class="gi-actions">${connectButton}${disconnectButton}${refreshButton}</div>`;
   }
 
   const panel = `<section class="dashboard-card gi-card" aria-labelledby="google-integration-title">
-    <div class="todo-heading"><div><p class="dashboard-kicker">Integracje</p><h2 id="google-integration-title">Google Calendar i Tasks</h2></div></div>
+    <div class="todo-heading"><div><p class="dashboard-kicker">Integracje</p><h2 id="google-integration-title">Google Calendar</h2></div></div>
     ${googlePanelState.message ? `<p class="gi-success" role="status">${escapeGoogleHtml(googlePanelState.message)}</p>` : ""}
     ${googlePanelState.error ? `<div class="pt-error" role="alert"><span>${escapeGoogleHtml(googlePanelState.error)}</span><button type="button" class="pt-button secondary" data-gi-action="refresh"${disabled}>Odśwież</button></div>` : ""}
     ${body}
-    ${connected ? `<p class="gi-note">Zdarzenia trafiają do kalendarza „Żar i Szlif”, a zadania do listy „Żar i Szlif” na Twoim koncie Google. Odłączenie cofa dostęp i nie usuwa wpisów w Google.</p>${eventForm}${taskForm}` : ""}
+    ${connected ? `<p class="gi-note">Zdarzenia trafiają do kalendarza „Żar i Szlif” na Twoim koncie Google. Odłączenie cofa dostęp i nie usuwa wpisów w Google.</p>${eventForm}` : ""}
   </section>`;
   if (activeGooglePanel && activeGooglePanel.isConnected) activeGooglePanel.innerHTML = panel;
 }
@@ -432,8 +397,6 @@ async function disconnectGoogle() {
     googlePanelState.message = "Odłączono Google. Dostęp został cofnięty, a wpisy w Google pozostały na swoim miejscu.";
     googlePanelState.eventKey = "";
     googlePanelState.eventSignature = "";
-    googlePanelState.taskKey = "";
-    googlePanelState.taskSignature = "";
   } catch (error) {
     googlePanelState.error = error instanceof GoogleIntegrationApiError ? error.message : "Nie udało się odłączyć Google.";
   } finally {
@@ -466,36 +429,6 @@ async function submitEvent() {
       googlePanelState.error = error.message;
     } else {
       googlePanelState.error = error instanceof GoogleIntegrationApiError ? error.message : "Nie udało się dodać zdarzenia do Google Calendar.";
-    }
-  } finally {
-    googlePanelState.busy = false;
-    renderGooglePanel();
-  }
-}
-
-async function submitTask() {
-  const signature = JSON.stringify(googlePanelState.task);
-  if (!googlePanelState.taskKey || googlePanelState.taskSignature !== signature) {
-    googlePanelState.taskKey = createGoogleIdempotencyKey("google.task");
-    googlePanelState.taskSignature = signature;
-  }
-  const payload = buildGoogleTaskPayload(googlePanelState.task, googlePanelState.taskKey);
-  googlePanelState.busy = true;
-  googlePanelState.error = "";
-  googlePanelState.message = "";
-  renderGooglePanel();
-  try {
-    const result = await createGoogleIntegrationClient().createTask(payload);
-    googlePanelState.task = { title: "", due: "", notes: "" };
-    googlePanelState.taskKey = "";
-    googlePanelState.taskSignature = "";
-    googlePanelState.message = `Dodano zadanie „${result.task.title}” do Google Tasks.`;
-  } catch (error) {
-    if (error instanceof GoogleIntegrationApiError && error.code === "google_reconnect_required") {
-      googlePanelState.status = null;
-      googlePanelState.error = error.message;
-    } else {
-      googlePanelState.error = error instanceof GoogleIntegrationApiError ? error.message : "Nie udało się dodać zadania do Google Tasks.";
     }
   } finally {
     googlePanelState.busy = false;
@@ -538,7 +471,6 @@ const GoogleIntegrationPanel = typeof HTMLElement === "function" ? class extends
     event.preventDefault();
     if (googlePanelState.busy) return;
     if (form.dataset.giForm === "event") void submitEvent();
-    if (form.dataset.giForm === "task") void submitTask();
   };
 
   onInput = (event) => {

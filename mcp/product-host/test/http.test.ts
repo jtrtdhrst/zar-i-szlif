@@ -480,15 +480,10 @@ test("Google MCP tools are opt-in and bind writes to the verified Product user",
       googleEmail: "qa@example.test",
       timeZone: "Europe/Warsaw",
       calendarReady: true,
-      taskListReady: true,
     }),
     createCalendarEvent: async (_token: string, ownerId: string, input: unknown) => {
       calls.push({ method: "calendar", ownerId, input });
       return { event: { provider: "google_calendar", id: "event-1" }, replayed: false };
-    },
-    createTask: async (_token: string, ownerId: string, input: unknown) => {
-      calls.push({ method: "task", ownerId, input });
-      return { task: { provider: "google_tasks", id: "task-1" }, replayed: false };
     },
   } as unknown as GoogleIntegrationService;
 
@@ -499,7 +494,7 @@ test("Google MCP tools are opt-in and bind writes to the verified Product user",
       const list = await mcpPost(origin, { jsonrpc: "2.0", id: 20, method: "tools/list" }, token);
       const listJson = (await list.json()) as { result?: { tools?: Array<{ name: string }> } };
       assert.ok(listJson.result?.tools?.some((tool) => tool.name === "create_calendar_event"));
-      assert.ok(listJson.result?.tools?.some((tool) => tool.name === "create_google_task"));
+      assert.ok(!listJson.result?.tools?.some((tool) => tool.name === "create_google_task"));
 
       const event = await mcpPost(
         origin,
@@ -530,32 +525,6 @@ test("Google MCP tools are opt-in and bind writes to the verified Product user",
         end: "2027-01-01T11:00:00+01:00",
         timeZone: undefined,
         idempotencyKey: "synthetic-event-1",
-      });
-
-      const task = await mcpPost(
-        origin,
-        {
-          jsonrpc: "2.0",
-          id: 23,
-          method: "tools/call",
-          params: {
-            name: "create_google_task",
-            arguments: {
-              title: "Synthetic task",
-              idempotency_key: "synthetic-task-1",
-              owner_id: "attacker-selected-user",
-            },
-          },
-        },
-        token,
-      );
-      assert.equal(task.status, 200);
-      assert.equal(calls[1]?.ownerId, TEST_USER_ID);
-      assert.deepEqual(calls[1]?.input, {
-        title: "Synthetic task",
-        notes: undefined,
-        due: undefined,
-        idempotencyKey: "synthetic-task-1",
       });
     },
     {},

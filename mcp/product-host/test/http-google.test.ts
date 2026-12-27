@@ -58,7 +58,6 @@ function makeFakeService(overrides: Partial<GoogleIntegrationService> = {}): {
         googleEmail: "scout@example.com",
         timeZone: "Europe/Warsaw",
         calendarReady: true,
-        taskListReady: true,
       };
     },
     async startConnect(...args) {
@@ -74,7 +73,6 @@ function makeFakeService(overrides: Partial<GoogleIntegrationService> = {}): {
         googleEmail: "scout@example.com",
         timeZone: "Europe/Warsaw",
         calendarReady: true,
-        taskListReady: true,
       };
     },
     async disconnect(...args) {
@@ -95,22 +93,6 @@ function makeFakeService(overrides: Partial<GoogleIntegrationService> = {}): {
           timeZone: "Europe/Warsaw",
           htmlLink: null,
           status: "confirmed",
-        },
-        replayed: false,
-      };
-    },
-    async createTask(...args) {
-      calls.push({ name: "createTask", args });
-      return {
-        task: {
-          provider: "google_tasks",
-          id: "task-1",
-          title: "Zabierz latarkę",
-          notes: null,
-          due: null,
-          status: "needsAction",
-          selfLink: null,
-          updated: null,
         },
         replayed: false,
       };
@@ -180,7 +162,6 @@ test("Google integration routes require auth, expose CORS only to Product Web an
       googleEmail: null,
       timeZone: null,
       calendarReady: false,
-      taskListReady: false,
     });
 
     const connect = await fetch(`${origin}/api/integrations/google/connect`, {
@@ -191,7 +172,7 @@ test("Google integration routes require auth, expose CORS only to Product Web an
     assert.equal(connect.status, 503);
     assert.deepEqual(await connect.json(), { error: "google_integration_unavailable" });
 
-    const preflight = await fetch(`${origin}/api/integrations/google/tasks`, {
+    const preflight = await fetch(`${origin}/api/integrations/google/calendar/events`, {
       method: "OPTIONS",
       headers: {
         origin: "https://panel.zariszlif.pl",
@@ -255,19 +236,16 @@ test("Google integration HTTP routes call the owner-scoped service with the veri
     assert.equal(calls.at(-1)?.name, "createCalendarEvent");
     assert.equal((calls.at(-1)?.args as unknown[])[1], TEST_USER_ID);
 
-    const task = await fetch(`${origin}/api/integrations/google/tasks`, {
+    const removedTaskRoute = await fetch(`${origin}/api/integrations/google/tasks`, {
       method: "POST",
       headers: headers(),
       body: JSON.stringify({
         title: "Zabierz latarkę",
-        notes: null,
-        due: null,
         idempotencyKey: "task-key-0001",
       }),
     });
-    assert.equal(task.status, 201);
-    assert.equal(calls.at(-1)?.name, "createTask");
-    assert.equal((calls.at(-1)?.args as unknown[])[1], TEST_USER_ID);
+    assert.equal(removedTaskRoute.status, 405);
+    assert.deepEqual(await removedTaskRoute.json(), { error: "method_not_allowed" });
 
     const disconnect = await fetch(`${origin}/api/integrations/google/disconnect`, {
       method: "POST",
@@ -305,15 +283,20 @@ test("Google integration errors map to safe client codes without leaking provide
   ];
   for (const item of cases) {
     const { service } = makeFakeService({
-      async createTask() {
+      async createCalendarEvent() {
         throw item.error;
       },
     });
     await withApp(service, async ({ origin, logs }) => {
-      const response = await fetch(`${origin}/api/integrations/google/tasks`, {
+      const response = await fetch(`${origin}/api/integrations/google/calendar/events`, {
         method: "POST",
         headers: headers(),
-        body: JSON.stringify({ title: "x", idempotencyKey: "task-key-0001" }),
+        body: JSON.stringify({
+          title: "Zbiórka",
+          start: "2026-12-27T16:00:00+01:00",
+          end: "2026-12-27T18:00:00+01:00",
+          idempotencyKey: "event-key-0001",
+        }),
       });
       assert.equal(response.status, item.status, item.error.name);
       const text = await response.text();
