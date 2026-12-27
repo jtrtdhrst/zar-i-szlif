@@ -4,6 +4,8 @@ import {
   PLASMIC_PROJECT_ID,
   PLASMIC_PUBLISHED_REVISION,
   ROUTE_PAGE_MAP,
+  PANEL_RUNTIME_ROUTE_MAP,
+  panelRouteOutputPath,
 } from "./plasmic-page-routes.mjs";
 
 const EXPECTED_ROUTES = [
@@ -61,4 +63,16 @@ test("no Custom Arena or ArenaFrame entries remain", () => {
   for (const entry of ROUTE_PAGE_MAP) {
     assert.doesNotMatch(entry.page, /arena/i);
   }
+});
+
+
+test("runtime routes use native Pages while auth handlers remain real", () => {
+  assert.equal(PANEL_RUNTIME_ROUTE_MAP.length, ROUTE_PAGE_MAP.length - 2);
+  assert.ok(PANEL_RUNTIME_ROUTE_MAP.some((entry) => entry.route === "/"));
+  assert.ok(PANEL_RUNTIME_ROUTE_MAP.some((entry) => entry.route === "/panel-login/"));
+  assert.ok(!PANEL_RUNTIME_ROUTE_MAP.some((entry) => entry.route === "/auth/"));
+  assert.ok(!PANEL_RUNTIME_ROUTE_MAP.some((entry) => entry.route === "/integrations/google/callback/"));
+  assert.equal(panelRouteOutputPath("/"), "dist/index.html");
+  assert.equal(panelRouteOutputPath("/plan-roczny/"), "dist/plan-roczny/index.html");
+  assert.throws(() => panelRouteOutputPath("/unknown/"), /Unknown Product panel route/);
 });
