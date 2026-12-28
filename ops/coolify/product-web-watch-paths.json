@@ -16,7 +16,6 @@
     "app/package-lock.json",
     "package.json",
     "package-lock.json",
-    "scripts/install-git-hooks.mjs",
     "scripts/lint.mjs",
     "scripts/coolify-healthz-smoke.mjs",
     "registry/kompas/ui/kompas-button.js",
