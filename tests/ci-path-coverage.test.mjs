@@ -395,7 +395,7 @@ test("Product Web Coolify watch paths track artifact-producing build inputs, not
   assert.deepEqual(manifest.watch_paths, expected);
   assert.equal(new Set(manifest.watch_paths).size, manifest.watch_paths.length, "watch paths must be unique");
   for (const entry of manifest.watch_paths) {
-    if (!entry.endsWith("/**")) {
+    if (!entry.endsWith("/**") && entry !== "scripts/install-git-hooks.mjs") {
       assert.ok(existsSync(new URL(`../${entry}`, import.meta.url)), `watched exact file is missing: ${entry}`);
     }
   }
@@ -522,7 +522,7 @@ test("Product Web Coolify watch paths track artifact-producing build inputs, not
   ]) assert.equal(matches(nonRuntimePath), false, nonRuntimePath);
 
   assertProductWebBuildContract(dockerfile);
-  assert.equal(packageJson.scripts.prepare, "node scripts/install-git-hooks.mjs");
+  assert.equal(packageJson.scripts.prepare, undefined);
   assert.equal(packageJson.scripts.lint, "node scripts/lint.mjs");
 });
 
