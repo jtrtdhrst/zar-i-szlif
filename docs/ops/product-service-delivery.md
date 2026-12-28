@@ -95,7 +95,7 @@ The live build still uses the repository-root context and `ops/coolify/Dockerfil
 
 - `panel/**` (served static sources, public assets, build script) and `app/plugin/**`: the app workspace build runs `node ../panel/scripts/build-static.mjs` and `tsc -p plugin/tsconfig.json`, and the plugin is the runtime consumer of `panel/dist/index.html`;
 - the workspace/root `package.json`/`package-lock.json` files read by `npm ci`;
-- the scripts the image build invokes: scripts/lint.mjs and scripts/coolify-healthz-smoke.mjs;
+- the scripts the image build invokes: `scripts/install-git-hooks.mjs` (npm `prepare`), `scripts/lint.mjs` and `scripts/coolify-healthz-smoke.mjs`;
 - the four registry modules concatenated by `panel/scripts/build-static.mjs`;
 - `ops/coolify/Dockerfile`, `ops/coolify/nginx.conf`, `ops/coolify/40-release-provenance.sh` and `.dockerignore`.
 
