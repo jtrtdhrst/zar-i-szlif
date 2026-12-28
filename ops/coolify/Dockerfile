@@ -11,7 +11,8 @@ FROM node:24-bookworm-slim AS build
 
 WORKDIR /app
 
-# Copy the full workspace before dependency installation.
+# The whole tree is copied before install: `npm ci` runs the root `prepare`
+# script (scripts/install-git-hooks.mjs), which must exist in the context.
 COPY . .
 
 # Public Supabase client configuration for /auth/ and /oauth/consent/.
