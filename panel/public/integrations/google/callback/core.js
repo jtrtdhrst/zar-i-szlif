@@ -36,12 +36,14 @@ export function callbackCleanUrl(pageUrl) {
   }
 }
 
+const CALLBACK_ERROR_MESSAGES = new Map([
+  ["access_denied", "Połączenie z Google zostało anulowane. Aplikacja działa bez zmian."],
+]);
+
 export function callbackMessage(parsed) {
   if (!parsed) return "Brak parametrów powrotu z Google.";
   if (parsed.kind === "error") {
-    return parsed.error === "access_denied"
-      ? "Połączenie z Google zostało anulowane. Aplikacja działa bez zmian."
-      : "Google nie ukończył połączenia. Spróbuj ponownie z panelu.";
+    return CALLBACK_ERROR_MESSAGES.get(parsed.error) ?? "Google nie ukończył połączenia. Spróbuj ponownie z panelu.";
   }
   if (parsed.kind === "invalid") return "Nieprawidłowy powrót z Google. Spróbuj ponownie z panelu.";
   return "Kończę łączenie z Google…";
