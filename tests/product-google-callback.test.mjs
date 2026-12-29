@@ -31,3 +31,13 @@ test("callback HTTP errors preserve mapped and fallback responses", async functi
     });
   }
 });
+
+import { callbackMessage } from "../panel/public/integrations/google/callback/core.js";
+
+test("callback messages preserve each state", function () {
+  assert.equal(callbackMessage(null), "Brak parametrów powrotu z Google.");
+  assert.equal(callbackMessage({ kind: "error", error: "access_denied" }), "Połączenie z Google zostało anulowane. Aplikacja działa bez zmian.");
+  assert.equal(callbackMessage({ kind: "error", error: "__proto__" }), "Google nie ukończył połączenia. Spróbuj ponownie z panelu.");
+  assert.equal(callbackMessage({ kind: "invalid" }), "Nieprawidłowy powrót z Google. Spróbuj ponownie z panelu.");
+  assert.equal(callbackMessage({ kind: "code" }), "Kończę łączenie z Google…");
+});
