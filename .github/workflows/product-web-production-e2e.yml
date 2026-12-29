@@ -97,3 +97,16 @@ jobs:
           done
           echo "FAIL: Coolify Web production did not serve the verified expected SHA and marker" >&2
           exit 1
+
+      - name: Check out the exact verified source revision
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.expected_sha || github.sha }}
+          persist-credentials: false
+
+      - name: Smoke-test live Product Web routes and Google callback assets
+        run: node scripts/coolify-healthz-smoke.mjs "$BASE_URL"
+        env:
+          BASE_URL: https://panel.zariszlif.pl
+          RELEASE_PROVENANCE_REQUIRED: "1"
+          EXPECTED_RELEASE_SHA: ${{ inputs.expected_sha || github.sha }}

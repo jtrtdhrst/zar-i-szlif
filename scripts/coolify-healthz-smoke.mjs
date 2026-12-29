@@ -112,6 +112,14 @@ const contentType = (res) => res.headers.get("content-type") ?? "";
 const isPlainText = (res) => /^text\/plain\b/i.test(contentType(res));
 const isHtml = (res) => /^text\/html\b/i.test(contentType(res));
 
+const isJavaScript = (res) => /^(?:text|application)\/(?:javascript|ecmascript)\b/i.test(contentType(res));
+
+async function checkSpaFallback(name, path) {
+  const res = await get(path);
+  const body = await res.text();
+  check(name, res.status === 200 && isHtml(res) && body.includes(SPA_MARKER) && !res.headers.get("location"), `${res.status} ${contentType(res)}`);
+}
+
 let callbackFixture = null;
 try {
   if (CALLBACK_UPSTREAM_PORT) callbackFixture = await startCallbackFixture();
@@ -196,21 +204,15 @@ try {
     `${extra.status} ${contentType(extra)}`,
   );
 
-  const panel = await get("/panel");
-  const panelBody = await panel.text();
-  check(
-    "retired legacy /panel route serves the current SPA instead of redirecting",
-    panel.status === 200 && !panel.headers.get("location") && isHtml(panel) && panelBody.includes(SPA_MARKER),
-    `${panel.status} ${panel.headers.get("location")} ${contentType(panel)}`,
-  );
+  await checkSpaFallback("retired legacy /panel route serves the SPA", "/panel");
+  await checkSpaFallback("retired legacy /panel/* route serves the SPA", "/panel/users");
 
-  const panelUsers = await get("/panel/users");
-  const panelUsersBody = await panelUsers.text();
-  check(
-    "retired legacy /panel/* route serves the current SPA instead of redirecting",
-    panelUsers.status === 200 && !panelUsers.headers.get("location") && isHtml(panelUsers) && panelUsersBody.includes(SPA_MARKER),
-    `${panelUsers.status} ${panelUsers.headers.get("location")} ${contentType(panelUsers)}`,
-  );
+  const page = await get("/integrations/google/callback/");
+  const pageBody = await page.text();
+  check("Google callback serves its HTML page", page.status === 200 && isHtml(page) && pageBody.includes('id="google-callback-status"') && !pageBody.includes(SPA_MARKER), `${page.status} ${contentType(page)}`);
+  const core = await get("/integrations/google/callback/core.js");
+  const coreBody = await core.text();
+  check("Google callback serves its JavaScript module", core.status === 200 && isJavaScript(core) && coreBody.includes("export function parseGoogleCallback") && coreBody.includes("export async function completeGoogleCallback") && !coreBody.includes(SPA_MARKER), `${core.status} ${contentType(core)}`);
 
   // ZARI-741: exact Google OAuth callback proxy.
   if (callbackFixture) {
