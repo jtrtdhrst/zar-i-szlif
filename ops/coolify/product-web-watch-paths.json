@@ -21,7 +21,7 @@
     "registry/kompas/ui/kompas-button.js",
     "registry/kompas/components/brand-header.js",
     "registry/kompas/blocks/stage-checklist.js",
-    "registry/kompas/hells/app-shell.js",
+    "registry/kompas/shells/app-shell.js",
     "ops/coolify/Dockerfile",
     "ops/coolify/nginx.conf",
     "ops/coolify/40-release-provenance.sh",
