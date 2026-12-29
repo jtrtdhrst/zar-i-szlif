@@ -97,30 +97,11 @@ export async function completeGoogleCallback({
     };
   }
   if (response.ok) return { ok: true };
-  if (response.status === 401) {
-    return {
-      ok: false,
-      code: "auth_expired",
-      message: "Sesja Supabase wygasła. Zaloguj się i rozpocznij połączenie ponownie z panelu.",
-    };
-  }
-  if (response.status === 409) {
-    return {
-      ok: false,
-      code: "google_reconnect_required",
-      message: "Nie udało się dokończyć połączenia z Google. Spróbuj ponownie z panelu.",
-    };
-  }
-  if (response.status === 400) {
-    return {
-      ok: false,
-      code: "invalid_request",
-      message: "Kod połączenia z Google wygasł lub jest nieprawidłowy. Spróbuj ponownie z panelu.",
-    };
-  }
-  return {
-    ok: false,
-    code: "google_upstream_error",
-    message: "Usługa Google jest chwilowo niedostępna. Spróbuj ponownie z panelu.",
+  const responseByStatus = {
+    401: { code: 'auth_expired', message: 'Sesja Supabase wygasła. Zaloguj się i rozpocznij połączenie ponownie z panelu.' },
+    409: { code: 'google_reconnect_required', message: 'Nie udało się dokończyć połączenia z Google. Spróbuj ponownie z panelu.' },
+    400: { code: 'invalid_request', message: 'Kod połączenia z Google wygasł lub jest nieprawidłowy. Spróbuj ponownie z panelu.' },
   };
+  const mapped = responseByStatus[response.status] ?? { code: 'google_upstream_error', message: 'Usługa Google jest chwilowo niedostępna. Spróbuj ponownie z panelu.' };
+  return { ok: false, ...mapped };
 }
