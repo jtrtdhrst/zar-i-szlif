@@ -1,7 +1,7 @@
 // Produkcyjny entrypoint MCP na Cloudflare Workers (KOMAA-446).
 //
 // JEDEN Worker-compatible MCP entrypoint: ten sam `createPluginServer` i ten sam
-// rdzeń retrieval (`app/plugin/knowledge`) co lokalna Wtyczka / MCP — zero drugiej
+// rdzeń retrieval (`panel/plugin/knowledge`) co lokalna Wtyczka / MCP — zero drugiej
 // implementacji wyszukiwania i zero drugiego wektora (kolekcja `kompas-knowledge-v1`).
 //
 // Transport: Streamable HTTP w wariancie web-standardowym
