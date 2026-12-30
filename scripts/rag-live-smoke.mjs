@@ -2,10 +2,10 @@
 // Uruchamia posiadacz sekretu: QDRANT_URL (+QDRANT_API_KEY) node scripts/rag-live-smoke.mjs
 // Bez QDRANT_URL gate kończy się kodem 2 z czytelną instrukcją (nie udaje live).
 // Sama ścieżka żyje w knowledge/smoke.ts — pokryta testem na emulacji REST.
-import { QdrantClient } from "../app/plugin/dist/knowledge/qdrant.js";
-import { deterministicEmbed } from "../app/plugin/dist/knowledge/embeddings.js";
-import { runKnowledgeSmoke } from "../app/plugin/dist/knowledge/smoke.js";
-import { bearerSubject } from "../app/plugin/dist/auth.js";
+import { QdrantClient } from "../panel/plugin/dist/knowledge/qdrant.js";
+import { deterministicEmbed } from "../panel/plugin/dist/knowledge/embeddings.js";
+import { runKnowledgeSmoke } from "../panel/plugin/dist/knowledge/smoke.js";
+import { bearerSubject } from "../panel/plugin/dist/auth.js";
 
 const url = (process.env.QDRANT_URL ?? "").trim().replace(/\/+$/, "");
 if (!url) {
