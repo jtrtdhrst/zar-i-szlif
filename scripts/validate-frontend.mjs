@@ -2,7 +2,7 @@
 //
 // Validates the static frontend artifact that the deployment target ships:
 // `panel/dist` (index.html + logo), built exactly like the self-hosted
-// Coolify target builds it (Node 24, `npm --prefix app run build`).
+// Coolify target builds it (Node 24, `npm --prefix panel run build`).
 //
 // The gate is candidate validation: no platform link, no provider API, no
 // credentials. It must pass on any branch, because the branch push path runs
