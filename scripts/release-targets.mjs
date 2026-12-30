@@ -22,7 +22,7 @@ const RELEASE_RULES = [
   { re: /^app\/mcp-worker\//, targets: ["mcp"] },
   // Website scaffold: validate:website fails closed until a real lane exists.
   { re: /^app\/website\//, targets: ["website"] },
-  // app/plugin is compiled into the frontend build (tsc -p plugin/tsconfig.json)
+  // panel/plugin is compiled into the frontend build (tsc -p plugin/tsconfig.json)
   // and bundled into the Worker (src/mcp.ts -> ../../plugin/server.js), so it
   // is genuinely shared and both gates apply.
   { re: /^app\/plugin\//, targets: ["frontend", "cloudflare"] },
