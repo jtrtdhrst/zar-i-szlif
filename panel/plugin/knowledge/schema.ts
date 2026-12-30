@@ -6,7 +6,7 @@
  *
  * Model embedding: `@cf/baai/bge-m3` (1024 dims, Cosine) — wielojęzyczny
  * (treści PL), natywny dla Workers AI, czyli istniejącego runtime
- * (`app/plugin`). Bez nowych zależności:
+ * (`panel/plugin`). Bez nowych zależności:
  * klient Qdrant to czysty `fetch` (REST), hash to `crypto.subtle`.
  *
  * Env:

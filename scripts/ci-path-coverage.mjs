@@ -29,7 +29,6 @@ export const COVERAGE_RULES = [
   { re: /^app\/documentation\.md$/, lane: "non-release" },
   { re: /^app\/package(-lock)?\.json$/, lane: "frontend" },
   { re: /^panel\//, lane: "frontend" },
-  { re: /^app\/plugin\//, lane: "frontend" },
   { re: /^app\/cloudflare-worker\//, lane: "cloudflare" },
   { re: /^app\/mcp-worker\//, lane: "mcp" },
   // Scaffold only. The dedicated lane fails closed once real source appears,
@@ -96,7 +95,7 @@ export const PROJECT_MAP = [
   {
     id: "291fecff-2f36-44bc-ba39-cae853f6e90c",
     name: "01 · Produkt / Panel aplikacji",
-    roots: ["panel", "app/plugin", "app/cloudflare-worker", "registry"],
+    roots: ["panel", "panel/plugin", "app/cloudflare-worker", "registry"],
     lanes: ["frontend", "cloudflare", "non-release"],
   },
   {

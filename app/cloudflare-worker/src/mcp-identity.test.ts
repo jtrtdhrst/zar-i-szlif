@@ -9,8 +9,8 @@ import { describe, it, expect } from "vitest";
 import { canonicalUserId, canonicalWorkspaceIds, resolveCanonicalScope } from "./identity";
 import { canonicalOrigin } from "./mcp";
 import { dcrRedirectUriError, parseAllowedRedirectUris } from "./dcr";
-import { parseDocumentHandle, documentHandle } from "../../plugin/knowledge/mcp-tools";
-import { ALLOWED_SOURCES, assertAllowedSource } from "../../plugin/knowledge/pipeline";
+import { parseDocumentHandle, documentHandle } from "../../../panel/plugin/knowledge/mcp-tools";
+import { ALLOWED_SOURCES, assertAllowedSource } from "../../../panel/plugin/knowledge/pipeline";
 
 describe("identity — fail-closed bez zweryfikowanego subjectu Google", () => {
   it("opiera się na stabilnym sub, nigdy na email", () => {

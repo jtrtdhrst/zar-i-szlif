@@ -1,7 +1,7 @@
 // Kanoniczny kontrakt bezpieczeństwa narzędzi MCP.
 //
 // Czysty moduł BEZ `node:*` i BEZ `process.env`: importowany przez oba
-// entrypointy — lokalny serwer Wtyczki (`app/plugin/index.ts`) i produkcyjny
+// entrypointy — lokalny serwer Wtyczki (`panel/plugin/index.ts`) i produkcyjny
 // Cloudflare Worker (`app/cloudflare-worker/src/mcp.ts`). Jeden zestaw
 // securitySchemes dla obu, żeby schema narzędzia nie rozjeżdżały się
 // między transportami.

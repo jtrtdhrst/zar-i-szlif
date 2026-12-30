@@ -1,4 +1,4 @@
-# Dokumentacja — kompas-ui-plugin
+# Dokumentacja — panel produktu i wtyczka
 
 ## Sprawności — model działania (KOMAA-24, KOMAA-26)
 

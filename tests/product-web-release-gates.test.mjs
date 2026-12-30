@@ -52,9 +52,9 @@ test("production E2E push paths equal the reviewed Coolify watch-path boundary",
   assert.equal(matches("panel/src/deleted-file.js"), true);
   assert.equal(renameTriggers("panel/old.js", "docs/old.js"), true, "rename out of Web triggers");
   assert.equal(renameTriggers("docs/new.js", "panel/new.js"), true, "rename into Web triggers");
-  assert.equal(renameTriggers("app/plugin/old.ts", "app/plugin/new.ts"), true);
+  assert.equal(renameTriggers("panel/plugin/old.ts", "panel/plugin/new.ts"), true);
   assert.equal(
-    renameTriggers("app/cloudflare-worker/old.ts", "app/plugin/new.ts"),
+    renameTriggers("app/cloudflare-worker/old.ts", "panel/plugin/new.ts"),
     true,
     "rename into a watched root triggers on the new side",
   );

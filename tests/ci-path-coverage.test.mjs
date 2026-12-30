@@ -93,7 +93,7 @@ test("every tracked path has an explicit CI lane (no silent gap)", () => {
 test("each deployable product root resolves to its own lane", () => {
   const expected = {
     "panel/src/static-app-v2.js": "frontend",
-    "app/plugin/server.ts": "frontend",
+    "panel/plugin/server.ts": "frontend",
     "app/cloudflare-worker/src/mcp.ts": "cloudflare",
     "app/mcp-worker/src/index.ts": "mcp",
     "www/landing/posthog.client.mjs": "www",
@@ -358,7 +358,7 @@ test("Product Web Coolify watch paths track artifact-producing build inputs, not
     source_sha: "f8d24d1938cc50f250fed6851f4dbf6b32fd6ccf",
     base_directory: "/",
     dockerfile_location: "/ops/coolify/Dockerfile",
-    note: "Observed live build uses the repository-root context and this Dockerfile; it is not yet migrated to panel with named contexts. Watch paths cover inputs that change the served Web artifact or runtime image and the artifact-producing build steps (npm ci, the app workspace build, the plugin it compiles, and the runtime smoke); repository-wide validation sources and other Product service roots stay in protected Product CI.",
+    note: "Observed live build uses the repository-root context and this Dockerfile; it is not yet migrated to panel with named contexts. Watch paths cover inputs that change the served Web artifact or runtime image and the artifact-producing build steps (npm ci, the panel workspace build, the plugin it compiles, and the runtime smoke); repository-wide validation sources and other Product service roots stay in protected Product CI.",
   });
   assert.deepEqual(
     {
@@ -375,9 +375,6 @@ test("Product Web Coolify watch paths track artifact-producing build inputs, not
 
   const expected = [
     "panel/**",
-    "app/plugin/**",
-    "app/package.json",
-    "app/package-lock.json",
     "package.json",
     "package-lock.json",
     "scripts/lint.mjs",
@@ -438,16 +435,16 @@ test("Product Web Coolify watch paths track artifact-producing build inputs, not
   );
 
   // The app workspace build is an artifact-producing step of the image build:
-  // app/package.json builds the static Web bundle and compiles app/plugin.
+  // panel/package.json builds the static Web bundle and compiles panel/plugin.
   // The plugin is also the runtime consumer of panel/dist, so both sides of
   // that shared contract must trigger the Web deployment.
-  const appPackage = JSON.parse(readFileSync(new URL("../app/package.json", import.meta.url), "utf8"));
+  const appPackage = JSON.parse(readFileSync(new URL("../panel/package.json", import.meta.url), "utf8"));
   assert.match(appPackage.scripts.build, /tsc -p plugin\/tsconfig\.json/);
-  assert.equal(matches("app/plugin/index.ts"), true);
-  assert.equal(matches("app/plugin/tsconfig.json"), true);
+  assert.equal(matches("panel/plugin/index.ts"), true);
+  assert.equal(matches("panel/plugin/tsconfig.json"), true);
   assert.deepEqual(
     manifest.watch_paths.filter((entry) => entry === "panel/**" || (entry.startsWith("app/") && entry.endsWith("/**"))),
-    ["panel/**", "app/plugin/**"],
+    ["panel/**"],
     "only the Web application and its plugin may be watched; other app roots keep their own release scope",
   );
 
@@ -457,12 +454,10 @@ test("Product Web Coolify watch paths track artifact-producing build inputs, not
     "panel/public/kompas-logo.png",
     "panel/scripts/build-static.mjs",
     "panel/Dockerfile",
-    "app/plugin/index.ts",
-    "app/plugin/server.ts",
-    "app/plugin/knowledge/pipeline.ts",
-    "app/plugin/contract.test.mjs",
-    "app/package.json",
-    "app/package-lock.json",
+    "panel/plugin/index.ts",
+    "panel/plugin/server.ts",
+    "panel/plugin/knowledge/pipeline.ts",
+    "panel/plugin/contract.test.mjs",
     "scripts/lint.mjs",
     "scripts/coolify-healthz-smoke.mjs",
     ...registryInputs,
@@ -482,11 +477,11 @@ test("Product Web Coolify watch paths track artifact-producing build inputs, not
   assert.equal(matches("panel/src/added-file.js"), true);
   assert.equal(matches("panel/src/deleted-file.js"), true);
   assert.equal(matches("panel/src/renamed-in.js"), true);
-  assert.equal(matches("app/plugin/added-file.ts"), true);
-  assert.equal(matches("app/plugin/deleted-file.ts"), true);
-  assert.equal(renameTriggers("app/plugin/old.ts", "app/plugin/new.ts"), true);
-  assert.equal(renameTriggers("app/plugin/moved-out.ts", "app/cloudflare-worker/moved-in.ts"), true);
-  assert.equal(renameTriggers("app/cloudflare-worker/moved-out.ts", "app/plugin/moved-in.ts"), true);
+  assert.equal(matches("panel/plugin/added-file.ts"), true);
+  assert.equal(matches("panel/plugin/deleted-file.ts"), true);
+  assert.equal(renameTriggers("panel/plugin/old.ts", "panel/plugin/new.ts"), true);
+  assert.equal(renameTriggers("panel/plugin/moved-out.ts", "app/cloudflare-worker/moved-in.ts"), true);
+  assert.equal(renameTriggers("app/cloudflare-worker/moved-out.ts", "panel/plugin/moved-in.ts"), true);
   assert.equal(renameTriggers("app/cloudflare-worker/old.ts", "app/cloudflare-worker/new.ts"), false);
   assert.equal(matches("registry/kompas/ui/renamed-away.js"), false);
   assert.equal(matches("docs/renamed-out.js"), false);

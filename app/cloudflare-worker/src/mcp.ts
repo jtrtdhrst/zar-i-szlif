@@ -1,7 +1,7 @@
 // Produkcyjny entrypoint MCP na Cloudflare Workers (KOMAA-446).
 //
 // JEDEN Worker-compatible MCP entrypoint: ten sam `createPluginServer` i ten sam
-// rdzeń retrieval (`app/plugin/knowledge`) co lokalna Wtyczka / MCP — zero drugiej
+// rdzeń retrieval (`panel/plugin/knowledge`) co lokalna Wtyczka / MCP — zero drugiej
 // implementacji wyszukiwania i zero drugiego wektora (kolekcja `kompas-knowledge-v1`).
 //
 // Transport: Streamable HTTP w wariancie web-standardowym
@@ -22,10 +22,10 @@
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { createPluginServer } from "../../plugin/server.js";
-import { QdrantClient } from "../../plugin/knowledge/qdrant.js";
-import { deterministicEmbed, workersAiEmbed, type EmbedFn } from "../../plugin/knowledge/embeddings.js";
-import { COLLECTION_NAME } from "../../plugin/knowledge/schema.js";
+import { createPluginServer } from "../../../panel/plugin/server.js";
+import { QdrantClient } from "../../../panel/plugin/knowledge/qdrant.js";
+import { deterministicEmbed, workersAiEmbed, type EmbedFn } from "../../../panel/plugin/knowledge/embeddings.js";
+import { COLLECTION_NAME } from "../../../panel/plugin/knowledge/schema.js";
 import { resolveCanonicalScope, type VerifiedGrant } from "./identity";
 import { getGoogleAppId, injectWidgetAuth, type WidgetAuthConfig } from "./widget-auth";
 

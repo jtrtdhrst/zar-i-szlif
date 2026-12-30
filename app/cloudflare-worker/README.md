@@ -41,14 +41,14 @@ Worker pełni jednocześnie rolę OAuth Servera dla klientów MCP (endpointy `/a
 ## Tożsamość i izolacja scope
 
 - Kanonicznym kluczem scope jest **zweryfikowany subject Google (`sub`)** w propsach grantu, nigdy `email`. `src/identity.ts` jest jedynym miejscem, w którym powstaje `userId`, więc izolacja nie ma dwóch ścieżek. Brak `sub` = fail-closed (rzucamy), nie pusty/wspólny scope.
-- `userId` to **goły `sub`**, bo tak indexed `payload.user_id` w Qdrant i tak go porównuje `buildAuthFilter` w `app/plugin/knowledge/schema.ts`.
-- `tenant` / `workspaceIds` pochodzą wyłącznie z grantu serwerowego. Argumenty klienta nie mogą ich narzucić — `assertNoClientScope` w `app/plugin/knowledge/mcp-tools.ts` odrzuca `tenant`, `userId`, `user_id`, `workspaceIds`, `workspace_id`, `workspaces`.
+- `userId` to **goły `sub`**, bo tak indexed `payload.user_id` w Qdrant i tak go porównuje `buildAuthFilter` w `panel/plugin/knowledge/schema.ts`.
+- `tenant` / `workspaceIds` pochodzą wyłącznie z grantu serwerowego. Argumenty klienta nie mogą ich narzucić — `assertNoClientScope` w `panel/plugin/knowledge/mcp-tools.ts` odrzuca `tenant`, `userId`, `user_id`, `workspaceIds`, `workspace_id`, `workspaces`.
 - Allowlista źródeł `ALLOWED_SOURCES` jest zbudowana na `Object.create(null)`. Na zwykłym obiekcie literału `ALLOWED_SOURCES["__proto__"]` / `["constructor"]` / `["toString"]` zwraca `Object.prototype`, czyli wartość trutą — allowlista przepuszczałaby klucze obiektowe od klienta.
 - Nie ma drugiego systemu kont: Supabase/Postgres pozostaje SSOT aplikacji. Dopóki `supabase/` nie ma migracji tabeli auth, kanoniczną tożsamością jest provider-subject — tak samo, jak Supabase Auth wiąże konto Google.
 
 ## Narzędzia MCP
 
-Wszystkie narzędzia wiedzy wołają **ten sam rdzeń retrieval** (`app/plugin/knowledge` → `retrieve` → Qdrant `kompas-knowledge-v1`). `src/mcp.ts` nie ma własnej implementacji wyszukiwania.
+Wszystkie narzędzia wiedzy wołają **ten sam rdzeń retrieval** (`panel/plugin/knowledge` → `retrieve` → Qdrant `kompas-knowledge-v1`). `src/mcp.ts` nie ma własnej implementacji wyszukiwania.
 
 | Narzędzie | Auth | Wejście | Wyjście |
 | --- | --- | --- | --- |
@@ -58,7 +58,7 @@ Wszystkie narzędzia wiedzy wołają **ten sam rdzeń retrieval** (`app/plugin/k
 | `fetch` | OAuth 2.1 | `id` (uchwyt z `search`) | `{ id, title, text, url, metadata }` |
 | `pokaz_kompas_zbiorek`, komendy UI, `filtruj_aktywnosci` | bez auth (demo interfejsu) | patrz niżej | `structuredContent` + tekst |
 
-`search` / `fetch` to cienka warstwa zgodności Company Knowledge (ChatGPT deep research) na tym samym rdzeniu — nie duplikują `search_knowledge` / `get_knowledge_source`, tylko zwracają uchwyt dokumentu zamiast fragmentów. `url` pochodzi wyłącznie z `PUBLIC_DOCUMENT_URLS` w `app/plugin/knowledge/pipeline.ts`; dokument bez zweryfikowanego publicznego adresu wraca z `url: ""` (brak cytowania), nigdy z zmyślonym linkiem.
+`search` / `fetch` to cienka warstwa zgodności Company Knowledge (ChatGPT deep research) na tym samym rdzeniu — nie duplikują `search_knowledge` / `get_knowledge_source`, tylko zwracają uchwyt dokumentu zamiast fragmentów. `url` pochodzi wyłącznie z `PUBLIC_DOCUMENT_URLS` w `panel/plugin/knowledge/pipeline.ts`; dokument bez zweryfikowanego publicznego adresu wraca z `url: ""` (brak cytowania), nigdy z zmyślonym linkiem.
 
 Każde narzędzie wiedzy ma w `_meta.securitySchemes` Bearer OAuth 2.1 z issuer = `MCP_PUBLIC_ORIGIN`, a `annotations.readOnlyHint` / `destructiveHint` / `idempotentHint`. Prywatny wynik bez ważnego tokenu nigdy nie dochodzi do zapytania Qdrant (401 z providera OAuth przed `fetch()` handlera).
 

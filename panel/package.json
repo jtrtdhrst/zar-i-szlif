@@ -1,0 +1,31 @@
+{
+  "name": "kompas-zbiorek-ui-plugin",
+  "private": true,
+  "version": "0.2.0",
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/build-static.mjs && tsc -p plugin/tsconfig.json",
+    "lint": "node --check scripts/build-static.mjs && node --check scripts/panel-login.mjs && node --check scripts/panel-login.test.mjs && node --check scripts/skill-completion-task-test.mjs && node --check scripts/experiment-sync-test.mjs && node --check scripts/activity-search-race-test.mjs && node --check scripts/oauth-consent-test.mjs && node --check public/oauth/consent/consent-core.js && node --check public/oauth/consent/consent.js && node --check scripts/auth-session-test.mjs && node --check public/auth/session.js && node --check public/auth/page.js && node --check src/team-membership.js && node --check scripts/team-membership.test.mjs && node --check src/google-integration.js && node --check scripts/google-integration.test.mjs && node --check public/integrations/google/callback/core.js && node --check public/integrations/google/callback/page.js && node --check plugin/index.ts && node --check plugin/server.ts && node --check plugin/ui.ts && node --check plugin/rag.ts && node --check plugin/auth.ts && node --check plugin/knowledge/schema.ts && node --check plugin/knowledge/denylist.ts && node --check plugin/knowledge/embeddings.ts && node --check plugin/knowledge/qdrant.ts && node --check plugin/knowledge/memory.ts && node --check plugin/knowledge/pipeline.ts && node --check plugin/knowledge/retrieval.ts && node --check plugin/knowledge/mcp-tools.ts && node --check plugin/knowledge/sources.ts && node --check plugin/contract.test.mjs",
+    "test": "npm run test:skill-completion-task && npm run test:experiment-sync && npm run test:activity-search-race && npm run test:oauth-consent && npm run test:contract && node --test scripts/build-static-assets.test.mjs && node --test scripts/auth-session-test.mjs && node --test scripts/panel-login.test.mjs && node --test scripts/team-membership.test.mjs && node --test scripts/google-integration.test.mjs",
+    "test:skill-completion-task": "node scripts/skill-completion-task-test.mjs",
+    "test:experiment-sync": "node scripts/experiment-sync-test.mjs",
+    "test:activity-search-race": "node scripts/activity-search-race-test.mjs",
+    "test:oauth-consent": "node --test scripts/oauth-consent-test.mjs",
+    "test:contract": "node scripts/build-static.mjs && tsc -p plugin/tsconfig.json && node --test plugin/contract.test.mjs",
+    "start": "node plugin/dist/index.js",
+    "dev": "npm run build && npm run start",
+    "typecheck": "tsc --noEmit -p plugin/tsconfig.json",
+    "test:all": "npm run build && npm run typecheck && npm run test:skill-completion-task"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.27.1",
+    "express": "^5.1.0",
+    "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "@supabase/supabase-js": "2.120.1",
+    "@types/express": "^5.0.1",
+    "@types/node": "^22.15.3",
+    "typescript": "^5.8.3"
+  }
+}

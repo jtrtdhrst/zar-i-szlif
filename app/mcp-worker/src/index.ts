@@ -10,11 +10,11 @@ import { z } from "zod";
 import { createGoogleAuthHandler, type GoogleAuthHandlerEnv } from "../../cloudflare-worker/src/google-handler.js";
 import { dcrRedirectUriError } from "../../cloudflare-worker/src/dcr.js";
 import { resolveCanonicalScope, type VerifiedGrant } from "../../cloudflare-worker/src/identity.js";
-import { QdrantClient } from "../../plugin/knowledge/qdrant.js";
-import { workersAiEmbed } from "../../plugin/knowledge/embeddings.js";
-import { COLLECTION_NAME } from "../../plugin/knowledge/schema.js";
+import { QdrantClient } from "../../../panel/plugin/knowledge/qdrant.js";
+import { workersAiEmbed } from "../../../panel/plugin/knowledge/embeddings.js";
+import { COLLECTION_NAME } from "../../../panel/plugin/knowledge/schema.js";
 import { SEARCH_KNOWLEDGE_TOOL, GET_KNOWLEDGE_SOURCE_TOOL, COMPANY_SEARCH_TOOL, COMPANY_FETCH_TOOL,
-  searchKnowledge, getKnowledgeSource, companySearch, companyFetch } from "../../plugin/knowledge/mcp-tools.js";
+  searchKnowledge, getKnowledgeSource, companySearch, companyFetch } from "../../../panel/plugin/knowledge/mcp-tools.js";
 import { canonicalOrigin, requestHostAllowed } from "./config.js";
 import { PRODUCT_GOOGLE_SCOPES, PRODUCT_SERVER_INFO } from "./product-auth.js";
 

@@ -14,7 +14,7 @@ Repository: `miloszspyrka-code/zar-i-szlif`
 - Public MCP endpoint (only after successful deployment): **`https://mcp.zariszlif.pl/mcp`**
 - Disable preview builds initially. Do not put Cloudflare Access in front of ChatGPT OAuth endpoints.
 
-Build installs root workspace dependencies (shared MCP SDK and knowledge code) and validates TS/tests. The product Worker owns its Wrangler config and bundles the shared `app/plugin/knowledge` code. No runtime writes to `app/cloudflare-worker/`.
+Build installs root workspace dependencies (shared MCP SDK and knowledge code) and validates TS/tests. The product Worker owns its Wrangler config and bundles the shared `panel/plugin/knowledge` code. No runtime writes to `app/cloudflare-worker/`.
 
 ## Required before first deployment
 

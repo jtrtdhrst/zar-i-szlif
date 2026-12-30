@@ -105,7 +105,7 @@ jobs:
           function selectsWeb(changedPath) {
             if (changedPath.startsWith('panel/')) return true;
             if (registryInputs.includes(changedPath) || webConfigInputs.includes(changedPath)) return true;
-            if (['package.json', 'package-lock.json', 'app/package.json', 'app/package-lock.json'].includes(changedPath)) return true;
+            if (['package.json', 'package-lock.json', 'panel/package.json', 'panel/package-lock.json'].includes(changedPath)) return true;
             if (changedPath === 'ops/service-build-roots.json' || changedPath === '.github/workflows/product-ci.yml') return true;
             if (changedPath.startsWith('ops/coolify/')) return true;
             if (changedPath.startsWith('mcp/product-host/') || changedPath.startsWith('ops/mascot-worker/') ||
@@ -162,7 +162,7 @@ jobs:
             [[...registryInputs], true],
             [['ops/coolify/nginx.conf', 'ops/coolify/40-release-provenance.sh'], true],
             [['package-lock.json'], true],
-            [['app/package-lock.json'], true],
+            [['panel/package-lock.json'], true],
             [['ops/service-build-roots.json'], true],
             [['.github/workflows/product-ci.yml'], true],
             [['mcp/product-host/src/index.ts'], false],
