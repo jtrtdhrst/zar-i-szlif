@@ -75,7 +75,8 @@ jobs:
           const allRoots = () => new Set(['web', 'mascot', 'mcp']);
           function rootsForPath(changedPath) {
             const selected = new Set();
-            if (changedPath.startsWith('panel/')) selected.add('web');
+            if (['panel/package.json', 'panel/package-lock.json'].includes(changedPath)) return allRoots();
+            else if (changedPath.startsWith('panel/')) selected.add('web');
             else if (importedRegistryPaths.includes(changedPath) || webConfigPaths.includes(changedPath)) selected.add('web');
             else if (changedPath.startsWith('ops/mascot-worker/') || /^scripts\/mascot-factory(?:-service)?\.mjs$/.test(changedPath)) selected.add('mascot');
             else if (changedPath.startsWith('mcp/product-host/')) selected.add('mcp');
