@@ -438,7 +438,7 @@ test("Product Web Coolify watch paths track artifact-producing build inputs, not
   );
 
   // The app workspace build is an artifact-producing step of the image build:
-  // panel/package.json builds the static Web bundle and compiles app/plugin.
+  // panel/package.json builds the static Web bundle and compiles panel/plugin.
   // The plugin is also the runtime consumer of panel/dist, so both sides of
   // that shared contract must trigger the Web deployment.
   const appPackage = JSON.parse(readFileSync(new URL("../panel/package.json", import.meta.url), "utf8"));
