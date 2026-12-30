@@ -29,7 +29,7 @@ ARG PRODUCT_PLASMIC_PROJECT_ID=""
 ARG PRODUCT_PLASMIC_COMPONENT=""
 ARG PRODUCT_PLASMIC_REVISION=""
 
-# Dev dependencies are required: the app build also type-checks app/plugin.
+# Dev dependencies are required: the app build also type-checks panel/plugin.
 RUN npm ci --include=dev
 
 # Fail a production deploy before replacing the healthy container unless
