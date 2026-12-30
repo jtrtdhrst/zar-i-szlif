@@ -358,7 +358,7 @@ test("Product Web Coolify watch paths track artifact-producing build inputs, not
     source_sha: "f8d24d1938cc50f250fed6851f4dbf6b32fd6ccf",
     base_directory: "/",
     dockerfile_location: "/ops/coolify/Dockerfile",
-    note: "Observed live build uses the repository-root context and this Dockerfile; it is not yet migrated to panel with named contexts. Watch paths cover inputs that change the served Web artifact or runtime image and the artifact-producing build steps (npm ci, the app workspace build, the plugin it compiles, and the runtime smoke); repository-wide validation sources and other Product service roots stay in protected Product CI.",
+    note: "Observed live build uses the repository-root context and this Dockerfile; it is not yet migrated to panel with named contexts. Watch paths cover inputs that change the served Web artifact or runtime image and the artifact-producing build steps (npm ci, the panel workspace build, the plugin it compiles, and the runtime smoke); repository-wide validation sources and other Product service roots stay in protected Product CI.",
   });
   assert.deepEqual(
     {
