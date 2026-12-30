@@ -375,9 +375,6 @@ test("Product Web Coolify watch paths track artifact-producing build inputs, not
 
   const expected = [
     "panel/**",
-    "panel/plugin/**",
-    "panel/package.json",
-    "panel/package-lock.json",
     "package.json",
     "package-lock.json",
     "scripts/lint.mjs",
@@ -461,8 +458,6 @@ test("Product Web Coolify watch paths track artifact-producing build inputs, not
     "panel/plugin/server.ts",
     "panel/plugin/knowledge/pipeline.ts",
     "panel/plugin/contract.test.mjs",
-    "panel/package.json",
-    "panel/package-lock.json",
     "scripts/lint.mjs",
     "scripts/coolify-healthz-smoke.mjs",
     ...registryInputs,
