@@ -18,15 +18,13 @@ const RELEASE_RULES = [
   // closed, and an unclassified path would block the push.
   { re: /^vercel\.json$/, targets: ["frontend"] },
   { re: /^panel[/]package(-lock)?[.]json$/, targets: ["frontend", "cloudflare"] },
+  // Shared knowledge modules are consumed by the Panel and both Worker roots.
+  { re: /^panel[/]plugin[/]/, targets: ["frontend", "cloudflare", "mcp"] },
   { re: /^panel[/]/, targets: ["frontend"] },
   { re: /^app\/cloudflare-worker\//, targets: ["cloudflare"] },
   { re: /^app\/mcp-worker\//, targets: ["mcp"] },
   // Website scaffold: validate:website fails closed until a real lane exists.
   { re: /^app\/website\//, targets: ["website"] },
-  // panel/plugin is compiled into the frontend build (tsc -p plugin/tsconfig.json)
-  // and bundled into the Worker (src/mcp.ts -> ../../plugin/server.js), so it
-  // is genuinely shared and both gates apply.
-  { re: /^panel[/]plugin[/]/, targets: ["frontend", "cloudflare"] },
   { re: /^package(-lock)?\.json$/, targets: ["frontend", "cloudflare"] },
   // Release infrastructure gates both delivery paths.
   { re: /^\.github\/workflows\//, targets: ["frontend", "cloudflare"] },
