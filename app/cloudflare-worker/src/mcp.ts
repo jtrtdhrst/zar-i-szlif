@@ -22,10 +22,10 @@
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { createPluginServer } from "../../plugin/server.js";
-import { QdrantClient } from "../../plugin/knowledge/qdrant.js";
-import { deterministicEmbed, workersAiEmbed, type EmbedFn } from "../../plugin/knowledge/embeddings.js";
-import { COLLECTION_NAME } from "../../plugin/knowledge/schema.js";
+import { createPluginServer } from "../../../panel/plugin/server.js";
+import { QdrantClient } from "../../../panel/plugin/knowledge/qdrant.js";
+import { deterministicEmbed, workersAiEmbed, type EmbedFn } from "../../../panel/plugin/knowledge/embeddings.js";
+import { COLLECTION_NAME } from "../../../panel/plugin/knowledge/schema.js";
 import { resolveCanonicalScope, type VerifiedGrant } from "./identity";
 import { getGoogleAppId, injectWidgetAuth, type WidgetAuthConfig } from "./widget-auth";
 
