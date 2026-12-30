@@ -11,9 +11,6 @@
   },
   "watch_paths": [
     "panel/**",
-    "panel/plugin/**",
-    "panel/package.json",
-    "panel/package-lock.json",
     "package.json",
     "package-lock.json",
     "scripts/lint.mjs",
