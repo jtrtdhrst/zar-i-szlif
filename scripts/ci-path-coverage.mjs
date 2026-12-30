@@ -96,7 +96,7 @@ export const PROJECT_MAP = [
   {
     id: "291fecff-2f36-44bc-ba39-cae853f6e90c",
     name: "01 · Produkt / Panel aplikacji",
-    roots: ["panel", "app/plugin", "app/cloudflare-worker", "registry"],
+    roots: ["panel", "panel/plugin", "app/cloudflare-worker", "registry"],
     lanes: ["frontend", "cloudflare", "non-release"],
   },
   {
