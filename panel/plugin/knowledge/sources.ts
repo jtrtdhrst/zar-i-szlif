@@ -50,8 +50,8 @@ export function loadAllowedDocuments(repoRoot: string, sourceVersion: string): S
     const rel = `app/cloudflare-worker/dokumenty-prawne/${d}/worker.js`;
     add("legal", `legal/${d}`, rel, stripWorkerHtml(readFileSync(join(repoRoot, rel), "utf8")));
   }
-  add("runtime-doc", "runtime-doc", "app/documentation.md",
-    runtimeDocSection(readFileSync(join(repoRoot, "app/documentation.md"), "utf8")));
+  add("runtime-doc", "runtime-doc", "panel/documentation.md",
+    runtimeDocSection(readFileSync(join(repoRoot, "panel/documentation.md"), "utf8")));
   void ALLOWED_SOURCES;
   return docs;
 }
