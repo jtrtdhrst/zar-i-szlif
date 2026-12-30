@@ -447,7 +447,7 @@ test("Product Web Coolify watch paths track artifact-producing build inputs, not
   assert.equal(matches("panel/plugin/tsconfig.json"), true);
   assert.deepEqual(
     manifest.watch_paths.filter((entry) => entry === "panel/**" || (entry.startsWith("app/") && entry.endsWith("/**"))),
-    ["panel/**", "panel/plugin/**"],
+    ["panel/**"],
     "only the Web application and its plugin may be watched; other app roots keep their own release scope",
   );
 
