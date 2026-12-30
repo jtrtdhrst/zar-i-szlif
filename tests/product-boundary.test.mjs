@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 test("recovered product web app is buildable from this repo", () => {
-  for (const file of ["app/package.json", "panel/Dockerfile", "panel/scripts/build-static.mjs", "ops/coolify/Dockerfile", "ops/coolify/nginx.conf", "registry/kompas/ui/kompas-button.js"]) assert.ok(existsSync(file), "missing product build input: " + file);
+  for (const file of ["panel/package.json", "panel/Dockerfile", "panel/scripts/build-static.mjs", "ops/coolify/Dockerfile", "ops/coolify/nginx.conf", "registry/kompas/ui/kompas-button.js"]) assert.ok(existsSync(file), "missing product build input: " + file);
   assert.equal(existsSync("app/web"), false, "the panel has one canonical source folder");
 });
 test("product and infrastructure repositories stay separate", () => {
