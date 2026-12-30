@@ -17,8 +17,8 @@ on:
       - 'ops/service-build-roots.json'
       - 'package.json'
       - 'package-lock.json'
-      - 'app/package.json'
-      - 'app/package-lock.json'
+      - 'panel/package.json'
+      - 'panel/package-lock.json'
       - 'mcp/product-host/**'
       - 'mcp/product-host/package.json'
       - 'mcp/product-host/package-lock.json'
@@ -79,7 +79,7 @@ jobs:
             else if (importedRegistryPaths.includes(changedPath) || webConfigPaths.includes(changedPath)) selected.add('web');
             else if (changedPath.startsWith('ops/mascot-worker/') || /^scripts\/mascot-factory(?:-service)?\.mjs$/.test(changedPath)) selected.add('mascot');
             else if (changedPath.startsWith('mcp/product-host/')) selected.add('mcp');
-            else if (['package.json', 'package-lock.json', 'app/package.json', 'app/package-lock.json'].includes(changedPath)) return allRoots();
+            else if (['package.json', 'package-lock.json', 'panel/package.json', 'panel/package-lock.json'].includes(changedPath)) return allRoots();
             else if (['mcp/product-host/package.json', 'mcp/product-host/package-lock.json'].includes(changedPath)) selected.add('mcp');
             else if (changedPath === 'ops/service-build-roots.json') return allRoots();
             else if (changedPath === '.github/workflows/product-build-root-verification.yml' ||
@@ -136,7 +136,7 @@ jobs:
           const triggerPaths = workflow.split('    paths:\n')[1]?.split('\n\npermissions:')[0] ?? '';
           for (const requiredTrigger of [
             "'app/**'", "'panel/**'", "'registry/kompas/**'", "'ops/coolify/**'", "'ops/mascot-worker/**'", "'mcp/product-host/**'",
-            "'package-lock.json'", "'app/package-lock.json'", "'mcp/product-host/package-lock.json'",
+            "'package-lock.json'", "'panel/package-lock.json'", "'mcp/product-host/package-lock.json'",
             "'scripts/mascot-factory.mjs'", "'scripts/mascot-factory-service.mjs'",
             "'.github/workflows/product-build-root-verification.yml'"
           ]) assert.ok(triggerPaths.includes(requiredTrigger), `missing workflow trigger: ${requiredTrigger}`);
@@ -150,7 +150,7 @@ jobs:
             [['mcp/product-host/src/index.ts'], ['mcp']],
             [['mcp/product-host/package-lock.json'], ['mcp']],
             [['package-lock.json'], ['web', 'mascot', 'mcp']],
-            [['app/package-lock.json'], ['web', 'mascot', 'mcp']],
+            [['panel/package-lock.json'], ['web', 'mascot', 'mcp']],
             [['ops/service-build-roots.json'], ['web', 'mascot', 'mcp']],
             [['tests/mascot-factory.test.mjs'], []],
             [['docs/README.md'], []],
