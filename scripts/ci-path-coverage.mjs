@@ -29,7 +29,6 @@ export const COVERAGE_RULES = [
   { re: /^app\/documentation\.md$/, lane: "non-release" },
   { re: /^app\/package(-lock)?\.json$/, lane: "frontend" },
   { re: /^panel\//, lane: "frontend" },
-  { re: /^app\/plugin\//, lane: "frontend" },
   { re: /^app\/cloudflare-worker\//, lane: "cloudflare" },
   { re: /^app\/mcp-worker\//, lane: "mcp" },
   // Scaffold only. The dedicated lane fails closed once real source appears,
