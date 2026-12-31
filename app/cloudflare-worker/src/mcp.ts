@@ -1,3 +1,4 @@
+import { hasMauticContactWriteScope, MAUTIC_CONTACT_WRITE_SCOPE } from "./identity";
 import { applyMauticContactAction, type MauticEnv } from "./mautic";
 // Produkcyjny entrypoint MCP na Cloudflare Workers (KOMAA-446).
 //
@@ -226,7 +227,9 @@ export function createKompasMcpHandler(options: KompasMcpOptions): ExportedHandl
         securityScopes: ["kompas.read", "offline_access"],
       });
       registerWorkerTools(server);
-      registerMauticContactActionTool(server, env, grant);
+      if (isMauticContactActionAuthorized(grant)) {
+        registerMauticContactActionTool(server, env, grant);
+      }
 
       // Bezstanowy Streamable HTTP: nowy serwer per request, zero sesji.
       const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined });
@@ -276,4 +279,7 @@ function registerMauticContactActionTool(
       };
     },
   );
+}
+export function isMauticContactActionAuthorized(grant: VerifiedGrant): boolean {
+  return hasMauticContactWriteScope(grant);
 }
