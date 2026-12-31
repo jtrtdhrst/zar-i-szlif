@@ -1,4 +1,4 @@
-import { canonicalContactEmail, type VerifiedGrant } from "./identity";
+import { canonicalContactEmail, hasMauticContactWriteScope, type VerifiedGrant } from "./identity";
 // mautic.ts
 // Server-side Mautic contact upsert for verified Product registrations.
 //
@@ -1102,6 +1102,9 @@ export async function applyMauticContactAction(
     email = canonicalContactEmail(grant);
   } catch {
     return newActionResult("denied", "unauthorized", "A verified signed-in account is required for this Mautic contact action.");
+  }
+  if (!hasMauticContactWriteScope(grant)) {
+    return newActionResult("denied", "insufficient_scope", "The Mautic contact action requires the kompas.mautic.write scope.");
   }
   const parsedTags = normalizeActionTags(input.tags);
   const parsedPoints = normalizeActionPoints(input.points);
