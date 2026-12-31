@@ -1,3 +1,11 @@
+import {
+  MauticActionForbiddenError,
+  MauticContactAmbiguousError,
+  MauticContactNotFoundError,
+  MauticEmailConfirmationError,
+  MauticUpstreamError,
+} from "./mautic-contact-actions.ts";
+import type { MauticContactActionService } from "./mautic-contact-actions.ts";
 // HTTP surface:
 //   GET  /health                                  public liveness/readiness
 //   GET  /__release.json                          public runtime provenance (repo + exact commit)
@@ -62,13 +70,16 @@ const CORS_HEADERS = "authorization, content-type, cache-control, pragma";
 const CORS_MAX_AGE_SECONDS = 600;
 
 const GOOGLE_INTEGRATION_PREFIX = "/api/integrations/google";
+const MAUTIC_INTEGRATION_PREFIX = "/api/integrations/mautic";
 
 function isApiPath(pathname: string): boolean {
   return (
     pathname === "/api/tasks" ||
     pathname.startsWith("/api/tasks/") ||
     pathname === GOOGLE_INTEGRATION_PREFIX ||
-    pathname.startsWith(`${GOOGLE_INTEGRATION_PREFIX}/`)
+    pathname.startsWith(`${GOOGLE_INTEGRATION_PREFIX}/`) ||
+    pathname === MAUTIC_INTEGRATION_PREFIX ||
+    pathname.startsWith(`${MAUTIC_INTEGRATION_PREFIX}/`)
   );
 }
 
@@ -81,6 +92,7 @@ export interface AppDeps {
   teamTasks: TeamTaskService;
   teams: TeamService;
   googleIntegration?: GoogleIntegrationService | undefined;
+  mauticContactActions?: MauticContactActionService | undefined;
 }
 
 class HttpError extends Error {
@@ -172,6 +184,18 @@ function readNumber(record: Record<string, unknown>, field: string): number | un
   return value;
 }
 
+function readStringArray(record: Record<string, unknown>, field: string): string[] | undefined {
+  const value = record[field];
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value)) throw new InvalidArgumentError(`${field} must be an array of strings`);
+  const result: string[] = [];
+  for (const item of value) {
+    if (typeof item !== "string") throw new InvalidArgumentError(`${field} must be an array of strings`);
+    result.push(item);
+  }
+  return result;
+}
+
 function intParam(raw: string | null, fallback: number, name: string): number {
   if (raw === null) return fallback;
   const value = Number(raw);
@@ -180,7 +204,7 @@ function intParam(raw: string | null, fallback: number, name: string): number {
 }
 
 export function createApp(deps: AppDeps): Server {
-  const { config, logger, authenticate, repository, tasks, teamTasks, teams, googleIntegration } = deps;
+  const { config, logger, authenticate, repository, tasks, teamTasks, teams, googleIntegration, mauticContactActions } = deps;
   const challenge = `Bearer resource_metadata="${config.publicOrigin}/.well-known/oauth-protected-resource"`;
 
   /**
@@ -336,6 +360,28 @@ export function createApp(deps: AppDeps): Server {
       sendJson(res, status, { error: "google_upstream_error", retryable: error.retryable });
       return;
     }
+    if (error instanceof MauticActionForbiddenError) {
+      sendJson(res, 403, { error: "mautic_action_forbidden" });
+      return;
+    }
+    if (error instanceof MauticEmailConfirmationError) {
+      sendJson(res, 403, { error: "email_confirmation_required" });
+      return;
+    }
+    if (error instanceof MauticContactNotFoundError) {
+      sendJson(res, 404, { error: "mautic_contact_not_found" });
+      return;
+    }
+    if (error instanceof MauticContactAmbiguousError) {
+      sendJson(res, 409, { error: "mautic_contact_ambiguous" });
+      return;
+    }
+    if (error instanceof MauticUpstreamError) {
+      logger.warn("mautic integration upstream failure", { status: error.status, retryable: error.retryable });
+      const status = error.status === 429 ? 429 : 502;
+      sendJson(res, status, { error: "mautic_upstream_error", retryable: error.retryable });
+      return;
+    }
     if (error instanceof HttpError) {
       sendJson(res, error.status, { error: error.message });
       return;
@@ -408,6 +454,32 @@ export function createApp(deps: AppDeps): Server {
         return;
       }
       sendJson(res, 405, { error: "method_not_allowed" }, { allow: "GET, POST, PATCH" });
+    } catch (error) {
+      sendApiError(res, error);
+    }
+  }
+
+  async function handleMauticIntegrationApi(
+    req: IncomingMessage,
+    res: ServerResponse,
+    pathname: string,
+  ): Promise<void> {
+    const caller = await authenticateCaller(req, res, "integrations");
+    if (caller === null) return;
+    try {
+      if (pathname !== `${MAUTIC_INTEGRATION_PREFIX}/contact-action` || req.method !== "POST") {
+        sendJson(res, 405, { error: "method_not_allowed" }, { allow: "POST" });
+        return;
+      }
+      if (!mauticContactActions) {
+        sendJson(res, 503, { error: "mautic_action_unavailable" });
+        return;
+      }
+      const record = asRecord(await readJsonBody(req));
+      const tags = readStringArray(record, "tags");
+      const points = readNumber(record, "points");
+      const result = await mauticContactActions.apply(caller.accessToken, caller.actor, { tags, points });
+      sendJson(res, 200, result);
     } catch (error) {
       sendApiError(res, error);
     }
@@ -577,6 +649,10 @@ export function createApp(deps: AppDeps): Server {
           pathname.startsWith(`${GOOGLE_INTEGRATION_PREFIX}/`)
         ) {
           await handleGoogleIntegrationApi(req, res, pathname);
+          return;
+        }
+        if (pathname === MAUTIC_INTEGRATION_PREFIX || pathname.startsWith(`${MAUTIC_INTEGRATION_PREFIX}/`)) {
+          await handleMauticIntegrationApi(req, res, pathname);
           return;
         }
         sendJson(res, 404, { error: "not_found" });
