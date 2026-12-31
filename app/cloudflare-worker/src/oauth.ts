@@ -1,4 +1,3 @@
-import { MAUTIC_CONTACT_WRITE_SCOPE } from "./identity";
 // oauth.ts
 // Owija handler MCP w OAuth 2.1 (Authorization Code + PKCE S256) z biblioteki
 // @cloudflare/workers-oauth-provider.
@@ -21,7 +20,7 @@ import { createKompasMcpHandler, type KompasMcpEnv } from "./mcp";
 
 /** `offline_access` jest ogłaszane, żeby klient (ChatGPT) mógł odświeżać grant
  *  po wygaśnięciu tokenu; bez niego połączenie cicho traci dostęp. */
-export const MCP_SCOPES = ["kompas.read", MAUTIC_CONTACT_WRITE_SCOPE, "offline_access"] as const;
+export const MCP_SCOPES = ["kompas.read", "offline_access"] as const;
 
 export interface KompasOAuthEnv extends GoogleAuthHandlerEnv, KompasMcpEnv {}
 
