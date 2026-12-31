@@ -782,7 +782,7 @@ describe("mautic authorized contact action", function () {
       return json({}, 500);
     });
     const result = await applyMauticContactAction(
-      { googleSub: "google-sub", email: "User@Example.com", emailVerified: true },
+      { googleSub: "google-sub", email: "User@Example.com", emailVerified: true, scopes: ["kompas.read", "kompas.mautic.write", "offline_access"] },
       { tags: ["product-tag"], points: 5 },
       ENV,
       { fetchImpl, now: function () { return NOW; }, log: function () {} },
@@ -830,7 +830,7 @@ describe("mautic authorized contact action", function () {
       return json({}, 500);
     });
     const result = await applyMauticContactAction(
-      { googleSub: "google-sub", email: "user@example.com", emailVerified: true },
+      { googleSub: "google-sub", email: "user@example.com", emailVerified: true, scopes: ["kompas.read", "kompas.mautic.write", "offline_access"] },
       { tags: ["Product-Tag"] },
       ENV,
       { fetchImpl, now: function () { return NOW; }, log: function () {} },
@@ -858,7 +858,7 @@ describe("mautic authorized contact action", function () {
     expect(noCalls.calls.length).toBe(0);
 
     const noGrant = await applyMauticContactAction(
-      { email: "user@example.com", emailVerified: true },
+      { email: "user@example.com", emailVerified: true, scopes: ["kompas.read", "kompas.mautic.write", "offline_access"] },
       { tags: ["product-tag"] },
       ENV,
       { fetchImpl: noCalls, now: function () { return NOW; }, log: function () {} },
@@ -869,7 +869,7 @@ describe("mautic authorized contact action", function () {
 
     const missingFetch = fakeFetch(function () { return json({ total: "0", contacts: {} }); });
     const missing = await applyMauticContactAction(
-      { googleSub: "google-sub", email: "user@example.com", emailVerified: true },
+      { googleSub: "google-sub", email: "user@example.com", emailVerified: true, scopes: ["kompas.read", "kompas.mautic.write", "offline_access"] },
       { tags: ["product-tag"], points: 5 },
       ENV,
       { fetchImpl: missingFetch, now: function () { return NOW; }, log: function () {} },
@@ -889,7 +889,7 @@ describe("mautic authorized contact action", function () {
       });
     });
     const ambiguous = await applyMauticContactAction(
-      { googleSub: "google-sub", email: "user@example.com", emailVerified: true },
+      { googleSub: "google-sub", email: "user@example.com", emailVerified: true, scopes: ["kompas.read", "kompas.mautic.write", "offline_access"] },
       { tags: ["product-tag"], points: 5 },
       ENV,
       { fetchImpl: ambiguousFetch, now: function () { return NOW; }, log: function () {} },
@@ -917,7 +917,7 @@ describe("mautic authorized contact action", function () {
       return json({}, 500);
     });
     const result = await applyMauticContactAction(
-      { googleSub: "google-sub", email: "user@example.com", emailVerified: true },
+      { googleSub: "google-sub", email: "user@example.com", emailVerified: true, scopes: ["kompas.read", "kompas.mautic.write", "offline_access"] },
       { points: 5 },
       ENV,
       { fetchImpl, now: function () { return NOW; }, log: function () {} },
@@ -957,7 +957,7 @@ describe("mautic authorized contact action", function () {
       return json({}, 500);
     });
     const result = await applyMauticContactAction(
-      { googleSub: "google-sub", email: "user@example.com", emailVerified: true },
+      { googleSub: "google-sub", email: "user@example.com", emailVerified: true, scopes: ["kompas.read", "kompas.mautic.write", "offline_access"] },
       { tags: ["product-tag"], points: 5 },
       ENV,
       { fetchImpl, now: function () { return NOW; }, log: function () {} },
@@ -988,7 +988,7 @@ describe("mautic authorized contact action", function () {
       return json({}, 500);
     });
     const result = await applyMauticContactAction(
-      { googleSub: "google-sub", email: "user@example.com", emailVerified: true },
+      { googleSub: "google-sub", email: "user@example.com", emailVerified: true, scopes: ["kompas.read", "kompas.mautic.write", "offline_access"] },
       { points: 5 },
       ENV,
       { fetchImpl, now: function () { return NOW; }, log: function () {} },
@@ -999,5 +999,29 @@ describe("mautic authorized contact action", function () {
     expect(result.points.before).toBe(10);
     expect(result.points.observedAfter).toBe(10);
     expect(state.pointPosts).toBe(1);
+  });
+});
+describe("mautic contact action scope denial", function () {
+  it("denies read-only, missing and wrong scopes before any Mautic request", async function () {
+    const grants = [
+      { googleSub: "google-sub", email: "user@example.com", emailVerified: true, scopes: ["kompas.read", "offline_access"] },
+      { googleSub: "google-sub", email: "user@example.com", emailVerified: true },
+      { googleSub: "google-sub", email: "user@example.com", emailVerified: true, scopes: [] },
+      { googleSub: "google-sub", email: "user@example.com", emailVerified: true, scopes: ["kompas.read", "kompas.mautic.read"] },
+      { googleSub: "google-sub", email: "user@example.com", emailVerified: true, scopes: "kompas.mautic.write" },
+    ];
+    for (const grant of grants) {
+      const fetchImpl = fakeFetch(function () { return json({}, 500); });
+      const result = await applyMauticContactAction(
+        grant,
+        { tags: ["product-tag"], points: 5 },
+        ENV,
+        { fetchImpl, now: function () { return NOW; }, log: function () {} },
+      );
+      expect(result.ok).toBe(false);
+      expect(result.outcome).toBe("denied");
+      expect(result.reason).toBe("insufficient_scope");
+      expect(fetchImpl.calls.length).toBe(0);
+    }
   });
 });
