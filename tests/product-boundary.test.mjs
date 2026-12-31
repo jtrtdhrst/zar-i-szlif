@@ -15,3 +15,37 @@ test("recovering product runtime must not reactivate Cloudflare Worker publishin
   assert.match(dockerfile, /COPY --from=build \/app\/panel\/dist/);
   assert.match(dockerfile, /nginx:alpine/);
 });
+
+test("legacy code-index metadata and active references are removed without dropping decisions", () => {
+  const legacy = ["repo", "wise"].join("");
+  const legacyDir = "." + legacy;
+  assert.equal(existsSync(legacyDir), false, "legacy metadata directory must be removed");
+  for (const file of [
+    "scripts/ci-path-coverage.mjs",
+    "docs/knowledge/AGENT-LOOKUP.md",
+    "docs/decisions/0002-product-runtime-evidence.md",
+    "docs/architecture/CURRENT-RUNTIME-2026-11-09.md",
+    "docs/native-release-pipeline.md",
+  ]) {
+    assert.doesNotMatch(readFileSync(file, "utf8"), new RegExp(legacy, "i"), file);
+  }
+  for (const decision of [
+    "docs/decisions/0001-product-repository-owner.md",
+    "docs/decisions/0002-product-runtime-evidence.md",
+  ]) assert.ok(existsSync(decision), decision);
+});
+
+test("active Worker configuration has no retired vector index and keeps Qdrant knowledge", () => {
+  for (const file of [
+    "app/cloudflare-worker/wrangler.jsonc",
+    "app/cloudflare-worker/wrangler.panel.jsonc",
+    "app/mcp-worker/wrangler.jsonc",
+  ]) {
+    assert.doesNotMatch(readFileSync(file, "utf8"), /vectorize/i, file);
+  }
+  for (const file of [
+    "panel/plugin/knowledge/qdrant.ts",
+    "panel/plugin/knowledge/retrieval.ts",
+    "panel/plugin/knowledge/mcp-tools.ts",
+  ]) assert.ok(existsSync(file), file);
+});

@@ -6,5 +6,5 @@ Use the acting role's native Multica Docs and GitHub access. Workspace Docs are 
 - Read the native Multica issue, its current workflow stage and relevant receipts for scope, owner and handoff. Docs do not replace issue state or current provider/runtime verification.
 - Inspect the canonical GitHub repository and exact requested SHA. Use source manifests, tests and the current diff to establish code facts; check GitHub for the current PR head, base and checks. An open PR is not `main`, and neither a merge nor green CI proves deployment.
 - Verify live provider and Coolify settings through the authorized role when the task needs runtime claims. Record what is observed separately from checked-in intent; mark unavailable evidence `NOT_VERIFIED` with its owner and re-entry condition.
-- Repowise is suspended and is not the lookup authority. Do not enable it or rely on its index unless a new owner decision explicitly authorizes that use.
+- Do not treat an external code index or legacy index summary as the lookup authority; verify from checked source, manifests, tests and the exact Git SHA.
 - Paperclip pages are preserved history only, not active Multica instructions.

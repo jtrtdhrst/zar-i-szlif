@@ -1,4 +1,4 @@
-// Build-time host for the published Plasmic user panel.
+// Build-time host for the published Plasmic Cloud user panel.
 //
 // The Product repo has no Plasmic runtime, so the published page is rendered
 // to static HTML during the web build by `vendor/panel-ssr.mjs` and shipped as
@@ -12,10 +12,10 @@
 
 import { readFileSync } from "node:fs";
 
-// The only authorized Plasmic host for this project. Never make it
-// configurable: the project token must not be sent to another origin.
-export const PLASMIC_HOST = "https://plasmic.kompaszbiorek.pl";
-export const DEFAULT_PROJECT_ID = "uSQPKY9PsZvrZSxJGSdBbi";
+// Official Plasmic Cloud hosts. Never make them configurable: the project
+// token and server-data queries must only reach the official Cloud origins.
+export const PLASMIC_HOST = "https://studio.plasmic.app";
+export const PLASMIC_DATA_HOST = "https://data.plasmic.app";
 
 const PROJECT_ID = /^[A-Za-z0-9]{6,64}$/;
 const API_TOKEN = /^[^\s"'<>`]{8,512}$/;
@@ -38,9 +38,9 @@ function readProjectToken(env, readSecret) {
 }
 
 /**
- * Resolve the Plasmic build configuration from the environment.
- * Returns null unless a token and a valid project id are present, so an
- * unconfigured build fails closed to the `/auth/` fallback.
+ * Resolve the official Plasmic Cloud build configuration from the environment.
+ * Returns null unless an explicitly provisioned project id and token are
+ * present, so an unconfigured build fails closed to the `/auth/` fallback.
  */
 export function parsePlasmicConfig(
   env = {},
@@ -48,7 +48,7 @@ export function parsePlasmicConfig(
 ) {
   const token = readProjectToken(env, readSecret);
   if (!token) return null;
-  const projectId = String(env.PRODUCT_PLASMIC_PROJECT_ID ?? "").trim() || DEFAULT_PROJECT_ID;
+  const projectId = String(env.PRODUCT_PLASMIC_PROJECT_ID ?? "").trim();
   const component = String(env.PRODUCT_PLASMIC_COMPONENT ?? "").trim();
   const revision = String(env.PRODUCT_PLASMIC_REVISION ?? "").trim();
   if (!PROJECT_ID.test(projectId) || !API_TOKEN.test(token)) return null;
@@ -219,11 +219,11 @@ export async function buildPanelLogin({
       html: renderPanelLoginPage({ status: "fallback_unconfigured" }),
     };
   }
-  // The published loader hardcodes data.plasmic.app for server-data queries;
-  // point them at the same authorized WAB host as the loader so the project
-  // token and queries never leave the authorized origin.
+  // The published loader sends server-data queries to data.plasmic.app.
+  // Pin that official Cloud data host explicitly so an ambient global cannot
+  // redirect queries to another origin.
   const previousDataHost = globalThis.__PLASMIC_DATA_HOST;
-  globalThis.__PLASMIC_DATA_HOST = config.host;
+  globalThis.__PLASMIC_DATA_HOST = PLASMIC_DATA_HOST;
   let design = null;
   let reason = "";
   let diagnostic = "";

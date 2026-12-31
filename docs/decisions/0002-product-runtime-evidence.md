@@ -6,7 +6,7 @@ date: 2026-11-09
 # ADR 002: Deployment is not inferred from code or a PR
 
 ## Context
-Repowise indexes Git history, and Paperclip Wiki includes historical release claims. Neither a successful index nor merged PR proves what is currently serving traffic.
+External code indexes and historical Paperclip Wiki pages include release claims. Neither a successful index nor a merged PR proves what is currently serving traffic.
 
 ## Decision
 For claims of a live Product release, require exact Git SHA, deployed artifact/config identification and actual endpoint readback. When evidence is absent, label the claim UNVERIFIED.

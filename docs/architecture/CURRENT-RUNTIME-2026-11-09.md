@@ -23,8 +23,8 @@ See [Paperclip Wiki source archive](../knowledge/PAPERCLIP-ARCHIVE-INDEX.md) for
 
 ## Agent verification contract
 
-1. Call Repowise `list_repos` and choose `product`; compare indexed SHA with the requested ref and deployed release.
-2. For integration work, query `harness` too; verify real provider and consumer URLs, route registration, auth model and live image. Do not accept matching generic HTTP endpoints as proof.
+1. Compare the checked GitHub SHA with the requested ref and deployed release.
+2. For integration work, inspect the Harness repository too; verify real provider and consumer URLs, route registration, auth model and live image. Do not accept matching generic HTTP endpoints as proof.
 3. Derive tests and impact from actual source, not from automatically generated prose.
 4. Treat an unmerged PR, green CI or stale Paperclip Wiki page as **not deployed**.
 5. Record missing evidence and separately classify implementation, review, release and live readback.
