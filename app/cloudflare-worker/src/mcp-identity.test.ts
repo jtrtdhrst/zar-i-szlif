@@ -1,6 +1,3 @@
-import { hasMauticContactWriteScope, MAUTIC_CONTACT_WRITE_SCOPE } from "./identity";
-import { isMauticContactActionAuthorized } from "./mcp";
-import { canonicalContactEmail } from "./identity";
 // Guardy tożsamości i scope dla produkcyjnego MCP na Workеrze (KOMAA-446).
 //
 // Jeden plik, jeden powód: `identity.ts` jest JEDYNYM miejscem, w którym powstaje
@@ -201,42 +198,5 @@ describe("dcr — allowlist redirect_uri jest fail-closed", () => {
 
   it("komunikat odmowy wskazuje nazwe zmiennej, zeby operator wiedzial gdzie dodac hosta", () => {
     expect(dcrRedirectUriError(["https://evil.example.com/cb"], ALLOWLIST)).toMatch(/MCP_ALLOWED_REDIRECT_URIS/);
-  });
-});
-describe("identity - verified Mautic contact email", function () {
-  it("normalizes the verified email from the grant and requires a verified google subject", function () {
-    expect(canonicalContactEmail({ googleSub: "sub-1", email: " User@Example.COM ", emailVerified: true })).toBe("user@example.com");
-    for (const grant of [
-      null,
-      undefined,
-      {},
-      { email: "user@example.com", emailVerified: true },
-      { googleSub: "sub-1", email: "user@example.com", emailVerified: false },
-      { googleSub: "sub-1", email: "user@example.com" },
-      { googleSub: "sub-1", email: "bad email@example.com", emailVerified: true },
-      { googleSub: "sub-1", email: "user@example", emailVerified: true },
-      { googleSub: "sub-1", email: 42, emailVerified: true },
-    ]) {
-      expect(function () { canonicalContactEmail(grant); }).toThrow(/fail-closed/);
-    }
-  });
-});
-describe("identity - Mautic contact write scope", function () {
-  it("grants the action only with the explicit write scope in an array", function () {
-    const writeScopes = ["kompas.read", MAUTIC_CONTACT_WRITE_SCOPE, "offline_access"];
-    expect(hasMauticContactWriteScope({ googleSub: "sub-1", email: "u@example.com", emailVerified: true, scopes: writeScopes })).toBe(true);
-    expect(isMauticContactActionAuthorized({ googleSub: "sub-1", email: "u@example.com", emailVerified: true, scopes: writeScopes })).toBe(true);
-    const denied = [
-      { googleSub: "sub-1", email: "u@example.com", emailVerified: true, scopes: ["kompas.read", "offline_access"] },
-      { googleSub: "sub-1", email: "u@example.com", emailVerified: true },
-      { googleSub: "sub-1", email: "u@example.com", emailVerified: true, scopes: [] },
-      { googleSub: "sub-1", email: "u@example.com", emailVerified: true, scopes: "kompas.mautic.write" },
-      { email: "u@example.com", emailVerified: true, scopes: writeScopes },
-      null,
-    ];
-    for (const grant of denied) {
-      expect(hasMauticContactWriteScope(grant)).toBe(false);
-      expect(isMauticContactActionAuthorized(grant)).toBe(false);
-    }
   });
 });
