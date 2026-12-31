@@ -339,6 +339,10 @@ function parseToolPayload(result: { [key: string]: unknown }): unknown {
   return null;
 }
 
+export interface MauticContactActionServiceContract {
+  apply(accessToken: string, actor: { sub: string }, input: MauticContactActionInput): Promise<MauticContactActionResult>;
+}
+
 export class MauticContactActionService {
   private readonly config: MauticContactActionConfig;
   private readonly supabase: { url: string; anonKey: string };
