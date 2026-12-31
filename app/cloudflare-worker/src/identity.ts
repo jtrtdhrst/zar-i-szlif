@@ -74,3 +74,20 @@ export interface CanonicalScope {
 export function resolveCanonicalScope(grant: VerifiedGrant | null | undefined): CanonicalScope {
   return { googleSub: canonicalUserId(grant), workspaceIds: canonicalWorkspaceIds(grant) };
 }
+export function canonicalContactEmail(grant: VerifiedGrant | null | undefined): string {
+  canonicalUserId(grant);
+  if (grant?.emailVerified !== true) {
+    throw new Error("Brak autoryzacji: grant OAuth bez zweryfikowanego adresu e-mail (fail-closed).");
+  }
+  const raw = typeof grant?.email === "string" ? grant.email.trim().toLowerCase() : "";
+  if (Math.min(raw.length, 1) !== 1 || Math.max(raw.length, 254) !== 254 || /\s/.test(raw)) {
+    throw new Error("Brak autoryzacji: grant OAuth bez poprawnego adresu e-mail (fail-closed).");
+  }
+  const parts = raw.split("@");
+  const local = parts[0] ?? "";
+  const domain = parts[1] ?? "";
+  if (parts.length !== 2 || local.length === 0 || domain.length === 0 || !domain.includes(".")) {
+    throw new Error("Brak autoryzacji: grant OAuth bez poprawnego adresu e-mail (fail-closed).");
+  }
+  return raw;
+}
