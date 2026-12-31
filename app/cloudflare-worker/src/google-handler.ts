@@ -41,7 +41,6 @@ export interface AuthProps {
   name: string;
   accessToken?: string;
   accessTokenExpiresAt?: number;
-  scopes?: string[];
 }
 
 export interface GoogleAuthHandlerEnv {
@@ -568,7 +567,6 @@ async function handleCallback(request: Request, env: GoogleAuthHandlerEnv, ctx: 
       name: userInfo.name ?? "",
       accessToken,
       accessTokenExpiresAt: Date.now() + expiresIn * 1000,
-      scopes: normalizeRequestedScopes(oauthReqInfo.scope),
     };
 
     const { redirectTo } = await env.OAUTH_PROVIDER.completeAuthorization({
@@ -596,16 +594,4 @@ async function handleCallback(request: Request, env: GoogleAuthHandlerEnv, ctx: 
     }
     return json({ error: "server_error", error_description: "Nie udało się zakończyć logowania" }, 502);
   }
-}
-function normalizeRequestedScopes(scope: unknown): string[] {
-  const raw: unknown[] = Array.isArray(scope) ? scope : typeof scope === "string" ? [scope] : [];
-  const scopes: string[] = [];
-  for (const value of raw) {
-    if (typeof value !== "string") continue;
-    for (const part of value.split(" ")) {
-      const trimmed = part.trim();
-      if (trimmed.length !== 0) scopes.push(trimmed);
-    }
-  }
-  return scopes;
 }
