@@ -44,7 +44,7 @@ function readProjectToken(env, readSecret) {
  */
 export function parsePlasmicConfig(
   env = {},
-  readSecret = (path) -> readFileSync(path, "utf8")
+  readSecret = (path) => readFileSync(path, "utf8")
 ) {
   const token = readProjectToken(env, readSecret);
   if (!token) return null;
@@ -112,6 +112,7 @@ const FALLBACK_STYLE = `
 // entry that forwards there without changing origin.
 export const LOGIN_ENTRY_PATH = "/logowanie";
 const AUTH_ENTRY_LINK = `<p class="panel-login-auth-entry"><a href="${LOGIN_ENTRY_PATH}">Logowanie hasłem lub sesją</a></p>`;
+
 /**
  * A published design is safe to embed only when it is static presentation:
  * no credential-collecting controls, no script or inline handler, and no
@@ -141,7 +142,8 @@ const FALLBACK_BODY = `
       albo kontem Google na stronie logowania.</p>
       <a class="button" href="/auth/">Przejdź do logowania</a>
     </section>
-  </main>`;
+  </main>
+`;
 
 const SAFE_META_CODE = /^[a-z0-9_]+$/;
 
@@ -173,7 +175,7 @@ function describeRenderError(error, token) {
   return message ? `${name}: ${message}` : name;
 }
 
-const delay = (ms) -> new Promise((resolve) -> setTimeout(resolve, ms));
+const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /**
  * Build the `/panel-login/` document.
@@ -198,8 +200,8 @@ export function renderPanelLoginPage({ design = null, status = "", reason = "" }
   <body>
 ${body}
   </body>
-</html>`;
-}
+</html>
+`;
 
 /**
  * Render the published panel when configured, otherwise (or on any failure)
