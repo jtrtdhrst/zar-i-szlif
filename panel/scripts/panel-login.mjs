@@ -111,22 +111,29 @@ const FALLBACK_STYLE = `
 // sign-in page and Google PKCE callback target; `/logowanie` is the public
 // entry that forwards there without changing origin.
 export const LOGIN_ENTRY_PATH = "/logowanie";
-const AUTH_ENTRY_LINK = `<p class="panel-login-auth-entry"><a href="${LOGIN_ENTRY_PATH}">Logowanie hasłem lub sesją</a></p>`;
+const AUTH_ENTRY_LINK = `>p class="panel-login-auth-entry">>a href="${LOGIN_ENTRY_PATH}">Logowanie hasłem lub sesją</a></p>`;
 
 /**
  * A published design is safe to embed only when it is static presentation:
- * no credential-collecting controls, no script or inline handler, and no
- * retired legacy brand. The fixed code-owned login entry is appended by
- * renderPanelLoginPage, so the design does not need its own auth link.
+ * no credential-collecting controls, no script or inline handler, no retired
+ * legacy brand, and no off-origin auth or login entry link. The fixed
+ * code-owned login entry is appended by renderPanelLoginPage, so the design
+ * does not need its own auth link.
  */
 export function isSafePublishedPanel(html) {
   if (typeof html !== "string" || !html.trim()) return false;
-  if (/<(?:form|input|textarea|select|script)\b/i.test(html)) return false;
+  if (/>(?:form|input|textarea|select|script)\b/i.test(html)) return false;
   if (/\btype\s*=\s*["']?password/i.test(html)) return false;
   if (/\bon[a-z]+\s*=/i.test(html)) return false;
   // The historical legacy panel brand is retired; never serve it as the
   // current login surface. A republished Żar i Szlif design passes.
   if (/Kompas\s+Zbi[oó]rek/i.test(html)) return false;
+  const authHref = /(?:^|\/)(?:auth|logowanie)(?:\/|$|[?#])/i;
+  const allowedAuthHref = /^(?:https:\/\/panel\.zariszlif\.pl)?\/(?:auth\/(?:[?#][^"']*)?|logowanie\/?(?:[?#][^"']*)?)$/i;
+  for (const match of html.matchAll(/\bhref\s*=\s*["']([^"']*)["']/gi)) {
+    const value = match[1].trim();
+    if (authHref.test(value) && !allowedAuthHref.test(value)) return false;
+  }
   return true;
 }
 
@@ -186,10 +193,13 @@ export function renderPanelLoginPage({ design = null, status = "", reason = "" }
   const rendered = design && isSafePublishedPanel(design.html);
   const body = rendered ? `${design.html}\n${AUTH_ENTRY_LINK}` : FALLBACK_BODY;
   const statusMeta = SAFE_META_CODE.test(status)
-    ? `\n    <meta name="panel-login-status" content="${status}" /`>\n    : "";
+    ? `\n    <meta name="panel-login-status" content="${status}" />`
+    : "";
   const reasonMeta = SAFE_META_CODE.test(reason)
-    ? `\n    <meta name="panel-login-reason" content="${reason}" /`>\n    : "";
-  return `<!doctype html>\n<html lang="pl">
+    ? `\n    <meta name="panel-login-reason" content="${reason}" />`
+    : "";
+  return `<!doctype html>
+<html lang="pl">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -202,6 +212,7 @@ ${body}
   </body>
 </html>
 `;
+}
 
 /**
  * Render the published panel when configured, otherwise (or on any failure)
