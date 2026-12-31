@@ -111,7 +111,7 @@ const FALLBACK_STYLE = `
 // sign-in page and Google PKCE callback target; `/logowanie` is the public
 // entry that forwards there without changing origin.
 export const LOGIN_ENTRY_PATH = "/logowanie";
-const AUTH_ENTRY_LINK = `>p class="panel-login-auth-entry">>a href="${LOGIN_ENTRY_PATH}">Logowanie hasłem lub sesją</a></p>`;
+const AUTH_ENTRY_LINK = `<p class="panel-login-auth-entry"><a href="${LOGIN_ENTRY_PATH}">Logowanie hasłem lub sesją</a></p>`;
 
 /**
  * A published design is safe to embed only when it is static presentation:
