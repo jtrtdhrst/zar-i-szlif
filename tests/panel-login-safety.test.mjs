@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { LOGIN_ENTRY_PATH, isSafePublishedPanel } from "../panel/scripts/panel-login.mjs";
+import { LOGIN_ENTRY_PATH, isSafePublishedPanel, renderPanelLoginPage } from "../panel/scripts/panel-login.mjs";
 
 test("off-origin auth or login links remain unsafe while same-origin entries pass", function () {
   for (const html of [
@@ -22,6 +22,9 @@ test("off-origin auth or login links remain unsafe while same-origin entries pas
   }
 });
 
-test("the fixed code-owned login path remains /logowanie", function () {
+test("the fixed code-owned login link renders as a real same-origin anchor", function () {
+  const html = renderPanelLoginPage({ design: { html: "<main><p>Panel</p></main>" } });
+  assert.match(html, /<p class="panel-login-auth-entry"><a href="\/logowanie">Logowanie hasłem lub sesją<\/a><\/p>/);
+  assert.doesNotMatch(html, />p class="panel-login-auth-entry"/);
   assert.equal(LOGIN_ENTRY_PATH, "/logowanie");
 });
