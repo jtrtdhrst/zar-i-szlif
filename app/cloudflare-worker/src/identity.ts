@@ -34,6 +34,7 @@ export interface VerifiedGrant {
   email?: unknown;
   emailVerified?: unknown;
   workspaceIds?: unknown;
+  scopes?: unknown;
 }
 
 /**
@@ -90,4 +91,19 @@ export function canonicalContactEmail(grant: VerifiedGrant | null | undefined): 
     throw new Error("Brak autoryzacji: grant OAuth bez poprawnego adresu e-mail (fail-closed).");
   }
   return raw;
+}
+export const MAUTIC_CONTACT_WRITE_SCOPE = "kompas.mautic.write";
+
+export function hasMauticContactWriteScope(grant: VerifiedGrant | null | undefined): boolean {
+  try {
+    canonicalUserId(grant);
+  } catch {
+    return false;
+  }
+  const scopes = grant?.scopes;
+  if (!Array.isArray(scopes)) return false;
+  for (const scope of scopes) {
+    if (typeof scope === "string" && scope.trim() === MAUTIC_CONTACT_WRITE_SCOPE) return true;
+  }
+  return false;
 }
