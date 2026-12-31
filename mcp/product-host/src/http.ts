@@ -5,7 +5,7 @@ import {
   MauticEmailConfirmationError,
   MauticUpstreamError,
 } from "./mautic-contact-actions.ts";
-import type { MauticContactActionService } from "./mautic-contact-actions.ts";
+import type { MauticContactActionServiceContract } from "./mautic-contact-actions.ts";
 // HTTP surface:
 //   GET  /health                                  public liveness/readiness
 //   GET  /__release.json                          public runtime provenance (repo + exact commit)
@@ -92,7 +92,7 @@ export interface AppDeps {
   teamTasks: TeamTaskService;
   teams: TeamService;
   googleIntegration?: GoogleIntegrationService | undefined;
-  mauticContactActions?: MauticContactActionService | undefined;
+  mauticContactActions?: MauticContactActionServiceContract | undefined;
 }
 
 class HttpError extends Error {
