@@ -133,8 +133,6 @@ test("the host product MCP lane wins over the broad mcp/** rule", () => {
 test("archived knowledge and scoped decisions have explicit non-release coverage", () => {
   assert.equal(classifyPath("docs/knowledge/paperclip-archive/wiki/concepts/onboarding.md"), "non-release");
   assert.equal(classifyPath("docs/decisions/0001-product-repository-owner.md"), "non-release");
-  assert.equal(classifyPath(".repowise/decisions.yaml"), "non-release");
-  assert.equal(classifyPath(".repowise/unknown.js"), null, "unknown generated file must remain uncovered");
 });
 
 test("an unknown new root fails closed instead of inheriting green CI", () => {

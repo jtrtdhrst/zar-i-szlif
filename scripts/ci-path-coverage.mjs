@@ -49,7 +49,6 @@ export const COVERAGE_RULES = [
   { re: /^\.github\//, lane: "non-release" },
   { re: /^content\//, lane: "non-release" },
   { re: /^docs\//, lane: "non-release" },
-  { re: /^\.repowise\/decisions\.yaml$/, lane: "non-release" },
   // Host-deployed product MCP service: own lane before the broad `mcp/**` rule.
   { re: /^mcp\/product-host\//, lane: "mcp-host" },
   { re: /^mcp\//, lane: "www" },

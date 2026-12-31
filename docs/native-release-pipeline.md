@@ -17,7 +17,7 @@ Status: PROPOSED / NOT DEPLOYED. Canonical Multica issue: ZARI-269 (ZARI-276 was
 4. Verify supported GitHub production environment authorization and Coolify digest deployment on a canary before switching production. Scope deployment authorization to each resource; never promote an unvalidated push.
 5. Enforce a single release writer at cutover. Retire the custom promotion controller and timer only when the equivalent native gates are verified.
 6. Verify live health, release SHA/digest, positive and negative MCP auth/transport checks, mascot readiness without paid rendering, and rollback. Preserve all data. Record evidence in ZARI-269.
-7. Merge and refresh the RepoWise index; verify retrieval against the merged commit.
+7. Merge and verify the merged commit against the intended release path.
 
 ## Audit evidence before this documentation change
 
@@ -26,7 +26,7 @@ Status: PROPOSED / NOT DEPLOYED. Canonical Multica issue: ZARI-269 (ZARI-276 was
 - Product CI on main still uses the previous repository owner. PR #190 corrects it but has not been merged.
 - Legacy product-native-promotion service failed. No native replacement or production release has been demonstrated.
 - Daemon is intentionally stopped pending native runtime reconnection. Do not dispatch agents against unavailable runtime.
-- RepoWise index was at the main SHA above; writing this file to a feature branch does not update the main index.
+- Writing this file to a feature branch does not update main.
 
 ## Acceptance
 
