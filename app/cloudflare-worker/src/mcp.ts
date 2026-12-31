@@ -1,4 +1,4 @@
-import { applyMauticContactAction } from "./mautic";
+import { applyMauticContactAction, type MauticEnv } from "./mautic";
 // Produkcyjny entrypoint MCP na Cloudflare Workers (KOMAA-446).
 //
 // JEDEN Worker-compatible MCP entrypoint: ten sam `createPluginServer` i ten sam
@@ -37,7 +37,7 @@ const WIDGET_URI_LEGACY = "ui://kompas-zbiorek/workspace.html";
  *  Musi odpowiadać `routes` w `wrangler.jsonc` / `wrangler.panel.jsonc`. */
 const SIBLING_HOSTS = ["panel.kompaszbiorek.pl"];
 
-export interface KompasMcpEnv {
+export interface KompasMcpEnv extends MauticEnv {
   /** Kanoniczny origin AS, np. `https://mcp-kompas.kompaszbiorek.pl` (scheme + host). */
   MCP_PUBLIC_ORIGIN?: string;
   /** Allowlist `redirect_uri` dla DCR (RFC 7591) — patrz `dcr.ts`. Fail-closed. */
