@@ -9,11 +9,6 @@ Provenance:
 - Source entry: `renderPlasmicPage({ projectId, token, host, component, revision })`
   using `react@18.3.1`, `react-dom@18.3.1` (`react-dom/server`) and
   `@plasmicapp/loader-react@2.0.34`.
-- Official Plasmic Cloud hosts are `https://studio.plasmic.app` (loader/codegen)
-  and `https://data.plasmic.app` (server-data queries). `panel-login.mjs` pins
-  both. The project ID must be explicitly provisioned in
-  `PRODUCT_PLASMIC_PROJECT_ID` and the token in the protected BuildKit secret
-  `PRODUCT_PLASMIC_API_TOKEN`; no self-hosted host or default project ID is used.
 - Generated with:
   ```sh
   npx esbuild@0.25.12 entry.mjs --bundle --platform=node --format=esm --target=node24 --minify \

@@ -3,7 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
 import {
-  PLASMIC_DATA_HOST,
+  DEFAULT_PROJECT_ID,
   PLASMIC_HOST,
   buildPanelLogin,
   isSafePublishedPanel,
@@ -12,18 +12,13 @@ import {
 } from "./panel-login.mjs";
 
 const TOKEN = "test-project-token-abcdefgh";
-const PROJECT_ID = "cloudPanel01";
 
 test("an unconfigured build falls back to the existing sign-in page", async () => {
-  for (const env of [
-    {},
-    { PRODUCT_PLASMIC_PROJECT_ID: PROJECT_ID },
-    { ["PRODUCT_PLASMIC_API_TOKEN"]: TOKEN },
-  ]) {
+  for (const env of [{}, { PRODUCT_PLASMIC_PROJECT_ID: DEFAULT_PROJECT_ID }]) {
     const result = await buildPanelLogin({ env, render: () => assert.fail("must not render") });
     assert.equal(result.status, "fallback_unconfigured");
     assert.match(result.html, /href="\/auth\/"/);
-    assert.doesNotMatch(result.html, new RegExp(TOKEN));
+    assert.doesNotMatch(result.html, /uSQPKY9PsZvrZSxJGSdBbi/);
   }
 });
 
@@ -32,40 +27,25 @@ test("the token is required and never appears in the output", async () => {
   assert.doesNotMatch(result.html, new RegExp(TOKEN));
 });
 
-test("official Plasmic Cloud configuration is required and validated before rendering", () => {
-  assert.equal(PLASMIC_HOST, "https://studio.plasmic.app");
-  assert.equal(PLASMIC_DATA_HOST, "https://data.plasmic.app");
-  const config = parsePlasmicConfig({
-    PRODUCT_PLASMIC_API_TOKEN: TOKEN,
-    PRODUCT_PLASMIC_PROJECT_ID: PROJECT_ID,
-    PRODUCT_PLASMIC_HOST: "https://plasmic.kompaszbiorek.pl",
-  });
-  assert.equal(config.projectId, PROJECT_ID);
-  assert.equal(config.host, PLASMIC_HOST);
-  assert.equal(config.host, "https://studio.plasmic.app");
-  const tokenOnly = { ["PRODUCT_PLASMIC_API_TOKEN"]: TOKEN };
-  const projectOnly = { ["PRODUCT_PLASMIC_PROJECT_ID"]: PROJECT_ID };
-  assert.equal(parsePlasmicConfig(tokenOnly), null);
-  assert.equal(parsePlasmicConfig(projectOnly), null);
+test("configuration is validated before it can reach the renderer", () => {
+  assert.equal(parsePlasmicConfig({ PRODUCT_PLASMIC_API_TOKEN: TOKEN }).projectId, DEFAULT_PROJECT_ID);
+  assert.equal(parsePlasmicConfig({ PRODUCT_PLASMIC_API_TOKEN: TOKEN }).host, PLASMIC_HOST);
   const invalid = [
-    { PRODUCT_PLASMIC_PROJECT_ID: PROJECT_ID, PRODUCT_PLASMIC_API_TOKEN: " short " },
-    { PRODUCT_PLASMIC_PROJECT_ID: PROJECT_ID, PRODUCT_PLASMIC_API_TOKEN: 'has"quote' },
-    { PRODUCT_PLASMIC_PROJECT_ID: PROJECT_ID, PRODUCT_PLASMIC_API_TOKEN: "<script>" },
+    { PRODUCT_PLASMIC_API_TOKEN: " short " },
+    { PRODUCT_PLASMIC_API_TOKEN: 'has"quote' },
+    { PRODUCT_PLASMIC_API_TOKEN: "<script>" },
     { PRODUCT_PLASMIC_API_TOKEN: TOKEN, PRODUCT_PLASMIC_PROJECT_ID: "bad project id" },
     { PRODUCT_PLASMIC_API_TOKEN: TOKEN, PRODUCT_PLASMIC_PROJECT_ID: "<script>" },
-    { PRODUCT_PLASMIC_API_TOKEN: TOKEN, PRODUCT_PLASMIC_PROJECT_ID: PROJECT_ID, PRODUCT_PLASMIC_COMPONENT: "page name" },
-    { PRODUCT_PLASMIC_API_TOKEN: TOKEN, PRODUCT_PLASMIC_PROJECT_ID: PROJECT_ID, PRODUCT_PLASMIC_REVISION: "latest" },
-    { PRODUCT_PLASMIC_API_TOKEN: TOKEN, PRODUCT_PLASMIC_PROJECT_ID: PROJECT_ID, PRODUCT_PLASMIC_REVISION: "-1" },
+    { PRODUCT_PLASMIC_API_TOKEN: TOKEN, PRODUCT_PLASMIC_COMPONENT: "page name" },
+    { PRODUCT_PLASMIC_API_TOKEN: TOKEN, PRODUCT_PLASMIC_REVISION: "latest" },
+    { PRODUCT_PLASMIC_API_TOKEN: TOKEN, PRODUCT_PLASMIC_REVISION: "-1" },
   ];
   for (const env of invalid) assert.equal(parsePlasmicConfig(env), null, JSON.stringify(Object.keys(env)));
 });
 
 test("the project token can come from a BuildKit secret file", () => {
   const config = parsePlasmicConfig(
-    {
-      PRODUCT_PLASMIC_PROJECT_ID: PROJECT_ID,
-      PRODUCT_PLASMIC_API_TOKEN_FILE: "/run/secrets/PRODUCT_PLASMIC_API_TOKEN",
-    },
+    { PRODUCT_PLASMIC_API_TOKEN_FILE: "/run/secrets/PRODUCT_PLASMIC_API_TOKEN" },
     (path) => {
       assert.equal(path, "/run/secrets/PRODUCT_PLASMIC_API_TOKEN");
       return `${TOKEN}\n`;
@@ -81,20 +61,13 @@ test("an unreadable or empty secret file falls back instead of throwing", () => 
     },
     () => "   ",
   ]) {
-    assert.equal(
-      parsePlasmicConfig(
-        { PRODUCT_PLASMIC_PROJECT_ID: PROJECT_ID, PRODUCT_PLASMIC_API_TOKEN_FILE: "/run/secrets/x" },
-        read
-      ),
-      null
-    );
+    assert.equal(parsePlasmicConfig({ PRODUCT_PLASMIC_API_TOKEN_FILE: "/run/secrets/x" }, read), null);
   }
 });
 
 test("the secret file takes precedence over a local token variable", () => {
   const config = parsePlasmicConfig(
     {
-      PRODUCT_PLASMIC_PROJECT_ID: PROJECT_ID,
       PRODUCT_PLASMIC_API_TOKEN_FILE: "/run/secrets/x",
       PRODUCT_PLASMIC_API_TOKEN: "local-token-12345678",
     },
@@ -122,7 +95,7 @@ test("an authorized project, component and revision are passed through with a pi
 
 test("a successful render is embedded as static markup", async () => {
   const result = await buildPanelLogin({
-    env: { PRODUCT_PLASMIC_PROJECT_ID: PROJECT_ID, PRODUCT_PLASMIC_API_TOKEN: TOKEN },
+    env: { PRODUCT_PLASMIC_API_TOKEN: TOKEN },
     render: (config) => {
       assert.equal(config.host, PLASMIC_HOST);
       return {
@@ -152,7 +125,7 @@ test("an unsafe published design falls back instead of exposing credential contr
   for (const html of unsafe) {
     assert.equal(isSafePublishedPanel(html), false, html);
     const result = await buildPanelLogin({
-      env: { PRODUCT_PLASMIC_PROJECT_ID: PROJECT_ID, PRODUCT_PLASMIC_API_TOKEN: TOKEN },
+      env: { PRODUCT_PLASMIC_API_TOKEN: TOKEN },
       render: () => ({ html, component: "NewPage", path: "/" }),
     });
     assert.equal(result.status, "fallback_unsafe_design", html);
@@ -167,19 +140,19 @@ test("an unsafe published design falls back instead of exposing credential contr
   }
 });
 
-test("the render path pins the official Plasmic Cloud data host and restores the global", async () => {
+test("the render path routes server-data queries to the authorized WAB host and restores the global", async () => {
   const previous = globalThis.__PLASMIC_DATA_HOST;
   delete globalThis.__PLASMIC_DATA_HOST;
   try {
     let attempts = 0;
     const result = await buildPanelLogin({
-      env: { PRODUCT_PLASMIC_PROJECT_ID: PROJECT_ID, PRODUCT_PLASMIC_API_TOKEN: TOKEN },
+      env: { PRODUCT_PLASMIC_API_TOKEN: TOKEN },
       retryDelayMs: 0,
       render: (config) => {
         attempts += 1;
-        assert.equal(globalThis.__PLASMIC_DATA_HOST, PLASMIC_DATA_HOST);
-        assert.equal(config.host, PLASMIC_HOST);
-        assert.notEqual(globalThis.__PLASMIC_DATA_HOST, PLASMIC_HOST);
+        assert.equal(globalThis.__PLASMIC_DATA_HOST, PLASMIC_HOST);
+        assert.equal(config.host, globalThis.__PLASMIC_DATA_HOST);
+        assert.doesNotMatch(globalThis.__PLASMIC_DATA_HOST, /data\.plasmic\.app/);
         if (attempts === 1) throw new Error("status: 503 transient");
         return {
           html: '<a href="https://panel.zariszlif.pl/auth/?provider=google">Kontynuuj z Google</a>',
@@ -195,11 +168,11 @@ test("the render path pins the official Plasmic Cloud data host and restores the
     globalThis.__PLASMIC_DATA_HOST = "https://previous.example";
     let failedAttempts = 0;
     const failed = await buildPanelLogin({
-      env: { PRODUCT_PLASMIC_PROJECT_ID: PROJECT_ID, PRODUCT_PLASMIC_API_TOKEN: TOKEN },
+      env: { PRODUCT_PLASMIC_API_TOKEN: TOKEN },
       retryDelayMs: 0,
       render: (config) => {
         failedAttempts += 1;
-        assert.equal(globalThis.__PLASMIC_DATA_HOST, PLASMIC_DATA_HOST);
+        assert.equal(globalThis.__PLASMIC_DATA_HOST, PLASMIC_HOST);
         throw new Error(`denied ${config.token}`);
       },
     });
@@ -217,7 +190,7 @@ test("the render path pins the official Plasmic Cloud data host and restores the
 test("a failed or empty render falls back without leaking the error or the token", async () => {
   let attempts = 0;
   const failed = await buildPanelLogin({
-    env: { PRODUCT_PLASMIC_PROJECT_ID: PROJECT_ID, PRODUCT_PLASMIC_API_TOKEN: TOKEN },
+    env: { PRODUCT_PLASMIC_API_TOKEN: TOKEN },
     retryDelayMs: 0,
     render: () => {
       attempts += 1;
@@ -236,7 +209,7 @@ test("a failed or empty render falls back without leaking the error or the token
   assert.doesNotMatch(failed.diagnostic, new RegExp(TOKEN));
 
   for (const empty of [null, {}, { html: "   " }]) {
-    const result = await buildPanelLogin({ env: { PRODUCT_PLASMIC_PROJECT_ID: PROJECT_ID, PRODUCT_PLASMIC_API_TOKEN: TOKEN }, render: () => empty });
+    const result = await buildPanelLogin({ env: { PRODUCT_PLASMIC_API_TOKEN: TOKEN }, render: () => empty });
     assert.equal(result.status, "fallback_render_failed");
     assert.match(result.html, /href="\/auth\/"/);
   }
@@ -245,7 +218,7 @@ test("a failed or empty render falls back without leaking the error or the token
 test("a transient render failure is retried before rendering the panel", async () => {
   let attempts = 0;
   const result = await buildPanelLogin({
-    env: { PRODUCT_PLASMIC_PROJECT_ID: PROJECT_ID, PRODUCT_PLASMIC_API_TOKEN: TOKEN },
+    env: { PRODUCT_PLASMIC_API_TOKEN: TOKEN },
     retryDelayMs: 0,
     render: () => {
       attempts += 1;
@@ -268,7 +241,7 @@ test("a transient render failure is retried before rendering the panel", async (
 
 test("a persistent upstream failure records a safe reason code without response details", async () => {
   const result = await buildPanelLogin({
-    env: { PRODUCT_PLASMIC_PROJECT_ID: PROJECT_ID, PRODUCT_PLASMIC_API_TOKEN: TOKEN },
+    env: { PRODUCT_PLASMIC_API_TOKEN: TOKEN },
     retryDelayMs: 0,
     render: () => {
       throw new Error("Error parsing JSON response: status: 502; response: <html>bad gateway</html>");
@@ -370,7 +343,7 @@ function startLoaderStub({ projectId, fail = false }) {
 test("the generated panel-ssr vendor bundle imports as ESM and renders through the loader", async () => {
   const { renderPlasmicPage } = await import(VENDOR_BUNDLE.href);
   assert.equal(typeof renderPlasmicPage, "function");
-  const projectId = PROJECT_ID;
+  const projectId = "uSQPKY9PsZvrZSxJGSdBbi";
   const token = "vendor-test-token-12345678";
   const stub = await startLoaderStub({ projectId });
   try {
@@ -394,7 +367,7 @@ test("the generated panel-ssr vendor bundle imports as ESM and renders through t
 
 test("the generated panel-ssr vendor bundle surfaces loader errors without a dynamic require", async () => {
   const { renderPlasmicPage } = await import(VENDOR_BUNDLE.href);
-  const projectId = PROJECT_ID;
+  const projectId = "uSQPKY9PsZvrZSxJGSdBbi";
   const stub = await startLoaderStub({ projectId, fail: true });
   try {
     await assert.rejects(
@@ -419,12 +392,12 @@ test("the generated panel-ssr vendor bundle surfaces loader errors without a dyn
 
 test("buildPanelLogin config matches the real vendor renderer contract", async () => {
   const { renderPlasmicPage } = await import(VENDOR_BUNDLE.href);
-  const projectId = PROJECT_ID;
+  const projectId = "uSQPKY9PsZvrZSxJGSdBbi";
   const token = "vendor-contract-token-12345678";
   const stub = await startLoaderStub({ projectId });
   try {
     const result = await buildPanelLogin({
-      env: { PRODUCT_PLASMIC_PROJECT_ID: projectId, PRODUCT_PLASMIC_API_TOKEN: token },
+      env: { PRODUCT_PLASMIC_API_TOKEN: token },
       retryDelayMs: 0,
       render: (config) => renderPlasmicPage({ ...config, host: stub.host }),
     });
