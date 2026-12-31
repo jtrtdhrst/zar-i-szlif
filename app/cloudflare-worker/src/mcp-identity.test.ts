@@ -1,3 +1,5 @@
+import { hasMauticContactWriteScope, MAUTIC_CONTACT_WRITE_SCOPE } from "./identity";
+import { isMauticContactActionAuthorized } from "./mcp";
 import { canonicalContactEmail } from "./identity";
 // Guardy tożsamości i scope dla produkcyjnego MCP na Workеrze (KOMAA-446).
 //
@@ -216,6 +218,25 @@ describe("identity - verified Mautic contact email", function () {
       { googleSub: "sub-1", email: 42, emailVerified: true },
     ]) {
       expect(function () { canonicalContactEmail(grant); }).toThrow(/fail-closed/);
+    }
+  });
+});
+describe("identity - Mautic contact write scope", function () {
+  it("grants the action only with the explicit write scope in an array", function () {
+    const writeScopes = ["kompas.read", MAUTIC_CONTACT_WRITE_SCOPE, "offline_access"];
+    expect(hasMauticContactWriteScope({ googleSub: "sub-1", email: "u@example.com", emailVerified: true, scopes: writeScopes })).toBe(true);
+    expect(isMauticContactActionAuthorized({ googleSub: "sub-1", email: "u@example.com", emailVerified: true, scopes: writeScopes })).toBe(true);
+    const denied = [
+      { googleSub: "sub-1", email: "u@example.com", emailVerified: true, scopes: ["kompas.read", "offline_access"] },
+      { googleSub: "sub-1", email: "u@example.com", emailVerified: true },
+      { googleSub: "sub-1", email: "u@example.com", emailVerified: true, scopes: [] },
+      { googleSub: "sub-1", email: "u@example.com", emailVerified: true, scopes: "kompas.mautic.write" },
+      { email: "u@example.com", emailVerified: true, scopes: writeScopes },
+      null,
+    ];
+    for (const grant of denied) {
+      expect(hasMauticContactWriteScope(grant)).toBe(false);
+      expect(isMauticContactActionAuthorized(grant)).toBe(false);
     }
   });
 });
