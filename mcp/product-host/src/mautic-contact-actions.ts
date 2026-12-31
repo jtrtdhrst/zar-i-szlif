@@ -240,7 +240,7 @@ function parseContact(raw: unknown): MauticContact | null {
   return { id, email, tags, points: parsePoints(record.points) };
 }
 
-function parseSearchContacts(payload: unknown, expectedEmail: string): MauticContact | null {
+function parseSearchContacts(payload: unknown, expectedEmail: string): MauticContact {
   const root = asObject(payload);
   const totalRaw = root?.total;
   const total = typeof totalRaw === "number" ? totalRaw : typeof totalRaw === "string" && /^\d+$/.test(totalRaw.trim()) ? Number(totalRaw.trim()) : null;
