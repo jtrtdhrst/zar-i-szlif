@@ -23,6 +23,7 @@ test("legacy code-index metadata and active references are removed without dropp
   for (const file of [
     "scripts/ci-path-coverage.mjs",
     "docs/knowledge/AGENT-LOOKUP.md",
+    "docs/decisions/0001-product-repository-owner.md",
     "docs/decisions/0002-product-runtime-evidence.md",
     "docs/architecture/CURRENT-RUNTIME-2026-11-09.md",
     "docs/native-release-pipeline.md",
