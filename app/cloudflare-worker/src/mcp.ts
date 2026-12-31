@@ -1,3 +1,4 @@
+import { applyMauticContactAction } from "./mautic";
 // Produkcyjny entrypoint MCP na Cloudflare Workers (KOMAA-446).
 //
 // JEDEN Worker-compatible MCP entrypoint: ten sam `createPluginServer` i ten sam
@@ -225,6 +226,7 @@ export function createKompasMcpHandler(options: KompasMcpOptions): ExportedHandl
         securityScopes: ["kompas.read", "offline_access"],
       });
       registerWorkerTools(server);
+      registerMauticContactActionTool(server, env, grant);
 
       // Bezstanowy Streamable HTTP: nowy serwer per request, zero sesji.
       const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined });
@@ -236,4 +238,42 @@ export function createKompasMcpHandler(options: KompasMcpOptions): ExportedHandl
       }
     },
   };
+}
+function registerMauticContactActionTool(
+  server: McpServer,
+  env: KompasMcpEnv,
+  grant: VerifiedGrant,
+): void {
+  server.registerTool(
+    "apply_mautic_contact_action",
+    {
+      title: "Apply Mautic contact action",
+      description:
+        "Assign tags and add scoring points to the Mautic contact owned by the signed-in user. " +
+        "Caller identity comes only from the verified OAuth grant; no contact id, email or Mautic credential is accepted. " +
+        "Points are additive: a timeout or ambiguous write returns an uncertain outcome for reconciliation in native Mautic history, and a retry may add points again.",
+      inputSchema: {
+        tags: z.array(z.string().min(1).max(100)).max(20).optional().describe("Tag names to add; existing contact tags are preserved."),
+        points: z.number().int().min(1).max(1000).optional().describe("Positive points to add once."),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+      _meta: {
+        "openai/toolInvocation/invoking": "Aktualizuję kontakt Mautic…",
+        "openai/toolInvocation/invoked": "Akcja kontaktu Mautic zakończona.",
+      },
+    },
+    async function (args) {
+      const result = await applyMauticContactAction(
+        grant,
+        { tags: args.tags, points: args.points },
+        env,
+        { fetchImpl: fetch, now: Date.now, log: console.log },
+      );
+      return {
+        ...(result.ok ? {} : { isError: true }),
+        structuredContent: { ...result },
+        content: [{ type: "text" as const, text: JSON.stringify(result) }],
+      };
+    },
+  );
 }
