@@ -1,3 +1,4 @@
+import { MAUTIC_CONTACT_WRITE_SCOPE } from "./identity";
 // oauth.ts
 // Owija handler MCP w OAuth 2.1 (Authorization Code + PKCE S256) z biblioteki
 // @cloudflare/workers-oauth-provider.
