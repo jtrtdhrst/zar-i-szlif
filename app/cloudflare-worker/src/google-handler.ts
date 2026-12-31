@@ -41,6 +41,7 @@ export interface AuthProps {
   name: string;
   accessToken?: string;
   accessTokenExpiresAt?: number;
+  scopes?: string[];
 }
 
 export interface GoogleAuthHandlerEnv {
@@ -567,6 +568,7 @@ async function handleCallback(request: Request, env: GoogleAuthHandlerEnv, ctx: 
       name: userInfo.name ?? "",
       accessToken,
       accessTokenExpiresAt: Date.now() + expiresIn * 1000,
+      scopes: typeof oauthReqInfo.scope === "string" ? oauthReqInfo.scope.trim().split(" ").map(function (value: string) { return value.trim(); }).filter(function (value: string) { return value.length !== 0; }) : [],
     };
 
     const { redirectTo } = await env.OAUTH_PROVIDER.completeAuthorization({
