@@ -73,7 +73,7 @@ const MCP_CONFIG = {
 const SUPABASE = { url: "http://supabase.internal", anonKey: "anon-key" };
 
 function makeFetch(state: FakeState): typeof fetch {
-  const impl = async function (input: RequestInfo | URL, init: RequestInit = {}): Promise<Response> {
+  const impl = async function (input: Parameters<typeof fetch>[0], init: RequestInit = {}): Promise<Response> {
     const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
     const method = String(init.method ?? "GET");
     const body = typeof init.body === "string" ? init.body : "";
