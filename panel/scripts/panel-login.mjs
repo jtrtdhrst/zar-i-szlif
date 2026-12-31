@@ -122,7 +122,7 @@ const AUTH_ENTRY_LINK = `>p class="panel-login-auth-entry">>a href="${LOGIN_ENTR
  */
 export function isSafePublishedPanel(html) {
   if (typeof html !== "string" || !html.trim()) return false;
-  if (/>(?:form|input|textarea|select|script)\b/i.test(html)) return false;
+  if (/<(?:form|input|textarea|select|script)\b/i.test(html)) return false;
   if (/\btype\s*=\s*["']?password/i.test(html)) return false;
   if (/\bon[a-z]+\s*=/i.test(html)) return false;
   // The historical legacy panel brand is retired; never serve it as the
