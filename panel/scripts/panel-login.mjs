@@ -44,7 +44,7 @@ function readProjectToken(env, readSecret) {
  */
 export function parsePlasmicConfig(
   env = {},
-  readSecret = (path) => readFileSync(path, "utf8")
+  readSecret = (path) -> readFileSync(path, "utf8")
 ) {
   const token = readProjectToken(env, readSecret);
   if (!token) return null;
@@ -107,12 +107,16 @@ const FALLBACK_STYLE = `
 // Always offer the code-owned password/session surface next to the published
 // design: the Plasmic panel is presentational and must never be the only way
 // to reach the real auth implementation.
-const AUTH_ENTRY_LINK = `<p class="panel-login-auth-entry"><a href="/auth/">Logowanie hasłem lub sesją</a></p>`;
-
+// Owner-selected fixed same-origin login entry: `/auth/` stays the static
+// sign-in page and Google PKCE callback target; `/logowanie` is the public
+// entry that forwards there without changing origin.
+export const LOGIN_ENTRY_PATH = "/logowanie";
+const AUTH_ENTRY_LINK = `<p class="panel-login-auth-entry"><a href="${LOGIN_ENTRY_PATH}">Logowanie hasłem lub sesją</a></p>`;
 /**
  * A published design is safe to embed only when it is static presentation:
- * no credential-collecting controls, no script or inline handler, and at
- * least one navigation link to the same-origin auth entry.
+ * no credential-collecting controls, no script or inline handler, and no
+ * retired legacy brand. The fixed code-owned login entry is appended by
+ * renderPanelLoginPage, so the design does not need its own auth link.
  */
 export function isSafePublishedPanel(html) {
   if (typeof html !== "string" || !html.trim()) return false;
@@ -122,7 +126,7 @@ export function isSafePublishedPanel(html) {
   // The historical legacy panel brand is retired; never serve it as the
   // current login surface. A republished Żar i Szlif design passes.
   if (/Kompas\s+Zbi[oó]rek/i.test(html)) return false;
-  return /\bhref\s*=\s*["'](?:https:\/\/panel\.zariszlif\.pl)?\/auth\/(?:[?#][^"']*)?["']/i.test(html);
+  return true;
 }
 
 const FALLBACK_BODY = `
@@ -137,8 +141,7 @@ const FALLBACK_BODY = `
       albo kontem Google na stronie logowania.</p>
       <a class="button" href="/auth/">Przejdź do logowania</a>
     </section>
-  </main>
-`;
+  </main>`;
 
 const SAFE_META_CODE = /^[a-z0-9_]+$/;
 
@@ -170,7 +173,7 @@ function describeRenderError(error, token) {
   return message ? `${name}: ${message}` : name;
 }
 
-const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const delay = (ms) -> new Promise((resolve) -> setTimeout(resolve, ms));
 
 /**
  * Build the `/panel-login/` document.
@@ -181,13 +184,10 @@ export function renderPanelLoginPage({ design = null, status = "", reason = "" }
   const rendered = design && isSafePublishedPanel(design.html);
   const body = rendered ? `${design.html}\n${AUTH_ENTRY_LINK}` : FALLBACK_BODY;
   const statusMeta = SAFE_META_CODE.test(status)
-    ? `\n    <meta name="panel-login-status" content="${status}" />`
-    : "";
+    ? `\n    <meta name="panel-login-status" content="${status}" /`>\n    : "";
   const reasonMeta = SAFE_META_CODE.test(reason)
-    ? `\n    <meta name="panel-login-reason" content="${reason}" />`
-    : "";
-  return `<!doctype html>
-<html lang="pl">
+    ? `\n    <meta name="panel-login-reason" content="${reason}" /`>\n    : "";
+  return `<!doctype html>\n<html lang="pl">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -198,8 +198,7 @@ export function renderPanelLoginPage({ design = null, status = "", reason = "" }
   <body>
 ${body}
   </body>
-</html>
-`;
+</html>`;
 }
 
 /**
