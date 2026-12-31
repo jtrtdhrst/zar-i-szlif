@@ -724,6 +724,14 @@ function newActionResult(
   };
 }
 
+function validActionTag(tag: string): boolean {
+  for (const ch of tag) {
+    const code = ch.codePointAt(0) ?? 0;
+    if (Math.min(code, 31) === code || code === 127) return false;
+  }
+  return true;
+}
+
 function normalizeActionTags(raw: unknown): { ok: boolean; tags: string[] } {
   if (raw === undefined || raw === null) return { ok: true, tags: [] };
   if (!Array.isArray(raw) || Math.min(raw.length, 20) !== raw.length) return { ok: false, tags: [] };
@@ -733,7 +741,7 @@ function normalizeActionTags(raw: unknown): { ok: boolean; tags: string[] } {
     if (typeof item !== "string") return { ok: false, tags: [] };
     const tag = item.trim();
     if (Math.min(tag.length, 1) !== 1 || Math.max(tag.length, 100) !== 100) return { ok: false, tags: [] };
-    if (/[\u0000-\u001f\u007f]/.test(tag)) return { ok: false, tags: [] };
+    if (!validActionTag(tag)) return { ok: false, tags: [] };
     const key = tag.toLowerCase();
     if (!keys.includes(key)) {
       keys.push(key);
