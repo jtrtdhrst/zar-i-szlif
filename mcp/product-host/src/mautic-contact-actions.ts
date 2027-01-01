@@ -7,6 +7,11 @@
 // Mautic MCP shared-key endpoints. Ambiguous point writes return an explicit
 // uncertain result and are never retried automatically.
 
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import {
+  StreamableHTTPClientTransport,
+  StreamableHTTPError,
+} from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import type { MauticContactActionConfig } from "./config.ts";
 import { InvalidArgumentError } from "./supabase.ts";
 
@@ -91,12 +96,10 @@ interface MauticContact {
   points: number | null;
 }
 
-interface McpCallResult {
-  ok: boolean;
-  status: number;
-  body: unknown;
-  sessionId: string | null;
-  text: string;
+interface McpSession {
+  client: Client;
+  transport: StreamableHTTPClientTransport;
+  close(): Promise<void>;
 }
 
 function asObject(value: unknown): { [key: string]: unknown } | null {
@@ -306,22 +309,6 @@ function extractJsonText(text: string): unknown | null {
   }
 }
 
-function parseRpcResponse(text: string, contentType: string): unknown | null {
-  if (text.trim().length === 0) return null;
-  if (contentType.includes("text/event-stream")) {
-    for (const line of text.split("\n")) {
-      const trimmed = line.trim();
-      if (!trimmed.startsWith("data:")) continue;
-      const data = trimmed.slice(5).trim();
-      if (data.length === 0 || data === "[DONE]") continue;
-      const parsed = extractJsonText(data);
-      if (parsed !== null) return parsed;
-    }
-    return null;
-  }
-  return extractJsonText(text);
-}
-
 function parseToolPayload(result: { [key: string]: unknown }): unknown {
   if (result.structuredContent !== undefined && result.structuredContent !== null) {
     return result.structuredContent;
@@ -337,6 +324,19 @@ function parseToolPayload(result: { [key: string]: unknown }): unknown {
     }
   }
   return null;
+}
+
+function mapMcpError(error: unknown): MauticUpstreamError {
+  if (error instanceof MauticUpstreamError) return error;
+  if (error instanceof StreamableHTTPError) {
+    const status = typeof error.code === "number" ? error.code : 0;
+    const retryable = status === 0 || status === 429 || Math.floor(status / 100) === 5;
+    return new MauticUpstreamError(status, retryable, "Mautic MCP request failed");
+  }
+  if (error instanceof Error && error.name === "McpError") {
+    return new MauticUpstreamError(502, false, "Mautic MCP request failed");
+  }
+  return new MauticUpstreamError(0, true, "Mautic MCP request failed");
 }
 
 export interface MauticContactActionServiceContract {
@@ -358,67 +358,55 @@ export class MauticContactActionService {
     this.log = deps.log ?? console.log;
   }
 
-  private async postRpc(
-    url: string,
-    headers: { [key: string]: string },
-    payload: unknown,
-    sessionId: string | null,
-  ): Promise<McpCallResult> {
-    let response: Response;
+  private async openSession(surface: "read" | "edit"): Promise<McpSession> {
+    const url = new URL(this.config.baseUrl + "/mcp/mautic-" + surface);
+    const fetchWithTimeout = (input: string | URL, init?: RequestInit): Promise<Response> => {
+      const timeout = AbortSignal.timeout(this.timeoutMs);
+      const signal = init?.signal ? AbortSignal.any([init.signal, timeout]) : timeout;
+      return this.fetchImpl(input, { ...init, signal });
+    };
+    const transport = new StreamableHTTPClientTransport(url, {
+      requestInit: {
+        headers: { authorization: "Bearer " + this.config.token },
+      },
+      fetch: fetchWithTimeout,
+      reconnectionOptions: {
+        initialReconnectionDelay: 1000,
+        maxReconnectionDelay: 1000,
+        reconnectionDelayGrowFactor: 1,
+        maxRetries: 0,
+      },
+    });
+    const client = new Client({ name: "zar-i-szlif-product-host", version: "0.2.0" });
     try {
-      const requestHeaders: { [key: string]: string } = { ...headers };
-      if (sessionId) requestHeaders["mcp-session-id"] = sessionId;
-      response = await this.fetchImpl(url, {
-        method: "POST",
-        headers: requestHeaders,
-        body: JSON.stringify(payload),
-        signal: AbortSignal.timeout(this.timeoutMs),
-      });
-    } catch {
-      throw new MauticUpstreamError(0, true, "Mautic MCP request failed");
+      await client.connect(transport);
+    } catch (error) {
+      await transport.close().catch(function () { return undefined; });
+      throw mapMcpError(error);
     }
-    const text = await response.text();
-    const body = parseRpcResponse(text, response.headers.get("content-type") ?? "");
-    const nextSession = response.headers.get("mcp-session-id") ?? sessionId;
-    if (!response.ok) {
-      const retryable = response.status === 429 || Math.floor(response.status / 100) === 5;
-      throw new MauticUpstreamError(response.status, retryable, "Mautic MCP returned HTTP " + response.status);
-    }
-    return { ok: response.ok, status: response.status, body, sessionId: nextSession, text };
+    return {
+      client,
+      transport,
+      close: async function () {
+        try {
+          await client.close();
+        } catch {
+          // Closing a failed transport must not mask the action result.
+        }
+      },
+    };
   }
 
-  private async callTool(surface: "read" | "edit", name: string, args: { [key: string]: unknown }): Promise<unknown> {
-    const url = this.config.baseUrl + "/mcp/mautic-" + surface;
-    const headers: { [key: string]: string } = {
-      "content-type": "application/json",
-      accept: "application/json, text/event-stream",
-      authorization: "Bearer " + this.config.token,
-    };
-    const initialize = await this.postRpc(url, headers, {
-      jsonrpc: "2.0",
-      id: 1,
-      method: "initialize",
-      params: {
-        protocolVersion: "2025-03-26",
-        capabilities: {},
-        clientInfo: { name: "zar-i-szlif-product-host", version: "0.2.0" },
-      },
-    }, null);
-    const initBody = asObject(initialize.body);
-    if (initBody && initBody.error) throw new MauticUpstreamError(502, false, "Mautic MCP initialize failed");
-    await this.postRpc(url, headers, { jsonrpc: "2.0", method: "notifications/initialized" }, initialize.sessionId);
-    const called = await this.postRpc(url, headers, {
-      jsonrpc: "2.0",
-      id: 2,
-      method: "tools/call",
-      params: { name, arguments: args },
-    }, initialize.sessionId);
-    const body = asObject(called.body);
-    if (!body || body.error) throw new MauticUpstreamError(502, false, "Mautic MCP tool call failed");
-    const result = asObject(body.result);
-    if (!result) throw new MauticUpstreamError(502, false, "Mautic MCP returned no tool result");
-    if (result.isError === true) throw new MauticUpstreamError(502, false, "Mautic MCP tool reported an error");
-    return parseToolPayload(result);
+  private async callTool(session: McpSession, name: string, args: { [key: string]: unknown }): Promise<unknown> {
+    try {
+      const result = await session.client.callTool({ name, arguments: args });
+      const record = asObject(result);
+      if (!record) throw new MauticUpstreamError(502, false, "Mautic MCP returned no tool result");
+      if (record.isError === true) throw new MauticUpstreamError(502, false, "Mautic MCP tool reported an error");
+      return parseToolPayload(record);
+    } catch (error) {
+      throw mapMcpError(error);
+    }
   }
 
   private async resolveConfirmedEmail(accessToken: string, actor: { sub: string }): Promise<string> {
@@ -462,10 +450,10 @@ export class MauticContactActionService {
     return email;
   }
 
-  private async findAuthorizedContact(email: string): Promise<MauticContact> {
-    const searched = await this.callTool("read", "search_contacts", { search: "email:" + email, limit: 2 });
+  private async findAuthorizedContact(session: McpSession, email: string): Promise<MauticContact> {
+    const searched = await this.callTool(session, "search_contacts", { search: "email:" + email, limit: 2 });
     const match = parseSearchContacts(searched, email);
-    const raw = await this.callTool("read", "get_contact", { id: match.id });
+    const raw = await this.callTool(session, "get_contact", { id: match.id });
     const contact = parseContact(raw);
     if (!contact) throw new MauticUpstreamError(502, false, "Mautic contact readback was malformed");
     if (contact.id !== match.id) throw new MauticContactAmbiguousError();
@@ -473,16 +461,16 @@ export class MauticContactActionService {
     return contact;
   }
 
-  private async ensureTagDefinitions(tags: string[]): Promise<void> {
+  private async ensureTagDefinitions(session: McpSession, tags: string[]): Promise<void> {
     if (tags.length === 0) return;
-    const listed = await this.callTool("edit", "list_tags", { limit: 200 });
+    const listed = await this.callTool(session, "list_tags", { limit: 200 });
     const existing = parseTagDefinitions(listed);
     if (existing === null) throw new MauticUpstreamError(502, false, "Mautic tag list was malformed");
     const keys = existing.map(function (name: string) { return name.toLowerCase(); });
     for (const tag of tags) {
       const key = tag.toLowerCase();
       if (keys.includes(key)) continue;
-      await this.callTool("edit", "create_tag", { tag });
+      await this.callTool(session, "create_tag", { tag });
       keys.push(key);
     }
   }
@@ -497,105 +485,122 @@ export class MauticContactActionService {
       throw new InvalidArgumentError("at least one tag or a positive points value is required");
     }
     const email = await this.resolveConfirmedEmail(accessToken, actor);
-    const contact = await this.findAuthorizedContact(email);
-    const result: MauticContactActionResult = {
-      ok: true,
-      outcome: "applied",
-      contactId: contact.id,
-      tags: {
-        requested: requestedTags,
-        existing: contact.tags.slice(),
-        added: [],
-        observed: contact.tags.slice(),
-        status: requestedTags.length === 0 ? "not_requested" : "applied",
-      },
-      points: {
-        requested: requestedPoints,
-        before: contact.points,
-        observedAfter: null,
-        status: requestedPoints === null ? "not_requested" : "not_attempted",
-      },
-      reconciliationRequired: false,
-      message: "No Mautic write requested.",
+    const readSession = await this.openSession("read");
+    let editSession: McpSession | null = null;
+    const ensureEditSession = async (): Promise<McpSession> => {
+      let session = editSession;
+      if (session === null) {
+        session = await this.openSession("edit");
+        editSession = session;
+      }
+      return session;
     };
-    let latest = contact;
-    if (requestedTags.length !== 0) {
-      const existingKeys = contact.tags.map(function (tag: string) { return tag.toLowerCase(); });
-      const added = requestedTags.filter(function (tag: string) { return !existingKeys.includes(tag.toLowerCase()); });
-      result.tags.added = added;
-      if (added.length !== 0) {
+    try {
+      const contact = await this.findAuthorizedContact(readSession, email);
+      const result: MauticContactActionResult = {
+        ok: true,
+        outcome: "applied",
+        contactId: contact.id,
+        tags: {
+          requested: requestedTags,
+          existing: contact.tags.slice(),
+          added: [],
+          observed: contact.tags.slice(),
+          status: requestedTags.length === 0 ? "not_requested" : "applied",
+        },
+        points: {
+          requested: requestedPoints,
+          before: contact.points,
+          observedAfter: null,
+          status: requestedPoints === null ? "not_requested" : "not_attempted",
+        },
+        reconciliationRequired: false,
+        message: "No Mautic write requested.",
+      };
+      let latest = contact;
+      if (requestedTags.length !== 0) {
+        const existingKeys = contact.tags.map(function (tag: string) { return tag.toLowerCase(); });
+        const added = requestedTags.filter(function (tag: string) { return !existingKeys.includes(tag.toLowerCase()); });
+        result.tags.added = added;
+        if (added.length !== 0) {
+          try {
+            const edit = await ensureEditSession();
+            await this.ensureTagDefinitions(edit, added);
+            const union = contact.tags.slice();
+            for (const tag of added) union.push(tag);
+            await this.callTool(edit, "add_contact_tags", { contactId: contact.id, tags: union });
+            const readbackRaw = await this.callTool(readSession, "get_contact", { id: contact.id });
+            const readback = parseContact(readbackRaw);
+            if (!readback || readback.email !== email) throw new MauticUpstreamError(502, false, "Mautic tag readback was malformed");
+            const observed = readback.tags;
+            const preserved = contact.tags.every(function (tag: string) {
+              return observed.some(function (current: string) { return current.toLowerCase() === tag.toLowerCase(); });
+            });
+            const present = requestedTags.every(function (tag: string) {
+              return observed.some(function (current: string) { return current.toLowerCase() === tag.toLowerCase(); });
+            });
+            if (!preserved || !present) throw new MauticUpstreamError(502, false, "Mautic tag readback mismatch");
+            result.tags.observed = observed;
+            latest = readback;
+          } catch {
+            result.ok = false;
+            result.outcome = "uncertain";
+            result.tags.status = "uncertain";
+            result.reconciliationRequired = true;
+            result.message = "The Mautic tag write has an uncertain outcome; reconcile in Mautic before retrying.";
+            if (requestedPoints !== null) result.points.status = "not_attempted";
+            this.log("mautic contact action uncertain during tag stage", { contactId: contact.id });
+            return result;
+          }
+        }
+      }
+      if (requestedPoints !== null) {
+        if (latest.points === null) {
+          throw new MauticUpstreamError(502, false, "Mautic contact points could not be read before write");
+        }
+        const before = latest.points;
+        result.points.before = before;
         try {
-          await this.ensureTagDefinitions(added);
-          const union = contact.tags.slice();
-          for (const tag of added) union.push(tag);
-          await this.callTool("edit", "add_contact_tags", { contactId: contact.id, tags: union });
-          const readbackRaw = await this.callTool("read", "get_contact", { id: contact.id });
-          const readback = parseContact(readbackRaw);
-          if (!readback || readback.email !== email) throw new MauticUpstreamError(502, false, "Mautic tag readback was malformed");
-          const observed = readback.tags;
-          const preserved = contact.tags.every(function (tag: string) {
-            return observed.some(function (current: string) { return current.toLowerCase() === tag.toLowerCase(); });
+          const edit = await ensureEditSession();
+          await this.callTool(edit, "add_contact_points", {
+            contactId: contact.id,
+            points: requestedPoints,
+            eventName: "Zar i Szlif product action",
+            actionName: "contact_action",
           });
-          const present = requestedTags.every(function (tag: string) {
-            return observed.some(function (current: string) { return current.toLowerCase() === tag.toLowerCase(); });
-          });
-          if (!preserved || !present) throw new MauticUpstreamError(502, false, "Mautic tag readback mismatch");
-          result.tags.observed = observed;
-          latest = readback;
+          const afterRaw = await this.callTool(readSession, "get_contact", { id: contact.id });
+          const after = parseContact(afterRaw);
+          if (!after || after.email !== email) throw new MauticUpstreamError(502, false, "Mautic points readback was malformed");
+          result.points.observedAfter = after.points;
+          if (after.points === null || after.points !== before + requestedPoints) {
+            throw new MauticUpstreamError(502, false, "Mautic points readback mismatch");
+          }
+          result.points.status = "applied";
         } catch {
           result.ok = false;
           result.outcome = "uncertain";
-          result.tags.status = "uncertain";
+          result.points.status = "uncertain";
           result.reconciliationRequired = true;
-          result.message = "The Mautic tag write has an uncertain outcome; reconcile in Mautic before retrying.";
-          if (requestedPoints !== null) result.points.status = "not_attempted";
-          this.log("mautic contact action uncertain during tag stage", { contactId: contact.id });
+          result.message = "The Mautic points write has an uncertain outcome; reconcile in native Mautic point history before retrying.";
+          try {
+            const observed = await this.findAuthorizedContact(readSession, email);
+            result.points.observedAfter = observed.points;
+          } catch {
+            // Keep the uncertain result without a second write.
+          }
+          this.log("mautic contact action uncertain during points stage", { contactId: contact.id });
           return result;
         }
       }
+      result.ok = true;
+      result.outcome = "applied";
+      result.message = requestedPoints === null ? "Tags were applied and read back from Mautic." : "Tags and points were applied and read back from Mautic.";
+      this.log("mautic contact action applied", { contactId: contact.id });
+      return result;
+    } finally {
+      if (editSession !== null) await editSession.close();
+      await readSession.close();
     }
-    if (requestedPoints !== null) {
-      if (latest.points === null) {
-        throw new MauticUpstreamError(502, false, "Mautic contact points could not be read before write");
-      }
-      const before = latest.points;
-      result.points.before = before;
-      try {
-        await this.callTool("edit", "add_contact_points", {
-          contactId: contact.id,
-          points: requestedPoints,
-          eventName: "Zar i Szlif product action",
-          actionName: "contact_action",
-        });
-        const afterRaw = await this.callTool("read", "get_contact", { id: contact.id });
-        const after = parseContact(afterRaw);
-        if (!after || after.email !== email) throw new MauticUpstreamError(502, false, "Mautic points readback was malformed");
-        result.points.observedAfter = after.points;
-        if (after.points === null || after.points !== before + requestedPoints) {
-          throw new MauticUpstreamError(502, false, "Mautic points readback mismatch");
-        }
-        result.points.status = "applied";
-      } catch {
-        result.ok = false;
-        result.outcome = "uncertain";
-        result.points.status = "uncertain";
-        result.reconciliationRequired = true;
-        result.message = "The Mautic points write has an uncertain outcome; reconcile in native Mautic point history before retrying.";
-        try {
-          const observed = await this.findAuthorizedContact(email);
-          result.points.observedAfter = observed.points;
-        } catch {
-          // Keep the uncertain result without a second write.
-        }
-        this.log("mautic contact action uncertain during points stage", { contactId: contact.id });
-        return result;
-      }
-    }
-    result.ok = true;
-    result.outcome = "applied";
-    result.message = requestedPoints === null ? "Tags were applied and read back from Mautic." : "Tags and points were applied and read back from Mautic.";
-    this.log("mautic contact action applied", { contactId: contact.id });
-    return result;
   }
 }
 
