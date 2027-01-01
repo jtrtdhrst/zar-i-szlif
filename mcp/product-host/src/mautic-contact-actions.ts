@@ -486,13 +486,12 @@ export class MauticContactActionService {
     }
     const email = await this.resolveConfirmedEmail(accessToken, actor);
     const readSession = await this.openSession("read");
-    let editSession: McpSession | null = null;
+    const editSessions: McpSession[] = [];
     const ensureEditSession = async (): Promise<McpSession> => {
-      let session = editSession;
-      if (session === null) {
-        session = await this.openSession("edit");
-        editSession = session;
-      }
+      const existing = editSessions[0];
+      if (existing) return existing;
+      const session = await this.openSession("edit");
+      editSessions.push(session);
       return session;
     };
     try {
@@ -598,7 +597,7 @@ export class MauticContactActionService {
       this.log("mautic contact action applied", { contactId: contact.id });
       return result;
     } finally {
-      if (editSession !== null) await editSession.close();
+      for (const session of editSessions) await session.close();
       await readSession.close();
     }
   }
