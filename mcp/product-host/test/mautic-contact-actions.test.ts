@@ -6,6 +6,7 @@ import {
   MauticContactAmbiguousError,
   MauticContactNotFoundError,
   MauticEmailConfirmationError,
+  MauticUpstreamError,
 } from "../src/mautic-contact-actions.ts";
 
 interface RecordedCall {
@@ -13,6 +14,12 @@ interface RecordedCall {
   method: string;
   body: string;
   authorization: string;
+}
+
+interface RecordedToolCall {
+  surface: "read" | "edit";
+  name: string;
+  arguments: { [key: string]: unknown };
 }
 
 type SearchPayload = { total?: unknown; contacts?: unknown };
@@ -25,6 +32,7 @@ interface FakeState {
   pointPosts: number;
   calls: RecordedCall[];
   toolCalls: string[];
+  toolRequests: RecordedToolCall[];
   searchPayload: SearchPayload | null;
   userEmail: string;
   userConfirmed: boolean;
@@ -41,6 +49,7 @@ function newState(): FakeState {
     pointPosts: 0,
     calls: [],
     toolCalls: [],
+    toolRequests: [],
     searchPayload: { total: "1", contacts: { "7": { id: 7, email: "user@example.com" } } },
     userEmail: "User@Example.com",
     userConfirmed: true,
@@ -98,18 +107,25 @@ function makeFetch(state: FakeState): typeof fetch {
     if (authorization !== "Bearer mcp-shared-secret") {
       return new Response("unauthorized", { status: 401 });
     }
+    if (method === "GET") {
+      return new Response(null, { status: 405 });
+    }
 
     const payload = JSON.parse(body) as {
       id?: number;
       method?: string;
-      params?: { name?: string; arguments?: { [key: string]: unknown } };
+      params?: { name?: string; arguments?: { [key: string]: unknown }; protocolVersion?: string };
     };
     if (payload.method === "initialize") {
       state.toolCalls.push("initialize");
       return jsonResponse({
         jsonrpc: "2.0",
         id: payload.id ?? null,
-        result: { protocolVersion: "2025-03-26", capabilities: { tools: {} }, serverInfo: { name: "fake", version: "1" } },
+        result: {
+          protocolVersion: payload.params?.protocolVersion ?? "2025-03-26",
+          capabilities: { tools: {} },
+          serverInfo: { name: "fake", version: "1" },
+        },
       });
     }
     if (payload.method === "notifications/initialized") {
@@ -121,6 +137,11 @@ function makeFetch(state: FakeState): typeof fetch {
     const name = payload.params?.name ?? "";
     const args = payload.params?.arguments ?? {};
     state.toolCalls.push(name);
+    state.toolRequests.push({
+      surface: url.endsWith("/mcp/mautic-read") ? "read" : "edit",
+      name,
+      arguments: args,
+    });
 
     if (name === "search_contacts") {
       const result = state.searchPayload ?? { total: "1", contacts: { "7": { id: 7, email: "user@example.com" } } };
@@ -195,6 +216,57 @@ test("applies requested tags and additive points to the authenticated caller con
   const serialized = JSON.stringify(result);
   assert.equal(serialized.includes("mcp-shared-secret"), false);
   assert.equal(serialized.includes("access-token"), false);
+});
+
+test("uses the exact scoped Mautic MCP tool names and argument schemas", async function () {
+  const state = newState();
+  const result = await makeService(state).apply("access-token", { sub: "user-1" }, { tags: ["product-tag"], points: 5 });
+  assert.equal(result.outcome, "applied");
+  assert.deepEqual(state.toolRequests, [
+    { surface: "read", name: "search_contacts", arguments: { search: "email:user@example.com", limit: 2 } },
+    { surface: "read", name: "get_contact", arguments: { id: 7 } },
+    { surface: "edit", name: "list_tags", arguments: { limit: 200 } },
+    { surface: "edit", name: "create_tag", arguments: { tag: "product-tag" } },
+    { surface: "edit", name: "add_contact_tags", arguments: { contactId: 7, tags: ["existing", "product-tag"] } },
+    { surface: "read", name: "get_contact", arguments: { id: 7 } },
+    { surface: "edit", name: "add_contact_points", arguments: { contactId: 7, points: 5, eventName: "Zar i Szlif product action", actionName: "contact_action" } },
+    { surface: "read", name: "get_contact", arguments: { id: 7 } },
+  ]);
+  const mcpCalls = state.calls.filter(function (call: RecordedCall) { return call.url.includes("/mcp/mautic-"); });
+  assert.equal(mcpCalls.every(function (call: RecordedCall) { return call.authorization === "Bearer mcp-shared-secret"; }), true);
+  assert.equal(state.calls.some(function (call: RecordedCall) {
+    return call.url === "http://supabase.internal/auth/v1/user" && call.authorization === "Bearer access-token";
+  }), true);
+});
+
+test("treats already-present tags as a no-op while preserving existing tags", async function () {
+  const state = newState();
+  state.tags = ["Existing", "product-tag"];
+  const result = await makeService(state).apply("access-token", { sub: "user-1" }, { tags: ["PRODUCT-TAG"] });
+  assert.equal(result.outcome, "applied");
+  assert.deepEqual(result.tags.existing, ["Existing", "product-tag"]);
+  assert.deepEqual(result.tags.added, []);
+  assert.deepEqual(result.tags.observed, ["Existing", "product-tag"]);
+  assert.deepEqual(state.contactAdds, []);
+  assert.equal(state.toolRequests.some(function (tool: RecordedToolCall) { return tool.surface === "edit"; }), false);
+  assert.equal(state.pointPosts, 0);
+});
+
+test("fails closed when the Mautic MCP rejects the shared key", async function () {
+  const state = newState();
+  const service = new MauticContactActionService({
+    config: { ...MCP_CONFIG, token: "wrong-secret", allowedUserIds: ["user-1"] },
+    supabase: SUPABASE,
+    fetchImpl: makeFetch(state),
+    timeoutMs: 1000,
+    log: function () {},
+  });
+  await assert.rejects(
+    service.apply("access-token", { sub: "user-1" }, { tags: ["product-tag"], points: 5 }),
+    MauticUpstreamError,
+  );
+  assert.equal(state.contactAdds.length, 0);
+  assert.equal(state.pointPosts, 0);
 });
 
 test("denies users outside the fail-closed allowlist before any network call", async function () {
