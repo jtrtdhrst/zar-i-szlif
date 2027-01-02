@@ -285,8 +285,12 @@ function parseTagDefinitions(payload: unknown): string[] | null {
   if (Array.isArray(payload)) return parseTags(payload);
   const record = asObject(payload);
   if (!record) return null;
-  if (record.tags === undefined || record.tags === null) return [];
-  return parseTags(record.tags);
+  if (Object.prototype.hasOwnProperty.call(record, "tags")) {
+    if (record.tags === undefined || record.tags === null) return [];
+    return parseTags(record.tags);
+  }
+  if (Object.keys(record).length === 0) return [];
+  return parseTags(record);
 }
 
 function extractJsonText(text: string): unknown | null {
@@ -438,7 +442,7 @@ export class MauticContactActionService {
     }
     const user = asObject(body);
     if (!user) throw new MauticUpstreamError(502, false, "Supabase user lookup returned malformed data");
-    if (user.id !== undefined && user.id !== actor.sub) {
+    if (user.id !== actor.sub) {
       throw new MauticEmailConfirmationError("Supabase user identity mismatch");
     }
     const confirmed = user.email_confirmed_at ?? user.confirmed_at;
