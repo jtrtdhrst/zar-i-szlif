@@ -36,6 +36,12 @@ export interface GoogleIntegrationConfig {
   tokenKey: Buffer;
 }
 
+export interface MauticContactActionConfig {
+  baseUrl: string;
+  token: string;
+  allowedUserIds: string[];
+}
+
 export interface Config {
   /** HTTP port. */
   port: number;
@@ -106,6 +112,7 @@ export interface Config {
    * refuses to start instead of exposing a broken OAuth flow.
    */
   googleIntegration?: GoogleIntegrationConfig | undefined;
+  mauticContactAction?: MauticContactActionConfig | undefined;
 }
 
 export class ConfigError extends Error {
@@ -409,6 +416,35 @@ function parseGoogleIntegrationConfig(
   };
 }
 
+function parseMauticAllowedUserIds(raw: string | undefined): string[] {
+  if (!raw) return [];
+  const seen: string[] = [];
+  for (const part of raw.split(",")) {
+    const value = part.trim();
+    if (value.length !== 0 && !seen.includes(value)) seen.push(value);
+  }
+  return seen;
+}
+
+function parseMauticContactActionConfig(env: NodeJS.ProcessEnv): MauticContactActionConfig | undefined {
+  const rawUrl = (env.MAUTIC_MCP_URL ?? "").trim();
+  const rawToken = (env.MAUTIC_MCP_TOKEN ?? "").trim();
+  const rawAllowed = (env.MAUTIC_CONTACT_ACTION_ALLOWED_USER_IDS ?? "").trim();
+  if (rawUrl.length === 0 && rawToken.length === 0) return undefined;
+  if (rawUrl.length === 0 || rawToken.length === 0) {
+    throw new ConfigError("MAUTIC_MCP_URL and MAUTIC_MCP_TOKEN must be set together");
+  }
+  const baseUrl = parseHttpUrl("MAUTIC_MCP_URL", stripTrailingSlash(rawUrl));
+  if (Math.max(rawToken.length, 4096) !== 4096) {
+    throw new ConfigError("MAUTIC_MCP_TOKEN must be a non-empty token of at most 4096 characters");
+  }
+  return {
+    baseUrl,
+    token: rawToken,
+    allowedUserIds: parseMauticAllowedUserIds(rawAllowed),
+  };
+}
+
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const port = parsePort(env);
   const publicOrigin = parseHttpUrl(
@@ -446,5 +482,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     logLevel: parseLogLevel(env),
     sourceCommit: parseSourceCommit(env.SOURCE_COMMIT),
     googleIntegration: parseGoogleIntegrationConfig(env, productWebOrigin),
+    mauticContactAction: parseMauticContactActionConfig(env),
   };
 }

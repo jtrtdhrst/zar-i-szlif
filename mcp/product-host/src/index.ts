@@ -1,3 +1,4 @@
+import { createMauticContactActionService } from "./mautic-contact-actions.ts";
 // Process entry point. Fails closed on missing configuration: the service never
 // starts without a Supabase URL, anon key and JWT secret.
 
@@ -62,6 +63,12 @@ function start(): void {
         supabase: { url: config.supabaseUrl, anonKey: config.supabaseAnonKey },
       })
     : undefined;
+  const mauticContactActions = config.mauticContactAction
+    ? createMauticContactActionService({
+        config: config.mauticContactAction,
+        supabase: { url: config.supabaseUrl, anonKey: config.supabaseAnonKey },
+      })
+    : undefined;
   const authenticate = createAuthenticator({
     secret: config.jwtSecret,
     issuer: config.jwtIssuer,
@@ -87,6 +94,7 @@ function start(): void {
     teamTasks,
     teams,
     googleIntegration,
+    mauticContactActions,
   });
 
   app.listen(config.port, () => {
