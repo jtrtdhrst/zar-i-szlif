@@ -58,17 +58,46 @@ test("executable URL schemes are rejected in quoted, unquoted and HTML-encoded l
   }
 });
 
-test("a render with an executable link falls back without rendering it", async function () {
-  const result = await buildPanelLogin({
-    env: { PRODUCT_PLASMIC_API_TOKEN: TOKEN },
-    render: () => ({
-      html: "<a href=javascript:alert(1)>x</a>",
-      component: "Panel Auth",
-      path: "/",
-    }),
-  });
-  assert.equal(result.status, "fallback_unsafe_design");
-  assert.doesNotMatch(result.html, /javascript:/i);
+test("active embedding and document-control elements are rejected with encoded srcdoc", function () {
+  for (const html of [
+    "<iframe srcdoc=\"&lt;script&gt;parent.alert(1)&lt;/script&gt;\"></iframe>",
+    "<IFRAME SRCDOC=\"&lt;script&gt;alert(1)&lt;/script&gt;\"></IFRAME>",
+    "<iframe src=\"javascript:alert(1)\"></iframe>",
+    "<iframe src=\"https://evil.example/\"></iframe>",
+    "<object data=\"https://evil.example/\"></object>",
+    "<embed src=\"https://evil.example/\">",
+    "<applet code=\"Evil.class\"></applet>",
+    "<frame src=\"https://evil.example/\">",
+    "<frameset><frame src=\"https://evil.example/\"></frameset>",
+    "<portal src=\"https://evil.example/\"></portal>",
+    "<base href=\"https://evil.example/\">",
+    "<meta http-equiv=\"refresh\" content=\"0;url=https://evil.example/\">",
+    "<link rel=\"stylesheet\" href=\"https://evil.example/x.css\">",
+    "<svg><a xlink:href=\"javascript:alert(1)\">x</a></svg>",
+    "<math><mtext>x</mtext></math>",
+  ]) {
+    assert.equal(isSafePublishedPanel(html), false, html);
+  }
+  for (const html of [
+    "<section><h1>Panel</h1><p>Kontynuuj z Google</p></section>",
+    "<div><p>Static presentation</p><a href=\"/logowanie\">Zaloguj</a></div>",
+  ]) {
+    assert.equal(isSafePublishedPanel(html), true, html);
+  }
+});
+
+test("a render with an executable link or active embed falls back without rendering it", async function () {
+  for (const html of [
+    "<a href=javascript:alert(1)>x</a>",
+    "<iframe srcdoc=\"&lt;script&gt;parent.alert(1)&lt;/script&gt;\"></iframe>",
+  ]) {
+    const result = await buildPanelLogin({
+      env: { PRODUCT_PLASMIC_API_TOKEN: TOKEN },
+      render: () => ({ html, component: "Panel Auth", path: "/" }),
+    });
+    assert.equal(result.status, "fallback_unsafe_design", html);
+    assert.doesNotMatch(result.html, /javascript:|iframe|srcdoc/i);
+  }
 });
 
 test("the fixed code-owned login link renders as a real same-origin anchor", function () {
