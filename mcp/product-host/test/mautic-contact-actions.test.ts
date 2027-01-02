@@ -34,6 +34,8 @@ interface FakeState {
   toolCalls: string[];
   toolRequests: RecordedToolCall[];
   searchPayload: SearchPayload | null;
+  tagListPayload: unknown;
+  userId: string | null;
   userEmail: string;
   userConfirmed: boolean;
   failTagWrite: boolean;
@@ -51,6 +53,8 @@ function newState(): FakeState {
     toolCalls: [],
     toolRequests: [],
     searchPayload: { total: "1", contacts: { "7": { id: 7, email: "user@example.com" } } },
+    tagListPayload: { total: 0, tags: {} },
+    userId: "user-1",
     userEmail: "User@Example.com",
     userConfirmed: true,
     failTagWrite: false,
@@ -94,11 +98,12 @@ function makeFetch(state: FakeState): typeof fetch {
       if (authorization !== "Bearer access-token" || headers.get("apikey") !== "anon-key") {
         return jsonResponse({ error: "unauthorized" }, 401);
       }
-      return jsonResponse({
-        id: "user-1",
+      const user: { [key: string]: unknown } = {
         email: state.userEmail,
         email_confirmed_at: state.userConfirmed ? "2026-01-01T00:00:00Z" : null,
-      });
+      };
+      if (state.userId !== null) user.id = state.userId;
+      return jsonResponse(user);
     }
 
     if (!url.startsWith("https://mautic-mcp.internal/mcp/mautic-")) {
@@ -156,7 +161,7 @@ function makeFetch(state: FakeState): typeof fetch {
       }));
     }
     if (name === "list_tags") {
-      return mcpResult(payload.id ?? null, "Found 0 tags:\n" + JSON.stringify({ total: 0, tags: {} }));
+      return mcpResult(payload.id ?? null, "Tags:\n" + JSON.stringify(state.tagListPayload));
     }
     if (name === "create_tag") {
       state.createdTags.push(String(args.tag ?? ""));
@@ -252,6 +257,30 @@ test("treats already-present tags as a no-op while preserving existing tags", as
   assert.equal(state.pointPosts, 0);
 });
 
+test("parses the native list_tags JSON map without recreating existing tag definitions", async function () {
+  const state = newState();
+  state.tags = ["Existing"];
+  state.tagListPayload = {
+    "1": { id: 1, tag: "VIP" },
+    "2": { id: 2, tag: "Existing" },
+  };
+  const result = await makeService(state).apply("access-token", { sub: "user-1" }, { tags: ["VIP", "product-tag"] });
+  assert.equal(result.outcome, "applied");
+  assert.deepEqual(state.createdTags, ["product-tag"]);
+  assert.deepEqual(state.contactAdds, [["Existing", "VIP", "product-tag"]]);
+  assert.deepEqual(result.tags.observed, ["Existing", "VIP", "product-tag"]);
+});
+
+test("parses wrapped list_tags output with existing tag definitions", async function () {
+  const state = newState();
+  state.tags = ["existing"];
+  state.tagListPayload = { total: 1, tags: { "1": { id: 1, tag: "VIP" } } };
+  const result = await makeService(state).apply("access-token", { sub: "user-1" }, { tags: ["vip"] });
+  assert.equal(result.outcome, "applied");
+  assert.deepEqual(state.createdTags, []);
+  assert.deepEqual(state.contactAdds, [["existing", "vip"]]);
+});
+
 test("fails closed when the Mautic MCP rejects the shared key", async function () {
   const state = newState();
   const service = new MauticContactActionService({
@@ -290,6 +319,18 @@ test("requires a confirmed Supabase email before any Mautic call", async functio
     MauticEmailConfirmationError,
   );
   assert.equal(state.calls.filter(function (call: RecordedCall) { return call.url.includes("/mcp/mautic-"); }).length, 0);
+});
+
+test("requires the Supabase user response id to match the authenticated subject before any Mautic call", async function () {
+  for (const userId of [null, "user-2"]) {
+    const state = newState();
+    state.userId = userId;
+    await assert.rejects(
+      makeService(state).apply("access-token", { sub: "user-1" }, { tags: ["product-tag"] }),
+      MauticEmailConfirmationError,
+    );
+    assert.equal(state.calls.filter(function (call: RecordedCall) { return call.url.includes("/mcp/mautic-"); }).length, 0);
+  }
 });
 
 test("fails closed on missing, ambiguous or mismatched verified contact scope before any write", async function () {
