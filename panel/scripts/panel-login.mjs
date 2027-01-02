@@ -113,12 +113,49 @@ const FALLBACK_STYLE = `
 export const LOGIN_ENTRY_PATH = "/logowanie";
 const AUTH_ENTRY_LINK = `<p class="panel-login-auth-entry"><a href="${LOGIN_ENTRY_PATH}">Logowanie hasłem lub sesją</a></p>`;
 
+const NAMED_ENTITIES = {
+  colon: ":",
+  tab: "\t",
+  newline: "\n",
+  sol: "/",
+  amp: "&",
+  quot: "\u0022",
+  apos: "\u0027",
+  lt: "<",
+  gt: ">",
+  period: ".",
+};
+
+function decodeHtmlEntities(value) {
+  return String(value)
+    .replace(/&#x([0-9a-f]{1,6});?/gi, (match, hex) => {
+      const code = Number.parseInt(hex, 16);
+      return Number.isFinite(code) && code >= 0 && code <= 0x10ffff ? String.fromCodePoint(code) : "";
+    })
+    .replace(/&#([0-9]{1,7});?/g, (match, dec) => {
+      const code = Number.parseInt(dec, 10);
+      return Number.isFinite(code) && code >= 0 && code <= 0x10ffff ? String.fromCodePoint(code) : "";
+    })
+    .replace(/&([a-z][a-z0-9]{1,31});/gi, (entity, name) => {
+      const key = name.toLowerCase();
+      return Object.hasOwn(NAMED_ENTITIES, key) ? NAMED_ENTITIES[key] : entity;
+    });
+}
+
+function hasExecutableUrlScheme(rawValue) {
+  const decoded = decodeHtmlEntities(rawValue);
+  const normalized = decoded
+    .replace(/[\u0000-\u0020\u007f-\u009f\s]+/g, "")
+    .replace(/^["']+|["']+$/g, "");
+  return /^(?:javascript|vbscript|data):/i.test(normalized);
+}
+
 /**
  * A published design is safe to embed only when it is static presentation:
  * no credential-collecting controls, no script or inline handler, no retired
- * legacy brand, and no off-origin auth or login entry link. The fixed
- * code-owned login entry is appended by renderPanelLoginPage, so the design
- * does not need its own auth link.
+ * legacy brand, no executable URL scheme in rendered links, and no off-origin
+ * auth or login entry link. The fixed code-owned login entry is appended by
+ * renderPanelLoginPage, so the design does not need its own auth link.
  */
 export function isSafePublishedPanel(html) {
   if (typeof html !== "string" || !html.trim()) return false;
@@ -130,8 +167,11 @@ export function isSafePublishedPanel(html) {
   if (/Kompas\s+Zbi[oó]rek/i.test(html)) return false;
   const authHref = /(?:^|\/)(?:auth|logowanie)(?:\/|$|[?#])/i;
   const allowedAuthHref = /^(?:https:\/\/panel\.zariszlif\.pl)?\/(?:auth\/(?:[?#][^"']*)?|logowanie\/?(?:[?#][^"']*)?)$/i;
-  for (const match of html.matchAll(/\bhref\s*=\s*["']([^"']*)["']/gi)) {
-    const value = match[1].trim();
+  const hrefAttribute = /\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/gi;
+  for (const match of html.matchAll(hrefAttribute)) {
+    const rawValue = match[1] ?? match[2] ?? match[3] ?? "";
+    if (hasExecutableUrlScheme(rawValue)) return false;
+    const value = decodeHtmlEntities(rawValue).trim();
     if (authHref.test(value) && !allowedAuthHref.test(value)) return false;
   }
   return true;
