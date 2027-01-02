@@ -107,22 +107,75 @@ const FALLBACK_STYLE = `
 // Always offer the code-owned password/session surface next to the published
 // design: the Plasmic panel is presentational and must never be the only way
 // to reach the real auth implementation.
-const AUTH_ENTRY_LINK = `<p class="panel-login-auth-entry"><a href="/auth/">Logowanie hasłem lub sesją</a></p>`;
+// Owner-selected fixed same-origin login entry: `/auth/` stays the static
+// sign-in page and Google PKCE callback target; `/logowanie` is the public
+// entry that forwards there without changing origin.
+export const LOGIN_ENTRY_PATH = "/logowanie";
+const AUTH_ENTRY_LINK = `<p class="panel-login-auth-entry"><a href="${LOGIN_ENTRY_PATH}">Logowanie hasłem lub sesją</a></p>`;
+
+const NAMED_ENTITIES = {
+  colon: ":",
+  tab: "\t",
+  newline: "\n",
+  sol: "/",
+  amp: "&",
+  quot: "\u0022",
+  apos: "\u0027",
+  lt: "<",
+  gt: ">",
+  period: ".",
+};
+
+function decodeHtmlEntities(value) {
+  return String(value)
+    .replace(/&#x([0-9a-f]{1,16});?/gi, (match, hex) => {
+      const code = Number.parseInt(hex, 16);
+      return Number.isFinite(code) && code >= 0 && code <= 0x10ffff ? String.fromCodePoint(code) : "";
+    })
+    .replace(/&#([0-9]{1,16});?/g, (match, dec) => {
+      const code = Number.parseInt(dec, 10);
+      return Number.isFinite(code) && code >= 0 && code <= 0x10ffff ? String.fromCodePoint(code) : "";
+    })
+    .replace(/&([a-z][a-z0-9]{1,31});/gi, (entity, name) => {
+      const key = name.toLowerCase();
+      return Object.hasOwn(NAMED_ENTITIES, key) ? NAMED_ENTITIES[key] : entity;
+    });
+}
+
+function hasExecutableUrlScheme(rawValue) {
+  const decoded = decodeHtmlEntities(rawValue);
+  const normalized = decoded
+    .replace(/[\u0000-\u0020\u007f-\u009f\s]+/g, "")
+    .replace(/^["']+|["']+$/g, "");
+  return /^(?:javascript|vbscript|data):/i.test(normalized);
+}
 
 /**
  * A published design is safe to embed only when it is static presentation:
- * no credential-collecting controls, no script or inline handler, and at
- * least one navigation link to the same-origin auth entry.
+ * no credential-collecting controls, no script or inline handler, no active
+ * embedding or document-control elements, no retired legacy brand, no
+ * executable URL scheme in rendered links, and no off-origin auth or login
+ * entry link. The fixed code-owned login entry is appended by
+ * renderPanelLoginPage, so the design does not need its own auth link.
  */
 export function isSafePublishedPanel(html) {
   if (typeof html !== "string" || !html.trim()) return false;
-  if (/<(?:form|input|textarea|select|script)\b/i.test(html)) return false;
+  if (/<(?:form|input|textarea|select|script|iframe|frame|frameset|object|embed|applet|portal|fencedframe|svg|math|base|meta|link)\b/i.test(html)) return false;
   if (/\btype\s*=\s*["']?password/i.test(html)) return false;
   if (/\bon[a-z]+\s*=/i.test(html)) return false;
   // The historical legacy panel brand is retired; never serve it as the
   // current login surface. A republished Żar i Szlif design passes.
   if (/Kompas\s+Zbi[oó]rek/i.test(html)) return false;
-  return /\bhref\s*=\s*["'](?:https:\/\/panel\.zariszlif\.pl)?\/auth\/(?:[?#][^"']*)?["']/i.test(html);
+  const authHref = /(?:^|\/)(?:auth|logowanie)(?:\/|$|[?#])/i;
+  const allowedAuthHref = /^(?:https:\/\/panel\.zariszlif\.pl)?\/(?:auth\/(?:[?#][^"']*)?|logowanie\/?(?:[?#][^"']*)?)$/i;
+  const hrefAttribute = /\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/gi;
+  for (const match of html.matchAll(hrefAttribute)) {
+    const rawValue = match[1] ?? match[2] ?? match[3] ?? "";
+    if (hasExecutableUrlScheme(rawValue)) return false;
+    const value = decodeHtmlEntities(rawValue).trim();
+    if (authHref.test(value) && !allowedAuthHref.test(value)) return false;
+  }
+  return true;
 }
 
 const FALLBACK_BODY = `

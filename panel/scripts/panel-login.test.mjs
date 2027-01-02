@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import http from "node:http";
 import {
   DEFAULT_PROJECT_ID,
+  LOGIN_ENTRY_PATH,
   PLASMIC_HOST,
   buildPanelLogin,
   isSafePublishedPanel,
@@ -107,9 +108,22 @@ test("a successful render is embedded as static markup", async () => {
   });
   assert.equal(result.status, "rendered");
   assert.match(result.html, /<section id="published-panel">/);
-  // The code-owned password/session surface stays reachable next to the design.
-  assert.match(result.html, /href="\/auth\/"/);
+  // The code-owned login entry points at the fixed same-origin /logowanie path.
+  assert.match(result.html, new RegExp(`href="${LOGIN_ENTRY_PATH}"`));
   assert.doesNotMatch(result.html, new RegExp(TOKEN));
+});
+
+test("a static design without a pre-existing auth link is accepted with the fixed login entry", async () => {
+  const html = '<section id="published-panel"><h1>Panel</h1><p>Kontynuuj z Google</p></section>';
+  assert.equal(isSafePublishedPanel(html), true);
+  const result = await buildPanelLogin({
+    env: { PRODUCT_PLASMIC_API_TOKEN: TOKEN },
+    render: () => ({ html, component: "Panel Auth", path: "/" }),
+  });
+  assert.equal(result.status, "rendered");
+  assert.match(result.html, /<section id="published-panel">/);
+  assert.match(result.html, new RegExp(`href="${LOGIN_ENTRY_PATH}"`));
+  assert.match(result.html, /Logowanie hasłem lub sesją/);
 });
 
 test("an unsafe published design falls back instead of exposing credential controls or legacy brand", async () => {
@@ -118,8 +132,9 @@ test("an unsafe published design falls back instead of exposing credential contr
     '<div><a href="/auth/">Zaloguj</a><input type="email"/></div>',
     '<div><a href="/auth/">Zaloguj</a><script>alert(1)</script></div>',
     '<div><a href="/auth/">Zaloguj</a><button onclick="steal()">Send</button></div>',
-    '<div><a href="https://evil.example/auth/">Zaloguj</a></div>',
-    '<div>Kontynuuj z Google</div>',
+    '<div><textarea></textarea></div>',
+    '<div><select></select></div>',
+    '<div><input type="password" /></div>',
     '<header><span>Kompas Zbiórek</span></header><a href="/auth/?provider=google">Kontynuuj z Google</a>',
   ];
   for (const html of unsafe) {
@@ -135,6 +150,8 @@ test("an unsafe published design falls back instead of exposing credential contr
   for (const html of [
     '<a href="/auth/">Zaloguj</a>',
     '<a href="https://panel.zariszlif.pl/auth/?provider=google">Google</a>',
+    '<section><h1>Panel</h1></section>',
+    '<div>Kontynuuj z Google</div>',
   ]) {
     assert.equal(isSafePublishedPanel(html), true, html);
   }
