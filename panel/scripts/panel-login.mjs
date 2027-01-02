@@ -152,14 +152,15 @@ function hasExecutableUrlScheme(rawValue) {
 
 /**
  * A published design is safe to embed only when it is static presentation:
- * no credential-collecting controls, no script or inline handler, no retired
- * legacy brand, no executable URL scheme in rendered links, and no off-origin
- * auth or login entry link. The fixed code-owned login entry is appended by
+ * no credential-collecting controls, no script or inline handler, no active
+ * embedding or document-control elements, no retired legacy brand, no
+ * executable URL scheme in rendered links, and no off-origin auth or login
+ * entry link. The fixed code-owned login entry is appended by
  * renderPanelLoginPage, so the design does not need its own auth link.
  */
 export function isSafePublishedPanel(html) {
   if (typeof html !== "string" || !html.trim()) return false;
-  if (/<(?:form|input|textarea|select|script)\b/i.test(html)) return false;
+  if (/<(?:form|input|textarea|select|script|iframe|frame|frameset|object|embed|applet|portal|fencedframe|svg|math|base|meta|link)\b/i.test(html)) return false;
   if (/\btype\s*=\s*["']?password/i.test(html)) return false;
   if (/\bon[a-z]+\s*=/i.test(html)) return false;
   // The historical legacy panel brand is retired; never serve it as the
