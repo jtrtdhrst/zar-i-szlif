@@ -128,11 +128,11 @@ const NAMED_ENTITIES = {
 
 function decodeHtmlEntities(value) {
   return String(value)
-    .replace(/&#x([0-9a-f]{1,6});?/gi, (match, hex) => {
+    .replace(/&#x([0-9a-f]{1,16});?/gi, (match, hex) => {
       const code = Number.parseInt(hex, 16);
       return Number.isFinite(code) && code >= 0 && code <= 0x10ffff ? String.fromCodePoint(code) : "";
     })
-    .replace(/&#([0-9]{1,7});?/g, (match, dec) => {
+    .replace(/&#([0-9]{1,16});?/g, (match, dec) => {
       const code = Number.parseInt(dec, 10);
       return Number.isFinite(code) && code >= 0 && code <= 0x10ffff ? String.fromCodePoint(code) : "";
     })
